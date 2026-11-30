@@ -811,6 +811,15 @@ def _context_expr(context_columns: list[str], columns: set[str]) -> str | None:
     return " || char(31) || ".join(f"COALESCE({col}, '')" for col in context_columns)
 
 
+def _finite_numeric_sql(col: str) -> str:
+    """SQL expression keeping only finite numeric values; others evaluate to NULL."""
+    return (
+        f"CASE WHEN typeof({col}) IN ('integer', 'real') "
+        f"AND {col} = {col} AND {col} != 1e999 AND {col} != -1e999 "
+        f"THEN {col} END"
+    )
+
+
 def _materialize_pvalue_axis(
     conn: sqlite3.Connection,
     *,
@@ -845,8 +854,10 @@ def _materialize_pvalue_axis(
     """
     group_genes = _group_to_genes(conn, base_table, link_table, group_expr, src_schema)
 
+    p_expr = _finite_numeric_sql(p_col)
+    fdr_expr = _finite_numeric_sql(fdr_col)
     per_group_raw = conn.execute(
-        f"""SELECT {group_expr}, {target_column}, MIN({p_col}), MIN({fdr_col})
+        f"""SELECT {group_expr}, {target_column}, MIN({p_expr}), MIN({fdr_expr})
               FROM {src_schema}.{base_table}
              WHERE {target_column} IS NOT NULL AND {target_column} != ''
              GROUP BY 1, 2"""

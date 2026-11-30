@@ -221,3 +221,23 @@ def test_parse_hgnc_skips_empty_prev_symbol(tmp_path) -> None:
 
     brca1 = next(e for e in table.entries if e.human_symbol == "BRCA1")
     assert brca1.human_synonyms == {"OLD1", "OLD2"}
+
+
+def test_parse_hgnc_empty_symbol_does_not_index_empty_key(tmp_path) -> None:
+    tsv = tmp_path / "hgnc.tsv"
+    tsv.write_text(
+        "hgnc_id\tsymbol\tprev_symbol\tentrez_id\tensembl_gene_id\n"
+        "HGNC:1\t\tOLD_ONLY\t\tENSG00000999999\n"
+        "HGNC:2\tTP53\t\t7157\tENSG00000141510\n",
+        encoding="utf-8",
+    )
+    table = CentralGeneTable()
+    table.parse_hgnc(tsv)
+
+    human_map = table.get_human_map()
+    assert "" not in human_map
+    empty_row = next(e for e in table.entries if e.hgnc_id == "HGNC:1")
+    assert empty_row.human_symbol is None
+    assert "OLD_ONLY" in human_map
+    assert "ENSG00000999999" in human_map
+    assert "TP53" in human_map

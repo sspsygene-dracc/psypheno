@@ -273,6 +273,18 @@ def _list_remote_dirs(host: str, remote_datasets: str) -> set[str]:
     return set(result.stdout.split())
 
 
+def _iter_relpaths(value: object):
+    if value is None:
+        return
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_relpaths(item)
+    elif value:
+        rel = str(value)
+        if rel:
+            yield rel
+
+
 def _shared_input_relpaths() -> list[str]:
     """Relative-to-data-dir paths of the shared/global inputs ``load-db`` needs.
 
@@ -294,13 +306,10 @@ def _shared_input_relpaths() -> list[str]:
     seen: set[str] = set()
     relpaths: list[str] = []
     for value in gene_map.values():
-        items = value if isinstance(value, (list, tuple)) else [value]
-        for item in items:
-            if item:
-                rel = str(item)
-                if rel not in seen:
-                    seen.add(rel)
-                    relpaths.append(rel)
+        for rel in _iter_relpaths(value):
+            if rel not in seen:
+                seen.add(rel)
+                relpaths.append(rel)
     return relpaths
 
 

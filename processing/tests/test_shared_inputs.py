@@ -91,6 +91,56 @@ def test_shared_input_relpaths_flattens_list_values(
     ]
 
 
+def test_shared_input_relpaths_flattens_nested_lists_and_tuples(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "gene_map_files": {
+                    "nested_lists": [
+                        ["homology/nested1.txt", "homology/nested2.txt"],
+                        [],
+                        [None, "", ["homology/deep.txt"]],
+                    ],
+                    "dup": "homology/nested1.txt",
+                    "empty_tuple_list": [()],
+                }
+            }
+        )
+    )
+    monkeypatch.setenv("SSPSYGENE_CONFIG_JSON", str(cfg))
+    assert _shared_input_relpaths() == [
+        "homology/nested1.txt",
+        "homology/nested2.txt",
+        "homology/deep.txt",
+    ]
+
+    # Exercise runtime tuple nesting as well (JSON deserializes to list).
+    monkeypatch.setattr(
+        json,
+        "load",
+        lambda _f: {
+            "gene_map_files": {
+                "nested_tuples": (
+                    "homology/c1.txt",
+                    ("homology/c2.txt", "homology/c3.txt"),
+                    (),
+                    (None, ""),
+                ),
+                "nested_mixed": [["homology/c2.txt", ("homology/c4.txt",)]],
+            }
+        },
+    )
+    assert _shared_input_relpaths() == [
+        "homology/c1.txt",
+        "homology/c2.txt",
+        "homology/c3.txt",
+        "homology/c4.txt",
+    ]
+
+
 def test_shared_input_relpaths_real_config_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

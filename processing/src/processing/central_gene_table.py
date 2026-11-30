@@ -177,10 +177,11 @@ class CentralGeneTable:
             return self._cached_human_map
         rv: dict[str, list[CentralGeneTableEntry]] = defaultdict(list)
         for entry in self.entries:
-            if entry.human_symbol is not None:
+            if entry.human_symbol:
                 rv[entry.human_symbol].append(entry)
             for synonym in entry.human_synonyms:
-                rv[synonym].append(entry)
+                if synonym:
+                    rv[synonym].append(entry)
             if entry.human_ensembl_gene is not None:
                 rv[entry.human_ensembl_gene.ensembl_id].append(entry)
         self._cached_human_map = dict(rv)
@@ -436,7 +437,7 @@ class CentralGeneTable:
             } - symbols
             entrez_id = get_entrez_id(row)
             ensembl_gene_id = get_ensembl_gene_id(row)
-            symbol = row["symbol"]
+            symbol = row["symbol"] or None
             self.entries.append(
                 CentralGeneTableEntry(
                     row_id=len(self.entries),

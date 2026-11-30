@@ -56,6 +56,7 @@ describe("api/combined-pvalues", () => {
 
   afterEach(() => {
     delete process.env.SSPSYGENE_DATA_DB;
+    delete process.env.SSPSYGENE_META_DB;
     while (created.length) {
       const p = created.pop()!;
       try {
@@ -219,5 +220,127 @@ describe("api/combined-pvalues", () => {
     const multi3 = body3.contributingTables.find((t) => t.tableName === "multi_ds");
     expect(multi3?.bestPvalue).toBeNull();
     expect(multi3?.bestFdr).toBeNull();
+  });
+
+  it("reads combinedPvalues and filters contributingTables from attached -meta.db when metaAnalysisOnly is true", async () => {
+    const dbPath = createFixtureDb();
+    const mainDb = new Database(dbPath);
+    mainDb.exec(`
+      CREATE TABLE pert_ds (
+        id INTEGER PRIMARY KEY,
+        pvalue REAL,
+        fdr REAL
+      );
+      CREATE TABLE pert_ds_link (
+        id INTEGER,
+        central_gene_id INTEGER
+      );
+      INSERT INTO data_tables (
+        id, table_name, short_label, medium_label, long_label, description,
+        pvalue_column, fdr_column, link_tables, field_labels, assay, condition, organism_key, effect_column
+      ) VALUES (
+        3, 'pert_ds', 'pert_ds', 'Pert DS', 'Pert DS Long', 'desc',
+        'pvalue', 'fdr',
+        'gene:pert_ds_link:perturbed',
+        NULL, 'perturbation_deg', 'asd', 'human', NULL
+      );
+      INSERT INTO pert_ds VALUES (200, 3e-5, 6e-4);
+      INSERT INTO pert_ds_link VALUES (200, 1);
+    `);
+    mainDb.close();
+
+    const metaPath = dbPath.replace(/\.db$/, "-meta.db");
+    created.push(metaPath);
+    const metaDb = new Database(metaPath);
+    metaDb.exec(`
+      CREATE TABLE meta_analysis_info (key TEXT PRIMARY KEY, value TEXT);
+      INSERT INTO meta_analysis_info VALUES ('built_at', '2026-11-30T00:00:00Z');
+
+      CREATE TABLE combined_pvalue_groups (
+        table_name TEXT,
+        source_table_names TEXT,
+        assay_filter TEXT,
+        condition_filter TEXT,
+        organism_filter TEXT,
+        direction TEXT,
+        regulation TEXT
+      );
+      INSERT INTO combined_pvalue_groups VALUES
+        ('gene_combined_pvalues_target', 'multi_ds', NULL, NULL, NULL, 'target', 'any'),
+        ('gene_combined_pvalues_perturbed', 'pert_ds', NULL, NULL, NULL, 'perturbed', 'any');
+
+      CREATE TABLE gene_combined_pvalues_target (
+        central_gene_id INTEGER PRIMARY KEY,
+        fisher_pvalue REAL,
+        fisher_fdr REAL,
+        cauchy_pvalue REAL,
+        cauchy_fdr REAL,
+        hmp_pvalue REAL,
+        hmp_fdr REAL,
+        num_tables INTEGER,
+        num_pvalues INTEGER
+      );
+      INSERT INTO gene_combined_pvalues_target VALUES
+        (1, 1e-6, 5e-5, 2e-6, 6e-5, 3e-6, 7e-5, 1, 1);
+
+      CREATE TABLE gene_combined_pvalues_perturbed (
+        central_gene_id INTEGER PRIMARY KEY,
+        fisher_pvalue REAL,
+        fisher_fdr REAL,
+        cauchy_pvalue REAL,
+        cauchy_fdr REAL,
+        hmp_pvalue REAL,
+        hmp_fdr REAL,
+        num_tables INTEGER,
+        num_pvalues INTEGER
+      );
+      INSERT INTO gene_combined_pvalues_perturbed VALUES
+        (1, 3e-5, 8e-4, 4e-5, 9e-4, 5e-5, 1e-3, 1, 1);
+    `);
+    metaDb.close();
+
+    process.env.SSPSYGENE_DATA_DB = dbPath;
+    const { default: handler } = await import("@/pages/api/combined-pvalues");
+
+    // Target direction: metaAnalysisOnly restricts contributingTables to source_table_names ('multi_ds'),
+    // excluding 'single_ds' even though 'single_ds' also has rows for Gene 1.
+    const resTarget = mockRes();
+    await handler(
+      mockReq({ centralGeneId: 1, direction: "target", metaAnalysisOnly: true }),
+      resTarget,
+    );
+    expect(resTarget._status).toBe(200);
+    const bodyTarget = resTarget._json as {
+      combinedPvalues: {
+        fisher: number;
+        fisherFdr: number;
+        cauchy: number;
+        hmp: number;
+        numTables: number;
+        numPvalues: number;
+      } | null;
+      contributingTables: Array<{ tableName: string; bestPvalue: number | null }>;
+    };
+    expect(bodyTarget.combinedPvalues?.fisher).toBeCloseTo(1e-6, 12);
+    expect(bodyTarget.combinedPvalues?.cauchy).toBeCloseTo(2e-6, 12);
+    expect(bodyTarget.combinedPvalues?.hmp).toBeCloseTo(3e-6, 12);
+    expect(bodyTarget.combinedPvalues?.numTables).toBe(1);
+    expect(bodyTarget.contributingTables.map((t) => t.tableName)).toEqual(["multi_ds"]);
+
+    // Perturbed direction: reads gene_combined_pvalues_perturbed from attached meta DB.
+    const resPert = mockRes();
+    await handler(
+      mockReq({ centralGeneId: 1, direction: "perturbed", metaAnalysisOnly: true }),
+      resPert,
+    );
+    expect(resPert._status).toBe(200);
+    const bodyPert = resPert._json as {
+      combinedPvalues: { fisher: number; numTables: number } | null;
+      contributingTables: Array<{ tableName: string; bestPvalue: number | null }>;
+    };
+    expect(bodyPert.combinedPvalues?.fisher).toBeCloseTo(3e-5, 12);
+    expect(bodyPert.combinedPvalues?.numTables).toBe(1);
+    expect(bodyPert.contributingTables.map((t) => t.tableName)).toEqual(["pert_ds"]);
+    expect(bodyPert.contributingTables[0]?.bestPvalue).toBeCloseTo(3e-5, 12);
   });
 });

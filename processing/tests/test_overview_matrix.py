@@ -939,3 +939,38 @@ def test_materialize_skips_non_finite_values_across_axes() -> None:
             "SELECT value FROM overview_matrix_expanded_cells"
         ).fetchall()
     )
+
+
+def test_materialize_pvalue_axis_ignores_ieee_inf_in_same_group() -> None:
+    conn = _make_db()
+    conn.execute(
+        "CREATE TABLE expr_inf (id INTEGER, grp TEXT, tgt TEXT, p REAL, fdr REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO expr_inf VALUES (?, ?, ?, ?, ?)",
+        [
+            # Same (grp, tgt) group has an IEEE -Inf alongside a finite row;
+            # SQL MIN() must ignore -Inf rather than masking the finite 0.002.
+            (1, "AAA", "T_MIX", -1e999, -1e999),
+            (2, "AAA", "T_MIX", 0.002, 0.02),
+            # All-Inf group should still be skipped cleanly.
+            (3, "BBB", "T_ONLY_INF", -1e999, 1e999),
+        ],
+    )
+    _add_link(conn, "expr_inf__pert", [(1, 1), (1, 2), (2, 3)])
+    _register(
+        conn,
+        "expr_inf",
+        "expression",
+        "tgt:expr_inf__tgt:target,grp:expr_inf__pert:perturbed",
+        pvalue_column="p",
+        fdr_column="fdr",
+    )
+
+    materialize_overview_matrix(conn, min_groups=1)
+
+    cells = _cells(conn, "expr_inf")
+    assert set(cells) == {(1, "T_MIX")}
+    assert cells[(1, "T_MIX")] == pytest.approx(_neg_log_p(0.002))
+    summary = _summary_cells(conn, "expr_inf")
+    assert summary[1] == (1, 1, pytest.approx(_neg_log_p(0.002)))
