@@ -11,8 +11,8 @@ import {
 } from "@/lib/gene-query";
 
 const bodySchema = z.object({
-  perturbedSymbol: z.string().nullable(),
-  targetSymbol: z.string().nullable(),
+  perturbedSymbol: z.string().max(128).nullable(),
+  targetSymbol: z.string().max(128).nullable(),
 });
 
 // Resolve a user-entered symbol to a central_gene_id, mirroring
@@ -23,11 +23,20 @@ function resolveSymbolToId(
   symbol: string,
   direction: SearchDirection,
 ): number | null {
-  if (symbol.toUpperCase() === "CONTROL") {
+  const trimmed = symbol.trim();
+  if (!trimmed) return null;
+  const upper = trimmed.toUpperCase();
+  if (upper === "CONTROL") {
     return ALL_CONTROLS_SENTINEL_ID;
   }
-  const suggestions = fetchGeneSuggestions(symbol, 8, direction);
-  const exact = suggestions.find((s) => s.humanSymbol === symbol);
+  const suggestions = fetchGeneSuggestions(trimmed, 8, direction);
+  const exact =
+    suggestions.find((s) => s.humanSymbol?.toUpperCase() === upper) ??
+    suggestions.find(
+      (s) =>
+        !s.humanSymbol &&
+        (s.mouseSymbols ?? []).some((m) => m.trim().toUpperCase() === upper),
+    );
   const pick = exact ?? suggestions[0] ?? null;
   return pick?.centralGeneId ?? null;
 }
@@ -37,6 +46,7 @@ export default async function handler(
   res: NextApiResponse,
 ) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -45,12 +55,9 @@ export default async function handler(
     return res.status(400).json({ error: "Invalid request body" });
   }
 
-  // All success paths below return 200; cacheable for both exists=true and
-  // exists=false. Set the header once instead of repeating it on each return.
-  setReadCacheHeaders(res);
-
   const { perturbedSymbol, targetSymbol } = parsed.data;
   if (!perturbedSymbol || !targetSymbol) {
+    setReadCacheHeaders(res);
     return res.status(200).json({ exists: false });
   }
 
@@ -58,6 +65,7 @@ export default async function handler(
     const perturbedId = resolveSymbolToId(perturbedSymbol, "perturbed");
     const targetId = resolveSymbolToId(targetSymbol, "target");
     if (perturbedId == null || targetId == null) {
+      setReadCacheHeaders(res);
       return res.status(200).json({ exists: false });
     }
 
@@ -93,10 +101,12 @@ export default async function handler(
         LIMIT 1`;
       const hit = db.prepare(sql).get(...pertParams, ...targParams);
       if (hit) {
+        setReadCacheHeaders(res);
         return res.status(200).json({ exists: true });
       }
     }
 
+    setReadCacheHeaders(res);
     return res.status(200).json({ exists: false });
   } catch (err) {
     // eslint-disable-next-line no-console

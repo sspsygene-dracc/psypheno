@@ -9,9 +9,19 @@ import { effectCapFor, getVolcanoBackground } from "@/lib/volcano-background";
 // reserved sentinel for "all controls" — accept either, reject anything
 // else by lower-bounding at the sentinel.
 const bodySchema = z.object({
-  tableName: z.string().regex(/^[A-Za-z0-9_]+$/),
-  perturbedCentralGeneId: z.number().int().min(ALL_CONTROLS_SENTINEL_ID).optional(),
-  targetCentralGeneId: z.number().int().min(ALL_CONTROLS_SENTINEL_ID).optional(),
+  tableName: z.string().min(1).max(128).regex(/^[A-Za-z0-9_]+$/),
+  perturbedCentralGeneId: z
+    .number()
+    .int()
+    .min(ALL_CONTROLS_SENTINEL_ID)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional(),
+  targetCentralGeneId: z
+    .number()
+    .int()
+    .min(ALL_CONTROLS_SENTINEL_ID)
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional(),
 });
 
 type GeneRow = {
@@ -27,6 +37,7 @@ export default async function handler(
   res: NextApiResponse,
 ) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
   const parse = bodySchema.safeParse(req.body);
@@ -55,9 +66,11 @@ export default async function handler(
     // keep the whole-table background, so there the orange dot is the
     // perturbed gene's own row.
     const highlightPerturbed =
-      bg.perGeneTable && (perturbedCentralGeneId ?? 0) > 0;
+      bg.perGeneTable &&
+      perturbedCentralGeneId != null &&
+      perturbedCentralGeneId >= 0;
     const geneRows: GeneRow[] = [];
-    if (targetCentralGeneId || highlightPerturbed) {
+    if (targetCentralGeneId != null || highlightPerturbed) {
       const query = buildGeneQuery({
         baseTable,
         displayCols,

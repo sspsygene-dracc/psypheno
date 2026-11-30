@@ -1,5 +1,6 @@
 import { getDb } from "@/lib/db";
 import {
+  escapeLike,
   parseLinkTablesForDirection,
   type SearchDirection,
 } from "@/lib/gene-query";
@@ -39,6 +40,8 @@ let stmtsDb: Database.Database | null = null;
 let stmtsAll: StmtTriple | null = null;
 let stmtsPerturbed: StmtTriple | null = null;
 let stmtsTarget: StmtTriple | null = null;
+let tempPerturbed: string | null | undefined = undefined;
+let tempTarget: string | null | undefined = undefined;
 
 // Materialize a TEMP table containing the distinct central_gene_ids that
 // appear in any link table tagged with the given direction, then return its
@@ -92,7 +95,7 @@ function prepareTriple(
     SELECT id, human_symbol, mouse_symbols, human_synonyms, mouse_synonyms,
            num_datasets AS dataset_count, kind
     FROM central_gene
-    WHERE human_symbol LIKE ? COLLATE NOCASE
+    WHERE human_symbol LIKE ? ESCAPE '\\' COLLATE NOCASE
     ${filterDirect}
     ORDER BY num_datasets DESC, human_symbol ASC
     LIMIT ?
@@ -105,7 +108,7 @@ function prepareTriple(
            cg.kind AS kind
     FROM extra_mouse_symbols ms
     JOIN central_gene cg ON cg.id = ms.central_gene_id
-    WHERE ms.symbol LIKE ? COLLATE NOCASE
+    WHERE ms.symbol LIKE ? ESCAPE '\\' COLLATE NOCASE
     ${filterJoined}
     GROUP BY cg.id
     ORDER BY cg.num_datasets DESC, cg.human_symbol ASC
@@ -119,7 +122,7 @@ function prepareTriple(
            cg.kind AS kind
     FROM extra_gene_synonyms gs
     JOIN central_gene cg ON cg.id = gs.central_gene_id
-    WHERE gs.synonym LIKE ? COLLATE NOCASE
+    WHERE gs.synonym LIKE ? ESCAPE '\\' COLLATE NOCASE
     ${filterJoined}
     GROUP BY cg.id
     ORDER BY cg.num_datasets DESC, cg.human_symbol ASC
@@ -154,26 +157,56 @@ function prepareControlsStmt(
   `);
 }
 
+function resetCacheIfDbChanged(db: Database.Database): void {
+  if (stmtsDb !== db) {
+    stmtsAll = null;
+    stmtsPerturbed = null;
+    stmtsTarget = null;
+    stmtControlsAll = null;
+    stmtControlsPerturbed = null;
+    stmtControlsTarget = null;
+    tempPerturbed = undefined;
+    tempTarget = undefined;
+    stmtsDb = db;
+  }
+}
+
+function getDirectionalTempTable(
+  db: Database.Database,
+  direction: SearchDirection,
+): string | null {
+  resetCacheIfDbChanged(db);
+  if (direction === "perturbed") {
+    if (tempPerturbed === undefined) {
+      tempPerturbed = materializeDirectionalIds(db, "perturbed");
+    }
+    return tempPerturbed;
+  }
+  if (tempTarget === undefined) {
+    tempTarget = materializeDirectionalIds(db, "target");
+  }
+  return tempTarget;
+}
+
 function getControlsStmt(
   db: Database.Database,
   direction: SearchDirection | null,
 ): Database.Statement | null {
-  // Reuse the directional temp tables prepared by getStmts(); they're
-  // keyed off the same db identity so the staleness check there suffices.
+  resetCacheIfDbChanged(db);
   if (direction == null) {
     if (!stmtControlsAll) stmtControlsAll = prepareControlsStmt(db, null);
     return stmtControlsAll;
   }
   if (direction === "perturbed") {
     if (!stmtControlsPerturbed) {
-      const tempName = materializeDirectionalIds(db, "perturbed");
+      const tempName = getDirectionalTempTable(db, "perturbed");
       if (!tempName) return null;
       stmtControlsPerturbed = prepareControlsStmt(db, tempName);
     }
     return stmtControlsPerturbed;
   }
   if (!stmtControlsTarget) {
-    const tempName = materializeDirectionalIds(db, "target");
+    const tempName = getDirectionalTempTable(db, "target");
     if (!tempName) return null;
     stmtControlsTarget = prepareControlsStmt(db, tempName);
   }
@@ -196,15 +229,7 @@ function getStmts(
   db: Database.Database,
   direction: SearchDirection | null,
 ): StmtTriple | null {
-  if (stmtsDb !== db) {
-    stmtsAll = null;
-    stmtsPerturbed = null;
-    stmtsTarget = null;
-    stmtControlsAll = null;
-    stmtControlsPerturbed = null;
-    stmtControlsTarget = null;
-    stmtsDb = db;
-  }
+  resetCacheIfDbChanged(db);
 
   if (direction == null) {
     if (!stmtsAll) stmtsAll = prepareTriple(db, null);
@@ -213,7 +238,7 @@ function getStmts(
 
   if (direction === "perturbed") {
     if (!stmtsPerturbed) {
-      const tempName = materializeDirectionalIds(db, "perturbed");
+      const tempName = getDirectionalTempTable(db, "perturbed");
       // No link tables in this direction → no autocomplete results.
       if (!tempName) return null;
       stmtsPerturbed = prepareTriple(db, tempName);
@@ -222,7 +247,7 @@ function getStmts(
   }
 
   if (!stmtsTarget) {
-    const tempName = materializeDirectionalIds(db, "target");
+    const tempName = getDirectionalTempTable(db, "target");
     if (!tempName) return null;
     stmtsTarget = prepareTriple(db, tempName);
   }
@@ -259,6 +284,9 @@ export function fetchGeneSuggestions(
   direction: SearchDirection | null = null,
 ): SearchSuggestion[] {
   const db = getDb();
+  const limit = Number.isFinite(pageLimit)
+    ? Math.max(1, Math.floor(pageLimit))
+    : 8;
   const searchText = text.trim().replace(/['"]/g, "");
   if (!searchText) return [];
 
@@ -269,19 +297,16 @@ export function fetchGeneSuggestions(
   // individually. Documented in docs/wrangler_gene_cleanup.md so users
   // can discover it. Bypasses the LIKE-prefix three-stage flow.
   if (CONTROL_KEYWORDS.has(searchText.toLowerCase())) {
-    // Ensure directional temp tables are materialized (getStmts has the
-    // db-identity invalidation logic).
-    getStmts(db, direction);
     const ctlStmt = getControlsStmt(db, direction);
     if (!ctlStmt) return [];
-    const rows = ctlStmt.all(pageLimit - 1) as GeneSuggestionRow[];
+    const rows = ctlStmt.all(limit - 1) as GeneSuggestionRow[];
     return [
       buildAllControlsSuggestion(rows.length),
       ...rows.map((r) => rowToSuggestion(r, searchText)),
     ];
   }
 
-  const likePrefix = `${searchText}%`;
+  const likePrefix = `${escapeLike(searchText)}%`;
   const stmts = getStmts(db, direction);
   if (!stmts) return [];
   const stages = [stmts.stmtHuman, stmts.stmtMouse, stmts.stmtSynonym];
@@ -290,9 +315,9 @@ export function fetchGeneSuggestions(
   const allRows: GeneSuggestionRow[] = [];
 
   for (const stmt of stages) {
-    if (allRows.length >= pageLimit) break;
+    if (allRows.length >= limit) break;
 
-    const needed = pageLimit - allRows.length;
+    const needed = limit - allRows.length;
     // Fetch extra rows to account for dedup filtering
     const rows = stmt.all(likePrefix, needed + seenIds.size) as GeneSuggestionRow[];
 
@@ -300,7 +325,7 @@ export function fetchGeneSuggestions(
       if (seenIds.has(row.id)) continue;
       seenIds.add(row.id);
       allRows.push(row);
-      if (allRows.length >= pageLimit) break;
+      if (allRows.length >= limit) break;
     }
   }
 

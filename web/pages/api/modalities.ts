@@ -1,5 +1,5 @@
 import { NextApiRequest, NextApiResponse } from "next";
-import { getDb } from "@/lib/db";
+import { getDb, tableExists } from "@/lib/db";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
 
 // Modality taxonomy for the collated overview matrix (psypheno #211). The
@@ -20,6 +20,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -27,27 +28,29 @@ export default async function handler(
     const db = getDb();
 
     let modalities: Modality[] = [];
-    try {
-      const rows = db
-        .prepare(
-          "SELECT key, label, assay_types, always_show FROM modalities " +
-            "ORDER BY sort_order ASC"
-        )
-        .all() as Array<{
-        key: string;
-        label: string;
-        assay_types: string;
-        always_show: number;
-      }>;
-      modalities = rows.map((row) => ({
-        key: row.key,
-        label: row.label,
-        assayTypes: JSON.parse(row.assay_types) as string[],
-        alwaysShow: Boolean(row.always_show),
-      }));
-    } catch {
-      // modalities table may not exist (older DB build) — return an empty list.
-      modalities = [];
+    if (tableExists(db, "modalities")) {
+      try {
+        const rows = db
+          .prepare(
+            "SELECT key, label, assay_types, always_show FROM modalities " +
+              "ORDER BY sort_order ASC"
+          )
+          .all() as Array<{
+          key: string;
+          label: string;
+          assay_types: string;
+          always_show: number;
+        }>;
+        modalities = rows.map((row) => ({
+          key: row.key,
+          label: row.label,
+          assayTypes: JSON.parse(row.assay_types) as string[],
+          alwaysShow: Boolean(row.always_show),
+        }));
+      } catch (err) {
+        console.error("modalities query error", err);
+        modalities = [];
+      }
     }
 
     setReadCacheHeaders(res);

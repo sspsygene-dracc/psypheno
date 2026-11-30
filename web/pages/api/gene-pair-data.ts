@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { loadDestinations } from "@/lib/destinations";
 import {
+  ALL_CONTROLS_SENTINEL_ID,
   sanitizeIdentifier,
   parseDisplayColumns,
   parseSourceColumnsForDirection,
@@ -15,12 +16,22 @@ import {
 } from "@/lib/gene-query";
 
 const bodySchema = z.object({
-  perturbedCentralGeneId: z.number().nullable(),
-  targetCentralGeneId: z.number().nullable(),
+  perturbedCentralGeneId: z
+    .number()
+    .int()
+    .min(ALL_CONTROLS_SENTINEL_ID)
+    .max(Number.MAX_SAFE_INTEGER)
+    .nullable(),
+  targetCentralGeneId: z
+    .number()
+    .int()
+    .min(ALL_CONTROLS_SENTINEL_ID)
+    .max(Number.MAX_SAFE_INTEGER)
+    .nullable(),
   // Optional dataset-level restrictors (#191). null / absent = no restriction.
-  assay: z.string().nullable().optional(),
-  condition: z.string().nullable().optional(),
-  organism: z.string().nullable().optional(),
+  assay: z.string().max(64).nullable().optional(),
+  condition: z.string().max(64).nullable().optional(),
+  organism: z.string().max(64).nullable().optional(),
 });
 
 /** Read a {key: label} map, tolerating a missing table on older DBs. */
@@ -43,6 +54,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
 

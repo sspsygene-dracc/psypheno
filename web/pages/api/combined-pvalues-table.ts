@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 import { getDb, getMetaStatus, tableExists } from "@/lib/db";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
+import { escapeLike, sanitizeIdentifier } from "@/lib/gene-query";
 
 const VALID_METHODS = ["fisher", "cauchy", "hmp"] as const;
 
@@ -37,18 +38,19 @@ const SHOW_FLAGS = [
 const VALID_BIOTYPES = ["any", "protein_coding", "non_coding", "lncrna"] as const;
 
 const bodySchema = z.object({
-  page: z.number().int().min(1).default(1),
+  page: z.number().int().min(1).max(1_000_000).default(1),
   pageSize: z.number().int().min(1).max(100).default(25),
   method: z.enum(VALID_METHODS).default("hmp"),
   biotype: z.enum(VALID_BIOTYPES).default("any"),
-  hideFlags: z.array(z.enum(VALID_FLAGS)).default([]),
+  hideFlags: z.array(z.enum(VALID_FLAGS)).max(VALID_FLAGS.length).default([]),
   showFlags: z
     .array(z.enum(VALID_FLAGS))
+    .max(VALID_FLAGS.length)
     .default([...SHOW_FLAGS, "__other__" as any]),
   showOther: z.boolean().default(true),
-  assayFilter: z.string().regex(/^[a-z0-9_]+$/).nullable().default(null),
-  conditionFilter: z.string().regex(/^[a-z0-9_]+$/).nullable().default(null),
-  organismFilter: z.string().regex(/^[a-z0-9_]+$/).nullable().default(null),
+  assayFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().default(null),
+  conditionFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().default(null),
+  organismFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().default(null),
   geneSearch: z.string().max(50).regex(/^[A-Za-z0-9._-]*$/).default(""),
   direction: z.enum(["target", "perturbed"]).default("target"),
   regulation: z.enum(["any", "up", "down"]).default("any"),
@@ -59,6 +61,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -126,7 +129,7 @@ export default async function handler(
           | { table_name: string | null; num_source_tables: number }
           | undefined;
         if (group && group.table_name) {
-          cpTable = `meta.${group.table_name}`;
+          cpTable = `meta.${sanitizeIdentifier(group.table_name)}`;
           numSourceTables = group.num_source_tables;
         } else if (group) {
           // Group exists but no table (< 2 source tables)
@@ -165,25 +168,25 @@ export default async function handler(
     // `non_coding`, so "non_coding" matches lncRNAs too.
     if (biotype === "protein_coding") {
       conditions.push(
-        "(cp.gene_flags IS NULL OR (cp.gene_flags NOT LIKE ? AND cp.gene_flags NOT LIKE ?))"
+        "(cp.gene_flags IS NULL OR (cp.gene_flags NOT LIKE ? ESCAPE '\\' AND cp.gene_flags NOT LIKE ? ESCAPE '\\'))"
       );
-      flagParams.push("%non_coding%", "%lncrna%");
+      flagParams.push(`%${escapeLike("non_coding")}%`, `%${escapeLike("lncrna")}%`);
     } else if (biotype === "non_coding") {
-      conditions.push("cp.gene_flags LIKE ?");
-      flagParams.push("%non_coding%");
+      conditions.push("cp.gene_flags LIKE ? ESCAPE '\\'");
+      flagParams.push(`%${escapeLike("non_coding")}%`);
     } else if (biotype === "lncrna") {
-      conditions.push("cp.gene_flags LIKE ?");
-      flagParams.push("%lncrna%");
+      conditions.push("cp.gene_flags LIKE ? ESCAPE '\\'");
+      flagParams.push(`%${escapeLike("lncrna")}%`);
     }
 
     // 1. Exclude genes with hidden flags
     if (hideFlags.length > 0) {
-      const hideConds = hideFlags.map(() => "cp.gene_flags LIKE ?");
+      const hideConds = hideFlags.map(() => "cp.gene_flags LIKE ? ESCAPE '\\'");
       conditions.push(
         `(cp.gene_flags IS NULL OR NOT (${hideConds.join(" OR ")}))`
       );
       for (const flag of hideFlags) {
-        flagParams.push(`%${flag}%`);
+        flagParams.push(`%${escapeLike(flag)}%`);
       }
     }
 
@@ -200,17 +203,17 @@ export default async function handler(
       // OR (if showOther) it has NONE of the show flags.
       const parts: string[] = [];
       for (const flag of activeShowFlags) {
-        parts.push("cp.gene_flags LIKE ?");
-        flagParams.push(`%${flag}%`);
+        parts.push("cp.gene_flags LIKE ? ESCAPE '\\'");
+        flagParams.push(`%${escapeLike(flag)}%`);
       }
       if (showOther) {
         // Gene has none of the show-category flags
         const noneConditions = SHOW_FLAGS.map(
-          () => "(cp.gene_flags IS NULL OR cp.gene_flags NOT LIKE ?)"
+          () => "(cp.gene_flags IS NULL OR cp.gene_flags NOT LIKE ? ESCAPE '\\')"
         );
         parts.push(`(${noneConditions.join(" AND ")})`);
         for (const flag of SHOW_FLAGS) {
-          flagParams.push(`%${flag}%`);
+          flagParams.push(`%${escapeLike(flag)}%`);
         }
       }
       if (parts.length > 0) {
@@ -240,10 +243,11 @@ export default async function handler(
 
     // Two-CTE approach: ranks are computed over the flag-filtered set,
     // then gene name search is applied as an outer filter so ranks stay stable.
-    const geneSearchWhere = geneSearch
-      ? "WHERE r.human_symbol LIKE ?"
+    const geneSearchLike = geneSearch ? `${escapeLike(geneSearch)}%` : null;
+    const geneSearchWhere = geneSearchLike
+      ? "WHERE r.human_symbol LIKE ? ESCAPE '\\'"
       : "";
-    const geneSearchParams = geneSearch ? [geneSearch + "%"] : [];
+    const geneSearchParams = geneSearchLike ? [geneSearchLike] : [];
 
     const rows = db
       .prepare(
@@ -274,7 +278,7 @@ export default async function handler(
       )
       .all(...flagParams, ...geneSearchParams, pageSize, offset) as Array<Record<string, unknown>>;
 
-    const countResult = geneSearch
+    const countResult = geneSearchLike
       ? db
           .prepare(
             `WITH filtered AS (
@@ -285,9 +289,9 @@ export default async function handler(
              SELECT COUNT(*) as cnt
              FROM filtered f
              JOIN central_gene cg ON cg.id = f.central_gene_id
-             WHERE cg.human_symbol LIKE ?`
+             WHERE cg.human_symbol LIKE ? ESCAPE '\\'`
           )
-          .get(...flagParams, geneSearch + "%") as { cnt: number }
+          .get(...flagParams, geneSearchLike) as { cnt: number }
       : db
           .prepare(
             `SELECT COUNT(*) as cnt FROM ${cpTable} cp ${flagWhere}`

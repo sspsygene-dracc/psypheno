@@ -149,3 +149,25 @@ describe("getDb", () => {
     expect(readSentinel(p)).toBe("hello");
   });
 });
+
+describe("columnExists", () => {
+  it("returns true for existing columns, false for missing columns, and rejects injected table names", async () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec("CREATE TABLE t (id INTEGER, v TEXT)");
+      const { columnExists } = await import("@/lib/db");
+      expect(columnExists(db, "t", "v")).toBe(true);
+      expect(columnExists(db, "t", "missing_col")).toBe(false);
+      expect(columnExists(db, "t); DROP TABLE t;--", "v")).toBe(false);
+      // Confirm table `t` was never touched.
+      const row = db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='t'",
+        )
+        .get() as { name: string } | undefined;
+      expect(row?.name).toBe("t");
+    } finally {
+      db.close();
+    }
+  });
+});

@@ -34,23 +34,27 @@ export function shouldLog(url: string, ms: number): boolean {
   return !STATIC_PREFIXES.some((p) => url.startsWith(p));
 }
 
-class RotatingLog {
+export class RotatingLog {
   private stream: fs.WriteStream | null = null;
   private bytes = 0;
 
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    private readonly maxBytes = MAX_BYTES,
+  ) {}
 
   write(entry: Record<string, unknown>): void {
     const line = JSON.stringify({ t: new Date().toISOString(), ...entry }) + "\n";
+    const lineBytes = Buffer.byteLength(line, "utf8");
     try {
       if (!this.stream) this.open();
-      if (this.bytes + line.length > MAX_BYTES) {
+      if (this.bytes + lineBytes > this.maxBytes) {
         this.stream!.end();
         fs.renameSync(this.file, `${this.file}.1`);
         this.open();
       }
       this.stream!.write(line);
-      this.bytes += line.length;
+      this.bytes += lineBytes;
     } catch (err) {
       // Logging must never take the site down.
       console.error(`request-log: ${(err as Error).message}`);
@@ -83,10 +87,17 @@ class RotatingLog {
 }
 
 function clientIp(req: http.IncomingMessage): string | undefined {
-  // Apache's ProxyPass adds X-Forwarded-For; the socket peer is always 127.0.0.1.
+  // Apache's ProxyPass appends to X-Forwarded-For, so the rightmost entry is
+  // the proxy-observed peer; earlier entries are client-supplied.
   const fwd = req.headers["x-forwarded-for"];
-  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
-  return first || req.socket.remoteAddress;
+  const raw = Array.isArray(fwd) ? fwd.join(",") : fwd;
+  const parts = raw
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const rightmost = parts?.length ? parts[parts.length - 1] : undefined;
+  const ip = rightmost || req.socket.remoteAddress;
+  return ip ? ip.slice(0, 64) : undefined;
 }
 
 let installed = false;
@@ -142,10 +153,10 @@ export function installRequestLog(): void {
 
   // Event-loop stall detector: a timer that fires late means the loop was
   // blocked for the difference — whatever the cause, request or not.
-  let last = Date.now();
+  let last = process.hrtime.bigint();
   setInterval(() => {
-    const now = Date.now();
-    const lag = now - last - STALL_CHECK_MS;
+    const now = process.hrtime.bigint();
+    const lag = Math.round(Number(now - last) / 1e6 - STALL_CHECK_MS);
     if (lag >= STALL_MIN_MS) log.write({ type: "stall", ms: lag });
     last = now;
   }, STALL_CHECK_MS).unref();

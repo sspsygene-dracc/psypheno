@@ -47,11 +47,30 @@ function mockRes(): MockRes {
 }
 
 describe("api/search-text", () => {
-  it("returns 405 for non-GET methods", async () => {
+  it("returns 405 with Allow: GET for non-GET methods", async () => {
     const res = mockRes();
     await handler(mockReq({ method: "POST" }), res);
     expect(res._status).toBe(405);
+    expect(res._headers["allow"]).toBe("GET");
     expect(res._json).toEqual({ error: "Method not allowed" });
+  });
+
+  it("returns 400 when 'text' exceeds 100 chars", async () => {
+    const res = mockRes();
+    await handler(mockReq({ method: "GET", query: { text: "A".repeat(101) } }), res);
+    expect(res._status).toBe(400);
+  });
+
+  it("does not treat % or _ as LIKE wildcards", async () => {
+    const pct = mockRes();
+    await handler(mockReq({ method: "GET", query: { text: "%" } }), pct);
+    expect(pct._status).toBe(200);
+    expect((pct._json as { suggestions: unknown[] }).suggestions).toEqual([]);
+
+    const under = mockRes();
+    await handler(mockReq({ method: "GET", query: { text: "_" } }), under);
+    expect(under._status).toBe(200);
+    expect((under._json as { suggestions: unknown[] }).suggestions).toEqual([]);
   });
 
   it("returns 400 when 'text' is missing", async () => {

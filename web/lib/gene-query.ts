@@ -163,7 +163,7 @@ export function buildFilterClause(opts: {
   return { clause: conditions.join(" AND "), params };
 }
 
-function escapeLike(s: string): string {
+export function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
@@ -285,7 +285,7 @@ export function buildGeneQuery(opts: {
   // Sentinel id means "all control genes" — expand to a kind='control'
   // subquery instead of an exact-match `central_gene_id = ?`.
   const allControls = `SELECT id FROM central_gene WHERE kind = 'control'`;
-  if (opts.perturbedCentralGeneId) {
+  if (opts.perturbedCentralGeneId != null) {
     if (perturbedLTs.length !== 1) return null;
     if (opts.perturbedCentralGeneId === ALL_CONTROLS_SENTINEL_ID) {
       subqueries.push(
@@ -296,7 +296,7 @@ export function buildGeneQuery(opts: {
       params.push(String(opts.perturbedCentralGeneId));
     }
   }
-  if (opts.targetCentralGeneId) {
+  if (opts.targetCentralGeneId != null) {
     if (targetLTs.length !== 1) return null;
     if (opts.targetCentralGeneId === ALL_CONTROLS_SENTINEL_ID) {
       subqueries.push(
@@ -365,7 +365,8 @@ export function queryPage(
   const totalRows = (db.prepare(countSql).get(...params) as { cnt: number }).cnt;
   const totalPages = Math.max(1, Math.ceil(totalRows / ROW_LIMIT));
 
-  const effectivePage = Math.min(page, totalPages);
+  const clampedPage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1;
+  const effectivePage = Math.min(clampedPage, totalPages);
   const offset = (effectivePage - 1) * ROW_LIMIT;
 
   const orderClause = orderBy ?? "";

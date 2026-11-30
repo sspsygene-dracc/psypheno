@@ -5,7 +5,7 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 
 const querySchema = z.object({
-  text: z.string(),
+  text: z.string().max(100),
   direction: z.enum(["perturbed", "target"]).optional(),
 });
 
@@ -14,6 +14,7 @@ export default async function handler(
   res: NextApiResponse,
 ) {
   if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
 

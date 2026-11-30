@@ -32,12 +32,16 @@ function cachedRowCount(db: object, tableName: string, count: () => number): num
   return n;
 }
 
+const MAX_FILTER_ENTRIES = 50;
+const MAX_FILTER_KEY_LEN = 128;
+const MAX_FILTER_VAL_LEN = 256;
+
 const querySchema = z.object({
-  tableName: z.string().min(1),
-  page: z.coerce.number().min(1).optional(),
-  sortBy: z.string().optional(),
-  sortMode: z.string().optional(),
-  filters: z.string().optional(),
+  tableName: z.string().min(1).max(128).regex(/^[A-Za-z0-9_]+$/),
+  page: z.coerce.number().int().min(1).max(1_000_000).optional(),
+  sortBy: z.string().max(128).optional(),
+  sortMode: z.string().max(32).optional(),
+  filters: z.string().max(8192).optional(),
 });
 
 function parseFilters(raw: string | undefined): Record<string, string> | null {
@@ -47,7 +51,15 @@ function parseFilters(raw: string | undefined): Record<string, string> | null {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === "string" && v.trim()) out[k] = v;
+      if (Object.keys(out).length >= MAX_FILTER_ENTRIES) break;
+      if (
+        k.length <= MAX_FILTER_KEY_LEN &&
+        typeof v === "string" &&
+        v.length <= MAX_FILTER_VAL_LEN &&
+        v.trim()
+      ) {
+        out[k] = v;
+      }
     }
     return Object.keys(out).length > 0 ? out : null;
   } catch {
@@ -60,6 +72,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -68,7 +81,12 @@ export default async function handler(
     return res.status(400).json({ error: "Invalid request query" });
   }
 
-  const tableName = sanitizeIdentifier(parse.data.tableName);
+  let tableName: string;
+  try {
+    tableName = sanitizeIdentifier(parse.data.tableName);
+  } catch {
+    return res.status(400).json({ error: "Invalid table name" });
+  }
   const page = parse.data.page ?? 1;
 
   try {

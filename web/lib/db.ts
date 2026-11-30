@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
+import { sanitizeIdentifier } from "@/lib/gene-query";
 
 let dbInstance: Database.Database | null = null;
 let cachedKey: string | null = null;
@@ -285,7 +286,8 @@ export function columnExists(
   schema: "main" | "meta" | "overview" = "main"
 ): boolean {
   try {
-    const cols = db.pragma(`${schema}.table_info(${table})`) as Array<{
+    const safeTable = sanitizeIdentifier(table);
+    const cols = db.pragma(`${schema}.table_info(${safeTable})`) as Array<{
       name: string;
     }>;
     return cols.some((c) => c.name === column);

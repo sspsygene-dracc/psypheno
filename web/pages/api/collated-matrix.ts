@@ -192,12 +192,24 @@ function buildSummaryResponse(args: {
   byId: Map<number, MatrixGeneRow>;
   modalities: ModalityRow[];
   datasetMeta: Map<string, DatasetMeta>;
+  collatedAvailable: boolean;
   floor: number;
   topM: number;
   builtAt: string | null;
   K: number;
 }): CollatedMatrixResponse {
-  const { db, genes, byId, modalities, datasetMeta, floor, topM, builtAt, K } = args;
+  const {
+    db,
+    genes,
+    byId,
+    modalities,
+    datasetMeta,
+    collatedAvailable,
+    floor,
+    topM,
+    builtAt,
+    K,
+  } = args;
 
   const rows = db
     .prepare(
@@ -340,7 +352,7 @@ function buildSummaryResponse(args: {
     meta: {
       mode: "summary",
       summaryAvailable: true,
-      collatedAvailable: true,
+      collatedAvailable,
       colsPerDataset: K,
       expandedColumnCount: columns.length,
       expandedColumnsAvailable: columns.length,
@@ -371,13 +383,24 @@ function buildCollatedResponse(args: {
   db: ReturnType<typeof getDb>;
   genes: MatrixGeneRow[];
   byId: Map<number, MatrixGeneRow>;
+  summaryAvailable: boolean;
   readouts: number;
   floor: number;
   topM: number;
   builtAt: string | null;
   K: number;
 }): CollatedMatrixResponse {
-  const { db, genes, byId, readouts, floor, topM, builtAt, K } = args;
+  const {
+    db,
+    genes,
+    byId,
+    summaryAvailable,
+    readouts,
+    floor,
+    topM,
+    builtAt,
+    K,
+  } = args;
   const groups = db
     .prepare(
       "SELECT collate_group, label, studies FROM overview.overview_matrix_collated_groups " +
@@ -481,7 +504,7 @@ function buildCollatedResponse(args: {
     genes,
     meta: {
       mode: "collated",
-      summaryAvailable: true,
+      summaryAvailable,
       collatedAvailable: true,
       collatedStudies: studies,
       collatedStudiesInSeveralSections: studies
@@ -508,6 +531,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -535,20 +559,25 @@ export default async function handler(
       "overview_matrix_summary_columns",
       "overview"
     );
-    if (mode === "summary" && !summaryAvailable) {
-      setReadCacheHeaders(res);
-      return res.status(200).json(emptyResponse(K, mode));
-    }
     const collatedAvailable = tableExists(
       db,
       "overview_matrix_collated_columns",
       "overview"
     );
-    if (mode === "collated" && !collatedAvailable) {
+    if (mode === "summary" && !summaryAvailable) {
+      const empty = emptyResponse(K, mode);
       setReadCacheHeaders(res);
       return res.status(200).json({
-        ...emptyResponse(K, mode),
-        meta: { ...emptyResponse(K, mode).meta, summaryAvailable, materialized: true },
+        ...empty,
+        meta: { ...empty.meta, collatedAvailable, materialized: true },
+      });
+    }
+    if (mode === "collated" && !collatedAvailable) {
+      const empty = emptyResponse(K, mode);
+      setReadCacheHeaders(res);
+      return res.status(200).json({
+        ...empty,
+        meta: { ...empty.meta, summaryAvailable, materialized: true },
       });
     }
 
@@ -566,38 +595,37 @@ export default async function handler(
     genes.sort(compareGeneRows);
     const byId = new Map(genes.map((g) => [g.centralGeneId, g]));
 
-    const info = new Map(
-      (
-        db
-          .prepare("SELECT key, value FROM overview.overview_matrix_info")
-          .all() as Array<{ key: string; value: string }>
-      ).map((r) => [r.key, r.value])
-    );
+    const info = tableExists(db, "overview_matrix_info", "overview")
+      ? new Map(
+          (
+            db
+              .prepare("SELECT key, value FROM overview.overview_matrix_info")
+              .all() as Array<{ key: string; value: string }>
+          ).map((r) => [r.key, r.value])
+        )
+      : new Map<string, string>();
     const floor = Math.max(1, Number(info.get("min_groups_floor") ?? 2) || 2);
     const topM = Math.max(1, Number(info.get("materialize_top_m") ?? 200) || 200);
 
-    // modality_key → cell-key prefix.
-    const prefixByModality = (
-      db
-        .prepare(
-          "SELECT modality_key, column_prefix FROM overview.overview_matrix_expansions"
-        )
-        .all() as Array<{ modality_key: string; column_prefix: string }>
-    ).reduce(
-      (acc, r) => acc.set(r.modality_key, r.column_prefix),
-      new Map<string, string>()
-    );
+    if (mode === "collated") {
+      const body = buildCollatedResponse({
+        db,
+        genes,
+        byId,
+        summaryAvailable,
+        readouts,
+        floor,
+        topM,
+        builtAt: info.get("built_at") ?? null,
+        K,
+      });
+      setReadCacheHeaders(res);
+      return res.status(200).json(body);
+    }
 
     // Section order + labels from the modality taxonomy; any expanded modality
     // missing from it still renders (labeled by its key) after the known ones.
     const modalities = loadModalities(db);
-    const orderedModalityKeys = [
-      ...modalities.filter((m) => prefixByModality.has(m.key)).map((m) => m.key),
-      ...[...prefixByModality.keys()].filter(
-        (k) => !modalities.some((m) => m.key === k)
-      ),
-    ];
-    const labelByModality = new Map(modalities.map((m) => [m.key, m.label]));
 
     // Fuller dataset identity for the author-year label + band tooltip, and the
     // dataset tags the By study view can group its columns by. Tag columns a
@@ -644,6 +672,44 @@ export default async function handler(
         experimentType: r.experiment_type,
       };
     }
+
+    if (mode === "summary") {
+      const body = buildSummaryResponse({
+        db,
+        genes,
+        byId,
+        modalities,
+        datasetMeta,
+        collatedAvailable,
+        floor,
+        topM,
+        builtAt: info.get("built_at") ?? null,
+        K,
+      });
+      body.datasetGroups = groupsForColumns(body.columns, datasetGroups);
+      setReadCacheHeaders(res);
+      return res.status(200).json(body);
+    }
+
+    // modality_key → cell-key prefix.
+    const prefixByModality = (
+      db
+        .prepare(
+          "SELECT modality_key, column_prefix FROM overview.overview_matrix_expansions"
+        )
+        .all() as Array<{ modality_key: string; column_prefix: string }>
+    ).reduce(
+      (acc, r) => acc.set(r.modality_key, r.column_prefix),
+      new Map<string, string>()
+    );
+
+    const orderedModalityKeys = [
+      ...modalities.filter((m) => prefixByModality.has(m.key)).map((m) => m.key),
+      ...[...prefixByModality.keys()].filter(
+        (k) => !modalities.some((m) => m.key === k)
+      ),
+    ];
+    const labelByModality = new Map(modalities.map((m) => [m.key, m.label]));
 
     const sections: MatrixSection[] = [];
     const columns: MatrixColumn[] = [];
@@ -701,38 +767,6 @@ export default async function handler(
           )
           .raw()
       : null;
-
-    if (mode === "collated") {
-      const body = buildCollatedResponse({
-        db,
-        genes,
-        byId,
-        readouts,
-        floor,
-        topM,
-        builtAt: info.get("built_at") ?? null,
-        K,
-      });
-      setReadCacheHeaders(res);
-      return res.status(200).json(body);
-    }
-
-    if (mode === "summary") {
-      const body = buildSummaryResponse({
-        db,
-        genes,
-        byId,
-        modalities,
-        datasetMeta,
-        floor,
-        topM,
-        builtAt: info.get("built_at") ?? null,
-        K,
-      });
-      body.datasetGroups = groupsForColumns(body.columns, datasetGroups);
-      setReadCacheHeaders(res);
-      return res.status(200).json(body);
-    }
 
     // Compact single-gene studies: condition columns, grouped by modality.
     // Absent in overview DBs built before them.
@@ -914,7 +948,9 @@ export default async function handler(
         >) {
           const gene = byId.get(geneId);
           if (!gene) continue;
-          gene.cells[keyFor(condition)] = {
+          const rank = rankOf.get(condition);
+          if (rank === undefined) continue;
+          gene.cells[`${prefix}:${table}:__condition__:${rank}`] = {
             value: Math.round(Math.log10(1 + nSig) * 1000) / 1000,
             nSig,
             nMeasured,

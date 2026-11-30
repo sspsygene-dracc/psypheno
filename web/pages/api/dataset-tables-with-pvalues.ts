@@ -1,5 +1,5 @@
 import { NextApiRequest, NextApiResponse } from "next";
-import { getDb, getMetaStatus } from "@/lib/db";
+import { getDb, getMetaStatus, tableExists } from "@/lib/db";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
 
 export default async function handler(
@@ -7,6 +7,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -39,41 +40,47 @@ export default async function handler(
 
     // Also fetch assay type labels
     let assayTypeLabels: Record<string, string> = {};
-    try {
-      const assayRows = db
-        .prepare("SELECT key, label FROM assay_types")
-        .all() as Array<{ key: string; label: string }>;
-      assayTypeLabels = Object.fromEntries(
-        assayRows.map((r) => [r.key, r.label])
-      );
-    } catch {
-      // assay_types table may not exist
+    if (tableExists(db, "assay_types")) {
+      try {
+        const assayRows = db
+          .prepare("SELECT key, label FROM assay_types")
+          .all() as Array<{ key: string; label: string }>;
+        assayTypeLabels = Object.fromEntries(
+          assayRows.map((r) => [r.key, r.label])
+        );
+      } catch (err) {
+        console.error("dataset-tables-with-pvalues assay_types query error", err);
+      }
     }
 
     // Fetch condition type labels
     let conditionTypeLabels: Record<string, string> = {};
-    try {
-      const diseaseRows = db
-        .prepare("SELECT key, label FROM condition_types")
-        .all() as Array<{ key: string; label: string }>;
-      conditionTypeLabels = Object.fromEntries(
-        diseaseRows.map((r) => [r.key, r.label])
-      );
-    } catch {
-      // condition_types table may not exist
+    if (tableExists(db, "condition_types")) {
+      try {
+        const diseaseRows = db
+          .prepare("SELECT key, label FROM condition_types")
+          .all() as Array<{ key: string; label: string }>;
+        conditionTypeLabels = Object.fromEntries(
+          diseaseRows.map((r) => [r.key, r.label])
+        );
+      } catch (err) {
+        console.error("dataset-tables-with-pvalues condition_types query error", err);
+      }
     }
 
     // Fetch organism type labels
     let organismTypeLabels: Record<string, string> = {};
-    try {
-      const organismRows = db
-        .prepare("SELECT key, label FROM organism_types")
-        .all() as Array<{ key: string; label: string }>;
-      organismTypeLabels = Object.fromEntries(
-        organismRows.map((r) => [r.key, r.label])
-      );
-    } catch {
-      // organism_types table may not exist
+    if (tableExists(db, "organism_types")) {
+      try {
+        const organismRows = db
+          .prepare("SELECT key, label FROM organism_types")
+          .all() as Array<{ key: string; label: string }>;
+        organismTypeLabels = Object.fromEntries(
+          organismRows.map((r) => [r.key, r.label])
+        );
+      } catch (err) {
+        console.error("dataset-tables-with-pvalues organism_types query error", err);
+      }
     }
 
     // Fetch available filter combinations from combined_pvalue_groups. Each
@@ -90,33 +97,38 @@ export default async function handler(
       numSourceTables: number;
       sourceTableNames: string[];
     }> = [];
-    try {
-      const rawGroups = db
-        .prepare("SELECT assay_filter, condition_filter, organism_filter, direction, regulation, table_name, num_source_tables, source_table_names FROM meta.combined_pvalue_groups")
-        .all() as Array<{
-          assay_filter: string | null;
-          condition_filter: string | null;
-          organism_filter: string | null;
-          direction: string;
-          regulation: string;
-          table_name: string | null;
-          num_source_tables: number;
-          source_table_names: string | null;
-        }>;
-      combinedPvalueGroups = rawGroups.map((g) => ({
-        assayFilter: g.assay_filter,
-        conditionFilter: g.condition_filter,
-        organismFilter: g.organism_filter,
-        direction: g.direction,
-        regulation: g.regulation,
-        tableName: g.table_name,
-        numSourceTables: g.num_source_tables,
-        sourceTableNames: g.source_table_names
-          ? g.source_table_names.split(",").map((s) => s.trim()).filter(Boolean)
-          : [],
-      }));
-    } catch {
-      // table may not exist
+    if (
+      getMetaStatus().attached &&
+      tableExists(db, "combined_pvalue_groups", "meta")
+    ) {
+      try {
+        const rawGroups = db
+          .prepare("SELECT assay_filter, condition_filter, organism_filter, direction, regulation, table_name, num_source_tables, source_table_names FROM meta.combined_pvalue_groups")
+          .all() as Array<{
+            assay_filter: string | null;
+            condition_filter: string | null;
+            organism_filter: string | null;
+            direction: string;
+            regulation: string;
+            table_name: string | null;
+            num_source_tables: number;
+            source_table_names: string | null;
+          }>;
+        combinedPvalueGroups = rawGroups.map((g) => ({
+          assayFilter: g.assay_filter,
+          conditionFilter: g.condition_filter,
+          organismFilter: g.organism_filter,
+          direction: g.direction,
+          regulation: g.regulation,
+          tableName: g.table_name,
+          numSourceTables: g.num_source_tables,
+          sourceTableNames: g.source_table_names
+            ? g.source_table_names.split(",").map((s) => s.trim()).filter(Boolean)
+            : [],
+        }));
+      } catch (err) {
+        console.error("dataset-tables-with-pvalues combined_pvalue_groups query error", err);
+      }
     }
 
     setReadCacheHeaders(res);

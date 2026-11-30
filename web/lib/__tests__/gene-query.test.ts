@@ -1,14 +1,17 @@
 import { describe, it, expect } from "vitest";
+import Database from "better-sqlite3";
 import {
   ALL_CONTROLS_SENTINEL_ID,
   buildBestOfColumnsExpr,
   buildFilterClause,
   buildGeneQuery,
   buildOrderByClause,
+  escapeLike,
   parseDisplayColumns,
   parseLinkTablesForDirection,
   parseSourceColumnsForDirection,
   pickDefaultSortColumn,
+  queryPage,
   sanitizeIdentifier,
   validateSortColumn,
 } from "@/lib/gene-query";
@@ -379,5 +382,41 @@ describe("buildGeneQuery", () => {
     expect(q!.fromAndWhere).toContain("FROM central_gene WHERE kind = 'control'");
     // Sentinel path doesn't bind the id as a parameter.
     expect(q!.params).toEqual([]);
+  });
+
+  it("treats centralGeneId = 0 (A1BG) as a valid gene ID on either side", () => {
+    const q = buildGeneQuery({
+      baseTable,
+      displayCols,
+      linkTablesRaw: "c1:lt_p:perturbed,c2:lt_t:target",
+      perturbedCentralGeneId: 0,
+      targetCentralGeneId: 0,
+    });
+    expect(q).not.toBeNull();
+    expect(q!.fromAndWhere).toContain("INTERSECT");
+    expect(q!.params).toEqual(["0", "0"]);
+  });
+});
+
+describe("escapeLike", () => {
+  it("escapes %, _, and backslash", () => {
+    expect(escapeLike("A%B_C\\D")).toBe("A\\%B\\_C\\\\D");
+  });
+});
+
+describe("queryPage", () => {
+  it("clamps page <= 0 and NaN to page 1 (OFFSET 0)", () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec("CREATE TABLE items (x TEXT)");
+      db.exec("INSERT INTO items VALUES ('a'), ('b')");
+      for (const badPage of [0, -5, Number.NaN, 1.8]) {
+        const res = queryPage(db, "b.x", "FROM items b", [], badPage);
+        expect(res.page).toBe(1);
+        expect(res.rows).toHaveLength(2);
+      }
+    } finally {
+      db.close();
+    }
   });
 });

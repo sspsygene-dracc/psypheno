@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
+import { escapeLike } from "@/lib/gene-query";
 import { SearchSuggestion } from "@/state/SearchSuggestion";
 
 const querySchema = z.object({
@@ -17,6 +18,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -27,7 +29,7 @@ export default async function handler(
   const { page, pageSize, sortBy: sortByRaw, sortDir: sortDirRaw } = parse.data;
   const qRaw = parse.data.q.trim();
   const q = qRaw.toLowerCase();
-  const likePrefix = `${q}%`;
+  const likePrefix = `${escapeLike(q)}%`;
 
   try {
     const db = getDb();
@@ -41,15 +43,15 @@ export default async function handler(
     if (q.length > 0) {
       filters.unshift(
         `(
-          LOWER(cg.human_symbol) LIKE ?
-          OR LOWER(cg.mouse_symbols) LIKE ?
+          LOWER(cg.human_symbol) LIKE ? ESCAPE '\\'
+          OR LOWER(cg.mouse_symbols) LIKE ? ESCAPE '\\'
           OR EXISTS (
             SELECT 1 FROM extra_gene_synonyms s
-            WHERE s.central_gene_id = cg.id AND LOWER(s.synonym) LIKE ?
+            WHERE s.central_gene_id = cg.id AND LOWER(s.synonym) LIKE ? ESCAPE '\\'
           )
           OR EXISTS (
             SELECT 1 FROM extra_mouse_symbols s
-            WHERE s.central_gene_id = cg.id AND LOWER(s.symbol) LIKE ?
+            WHERE s.central_gene_id = cg.id AND LOWER(s.symbol) LIKE ? ESCAPE '\\'
           )
         )`
       );

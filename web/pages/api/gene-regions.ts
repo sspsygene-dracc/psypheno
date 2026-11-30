@@ -90,6 +90,7 @@ export default async function handler(
 ) {
   if (!REGIONS_ENABLED) return res.status(404).json({ error: "Not found" });
   if (req.method !== "GET") {
+    res.setHeader("Allow", "GET");
     return res.status(405).json({ error: "Method not allowed" });
   }
   const parsed = querySchema.safeParse(req.query);
@@ -109,8 +110,10 @@ export default async function handler(
       ...(!pairMode && q.gene && !either ? [q.gene] : []),
     ];
     const empty: GeneRegionsResponse = { perturbed, target, either, notFound, tables: [], excluded: [] };
-    setReadCacheHeaders(res);
-    if (notFound.length > 0) return res.status(200).json(empty);
+    if (notFound.length > 0) {
+      setReadCacheHeaders(res);
+      return res.status(200).json(empty);
+    }
 
     const db = getDb();
     const rows = db
@@ -185,6 +188,7 @@ export default async function handler(
       }
     }
 
+    setReadCacheHeaders(res);
     return res.status(200).json({ ...empty, tables, excluded });
   } catch (err) {
     console.error("gene-regions handler error", err);

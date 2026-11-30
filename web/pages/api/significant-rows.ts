@@ -10,7 +10,7 @@ import {
 } from "@/lib/gene-query";
 
 const bodySchema = z.object({
-  centralGeneId: z.number().min(0),
+  centralGeneId: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   filterBy: z.enum(["pvalue", "fdr"]),
   sortBy: z.enum(["pvalue", "fdr"]),
   direction: z.enum(["target", "perturbed"]).optional(),
@@ -21,6 +21,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -83,8 +84,17 @@ export default async function handler(
       if (!sortColsRaw) continue;
 
       const baseTable = sanitizeIdentifier(t.table_name);
-      const filterCols = filterColsRaw.split(",").map((c) => sanitizeIdentifier(c.trim()));
-      const sortCols = sortColsRaw.split(",").map((c) => sanitizeIdentifier(c.trim()));
+      const filterCols = filterColsRaw
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .map(sanitizeIdentifier);
+      const sortCols = sortColsRaw
+        .split(",")
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .map(sanitizeIdentifier);
+      if (filterCols.length === 0 || sortCols.length === 0) continue;
       const displayCols = parseDisplayColumns(t.display_columns);
       if (displayCols.length === 0) continue;
 

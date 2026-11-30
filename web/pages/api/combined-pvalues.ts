@@ -1,6 +1,6 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
-import { getDb, getMetaStatus } from "@/lib/db";
+import { getDb, getMetaStatus, tableExists } from "@/lib/db";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { getOrthologNotes } from "@/lib/orthologs";
 import {
@@ -10,15 +10,15 @@ import {
 } from "@/lib/gene-query";
 
 const bodySchema = z.object({
-  centralGeneId: z.number().min(0),
+  centralGeneId: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   direction: z.enum(["target", "perturbed"]).optional(),
   regulation: z.enum(["any", "up", "down"]).optional(),
   // Dataset-restrictor facets (assay/condition/organism) the breakdown should
   // subset to. Null = "All" for that facet. Applied on both the home page and
   // /most-significant.
-  assayFilter: z.string().regex(/^[a-z0-9_]+$/).nullable().optional(),
-  conditionFilter: z.string().regex(/^[a-z0-9_]+$/).nullable().optional(),
-  organismFilter: z.string().regex(/^[a-z0-9_]+$/).nullable().optional(),
+  assayFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().optional(),
+  conditionFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().optional(),
+  organismFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().optional(),
   // When true (the /most-significant gene expansion), the breakdown is further
   // restricted to the datasets that actually fed the meta-analysis for the
   // selected group, and the combined number comes from that group's table.
@@ -40,6 +40,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -88,14 +89,17 @@ export default async function handler(
           ) as
           | { table_name: string | null; source_table_names: string | null }
           | undefined;
-        combinedTable = grp?.table_name ? `meta.${grp.table_name}` : null;
+        combinedTable = grp?.table_name
+          ? `meta.${sanitizeIdentifier(grp.table_name)}`
+          : null;
         metaSourceSet = new Set(
           (grp?.source_table_names ?? "")
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean),
         );
-      } catch {
+      } catch (err) {
+        console.error("combined-pvalues group lookup failed", err);
         // Group lookup failed (meta DB shape mismatch) — fall back to the
         // global table with no source-table restriction.
         metaSourceSet = null;
@@ -126,7 +130,8 @@ export default async function handler(
              FROM ${combinedTable} WHERE central_gene_id = ?`
           )
           .get(centralGeneId) as CombinedRow | undefined;
-      } catch {
+      } catch (err) {
+        console.error("combined-pvalues meta query failed", err);
         combined = undefined;
       }
     }
@@ -281,21 +286,23 @@ export default async function handler(
               : null,
           });
         }
-      } catch {
-        // Skip tables that fail
+      } catch (err) {
+        console.error(`combined-pvalues query failed for table ${t.table_name}`, err);
       }
     }
 
     let geneDescription: string | null = null;
-    try {
-      const descRow = db
-        .prepare(
-          "SELECT description FROM gene_descriptions WHERE central_gene_id = ?"
-        )
-        .get(centralGeneId) as { description: string } | undefined;
-      geneDescription = descRow?.description ?? null;
-    } catch {
-      // gene_descriptions table may not exist yet
+    if (tableExists(db, "gene_descriptions")) {
+      try {
+        const descRow = db
+          .prepare(
+            "SELECT description FROM gene_descriptions WHERE central_gene_id = ?"
+          )
+          .get(centralGeneId) as { description: string } | undefined;
+        geneDescription = descRow?.description ?? null;
+      } catch (err) {
+        console.error("combined-pvalues gene_descriptions query failed", err);
+      }
     }
 
     let llmResult: {
@@ -304,27 +311,29 @@ export default async function handler(
       status: string;
       searchDate: string;
     } | null = null;
-    try {
-      const llmRow = db
-        .prepare(
-          "SELECT pubmed_links, summary, status, search_date FROM llm_gene_results WHERE central_gene_id = ?"
-        )
-        .get(centralGeneId) as {
-        pubmed_links: string | null;
-        summary: string | null;
-        status: string;
-        search_date: string;
-      } | undefined;
-      if (llmRow) {
-        llmResult = {
-          pubmedLinks: llmRow.pubmed_links,
-          summary: llmRow.summary,
-          status: llmRow.status,
-          searchDate: llmRow.search_date,
-        };
+    if (tableExists(db, "llm_gene_results")) {
+      try {
+        const llmRow = db
+          .prepare(
+            "SELECT pubmed_links, summary, status, search_date FROM llm_gene_results WHERE central_gene_id = ?"
+          )
+          .get(centralGeneId) as {
+          pubmed_links: string | null;
+          summary: string | null;
+          status: string;
+          search_date: string;
+        } | undefined;
+        if (llmRow) {
+          llmResult = {
+            pubmedLinks: llmRow.pubmed_links,
+            summary: llmRow.summary,
+            status: llmRow.status,
+            searchDate: llmRow.search_date,
+          };
+        }
+      } catch (err) {
+        console.error("combined-pvalues llm_gene_results query failed", err);
       }
-    } catch {
-      // llm_gene_results table may not exist yet
     }
 
     setReadCacheHeaders(res);

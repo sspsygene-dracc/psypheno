@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
 import {
+  ALL_CONTROLS_SENTINEL_ID,
   sanitizeIdentifier,
   parseDisplayColumns,
   buildGeneQuery,
@@ -13,11 +14,23 @@ import {
 } from "@/lib/gene-query";
 
 const bodySchema = z.object({
-  tableName: z.string().min(1),
-  page: z.number().min(1),
-  perturbedCentralGeneId: z.number().nullable().optional(),
-  targetCentralGeneId: z.number().nullable().optional(),
-  sortBy: z.string().optional(),
+  tableName: z.string().min(1).max(128).regex(/^[A-Za-z0-9_]+$/),
+  page: z.number().int().min(1).max(1_000_000),
+  perturbedCentralGeneId: z
+    .number()
+    .int()
+    .min(ALL_CONTROLS_SENTINEL_ID)
+    .max(Number.MAX_SAFE_INTEGER)
+    .nullable()
+    .optional(),
+  targetCentralGeneId: z
+    .number()
+    .int()
+    .min(ALL_CONTROLS_SENTINEL_ID)
+    .max(Number.MAX_SAFE_INTEGER)
+    .nullable()
+    .optional(),
+  sortBy: z.string().max(128).optional(),
   sortMode: z.enum(["asc", "desc", "asc_abs", "desc_abs"]).optional(),
 });
 
@@ -26,6 +39,7 @@ export default async function handler(
   res: NextApiResponse
 ) {
   if (req.method !== "POST") {
+    res.setHeader("Allow", "POST");
     return res.status(405).json({ error: "Method not allowed" });
   }
 
@@ -36,7 +50,7 @@ export default async function handler(
 
   const { tableName, page, perturbedCentralGeneId, targetCentralGeneId } = parse.data;
 
-  if (!perturbedCentralGeneId && !targetCentralGeneId) {
+  if (perturbedCentralGeneId == null && targetCentralGeneId == null) {
     return res.status(400).json({ error: "At least one gene ID is required" });
   }
 

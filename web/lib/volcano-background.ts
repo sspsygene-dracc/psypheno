@@ -110,10 +110,13 @@ export function getVolcanoBackground(
     const meta = db
       .prepare(`SELECT link_tables FROM data_tables WHERE table_name = ?`)
       .get(tableName) as { link_tables: string | null } | undefined;
-    const linkTablesRaw = meta?.link_tables || "";
+    if (!meta) {
+      return { ok: false, error: "Table has no effect or significance columns" };
+    }
+    const linkTablesRaw = meta.link_tables || "";
     if (
       parseLinkTablesForDirection(linkTablesRaw, "perturbed").length !== 1 ||
-      (perturbedCentralGeneId > 0 && isPerGeneTable(db, linkTablesRaw))
+      (perturbedCentralGeneId >= 0 && isPerGeneTable(db, linkTablesRaw))
     ) {
       perturbedCentralGeneId = undefined;
     }
@@ -127,6 +130,7 @@ export function getVolcanoBackground(
     return hit;
   }
   const result = computeVolcanoBackground(db, tableName, perturbedCentralGeneId);
+  if (!result.ok) return result;
   cache.set(key, result);
   if (perturbedCentralGeneId !== undefined) {
     let geneEntries = 0;
@@ -273,22 +277,23 @@ function computeVolcanoBackground(
   // dataset only ships FDR (e.g. perturb_fish_astro publishes qval but no
   // raw pvalue). The frontend renders `-log10(<column-name>)` from
   // `pvalueColumn`, so it'll say `-log10(qval)` automatically.
-  if (
-    !tableMeta ||
-    !tableMeta.effect_column ||
-    (!tableMeta.pvalue_column && !tableMeta.fdr_column)
-  ) {
+  const effectColRaw = tableMeta?.effect_column?.trim();
+  const pvalueSourceRaw =
+    tableMeta?.pvalue_column?.trim() || tableMeta?.fdr_column?.trim() || "";
+  if (!tableMeta || !effectColRaw || !pvalueSourceRaw) {
     return { ok: false, error: "Table has no effect or significance columns" };
   }
 
   const baseTable = sanitizeIdentifier(tableName);
   const displayCols = parseDisplayColumns(tableMeta.display_columns);
-  const effectCol = sanitizeIdentifier(tableMeta.effect_column);
-  const pvalueSource = tableMeta.pvalue_column || tableMeta.fdr_column!;
-  const pvalueCol = sanitizeIdentifier(pvalueSource.split(",")[0]);
-  const fdrCol = tableMeta.fdr_column
-    ? sanitizeIdentifier(tableMeta.fdr_column.split(",")[0])
-    : null;
+  const effectCol = sanitizeIdentifier(effectColRaw);
+  const pvalueFirst = pvalueSourceRaw.split(",")[0]?.trim() || "";
+  if (!pvalueFirst) {
+    return { ok: false, error: "Table has no effect or significance columns" };
+  }
+  const pvalueCol = sanitizeIdentifier(pvalueFirst);
+  const fdrFirst = tableMeta.fdr_column?.split(",")[0]?.trim() || "";
+  const fdrCol = fdrFirst ? sanitizeIdentifier(fdrFirst) : null;
 
   if (!displayCols.includes(effectCol) || !displayCols.includes(pvalueCol)) {
     return { ok: false, error: "effect/significance columns not in display_columns" };
@@ -335,7 +340,7 @@ function computeVolcanoBackground(
   let backgroundFilter = "";
   const backgroundParams: unknown[] = [];
   const isAllControls = perturbedCentralGeneId === ALL_CONTROLS_SENTINEL_ID;
-  if (perturbedCentralGeneId && perturbedLTs.length === 1) {
+  if (perturbedCentralGeneId != null && perturbedLTs.length === 1) {
     if (isAllControls) {
       // "All controls" → restrict the background to control-perturbation
       // rows. Inverse of the default-exclusion below; users searching
@@ -453,7 +458,7 @@ function computeVolcanoBackground(
       pvalueCol,
       fdrCol,
       perGeneTable: isPerGeneTable(db, linkTablesRaw),
-      effectColumn: tableMeta.effect_column,
+      effectColumn: effectColRaw,
       fdrColumn: tableMeta.fdr_column,
       labelDirection,
       nNonNull,
