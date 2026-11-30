@@ -1,0 +1,21 @@
+# Fernandez Garcia et al. 2026 — Transcriptomic and phenotypic convergence of neurodevelopmental disorder risk genes in vitro and in vivo
+# Journal: Nature Neuroscience (2026)
+# DOI: 10.1038/s41593-026-02247-7
+# PMID: 42032432
+#
+# Source files downloaded from supplementary materials:
+# - bioRxiv preprint supplement: https://www.biorxiv.org/content/10.1101/2024.08.23.609190v4.supplementary-material
+# - Nature Neuroscience supplementary data: https://www.nature.com/articles/s41593-026-02247-7#Sec47
+#
+# Raw input files:
+#   Supplemental_Data_2(META_DEGs).csv
+#   HumanName_Baseline_behavior_pvalues.csv  (from Supplemental Data 3 download media-5.xlsx)
+#
+# Preprocessing:
+#   python preprocess.py
+# Generates:
+#   Supplemental_Data_2(META_DEGs)_cleaned.csv
+#   HumanName_Baseline_behavior_pvalues_cleaned.csv
+#   preprocessing.yaml
+#
+# Refresh cadence: static (published peer-reviewed study).

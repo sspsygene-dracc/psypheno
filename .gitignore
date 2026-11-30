@@ -34,3 +34,6 @@ meeting-notes/
 
 # Phenotype submission template drafts and their source files (not for the repo)
 phenotype-template/
+
+# Dataset paper PDFs (never redistribute copyrighted papers)
+data/datasets/**/*.pdf

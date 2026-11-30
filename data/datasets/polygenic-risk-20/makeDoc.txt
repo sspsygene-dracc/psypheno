@@ -1,0 +1,17 @@
+# Deans et al. 2026 — Functional implications of polygenic risk for schizophrenia in human neurons
+# Journal: Nature Communications (2026)
+# DOI: 10.1038/s41467-025-67959-z
+# PMID: 41519853
+#
+# Source files extracted from supplementary spreadsheets 1 and 2 of the paper:
+#   Supp_1_all.csv  (arrayed CRISPRa/shRNA bulk RNA-seq DEGs)
+#   Supp_2_all.csv  (pooled CRISPRa ECCITE-seq DEGs)
+#
+# Preprocessing:
+#   python preprocess.py
+# Generates:
+#   Supp_1_all_cleaned.csv
+#   Supp_2_all_cleaned.csv
+#   preprocessing.yaml
+#
+# Refresh cadence: static (published peer-reviewed study).

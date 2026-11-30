@@ -1,0 +1,20 @@
+# Weinschutz Mendes et al. 2023 — High-throughput functional analysis of autism genes in zebrafish identifies convergence in dopaminergic and neuroimmune pathways
+# Journal: Cell Reports (2023)
+# DOI: 10.1016/j.celrep.2023.112243
+# PMID: 36933215
+#
+# Source files downloaded from Cell Reports supplementary materials:
+#   https://www.sciencedirect.com/science/article/pii/S2211124723002541?via%3Dihub#app2
+#   https://ars.els-cdn.com/content/image/1-s2.0-S2211124723002541-mmc3.xlsx
+#
+# Raw input files:
+#   1-s2.0-S2211124723002541-mmc5.txt  (Table S4 pERK/tERK whole-brain activity mapping)
+#   RestWake_VisStart_byGene.csv       (exported from Table S2 mmc3.xlsx)
+#
+# Preprocessing:
+#   python preprocess.py
+# Generates:
+#   1-s2.0-S2211124723002541-mmc5_cleaned.txt
+#   preprocessing.yaml
+#
+# Refresh cadence: static (published peer-reviewed study).

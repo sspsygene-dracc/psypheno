@@ -1,11 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // E2E tests assume a Next.js dev server is already running on
-// `baseURL` (default: http://localhost:3000). The repo's CLAUDE.md
-// notes the user often has :3000 running already, and Next 16 / Turbopack
-// only allows one dev server per checkout — so we deliberately do NOT
-// launch one from here. Set E2E_BASE_URL to point at a different host
-// or port (e.g. a worktree's :3010 instance).
+// `baseURL` (default: http://localhost:3000). Next 16 / Turbopack
+// only allows one dev server per checkout (and a dev server may already
+// be running on :3000) — so we deliberately do NOT launch one from here.
+// Set E2E_BASE_URL to point at a different host or port (e.g. a
+// worktree's :3010 instance).
 const baseURL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 
 export default defineConfig({

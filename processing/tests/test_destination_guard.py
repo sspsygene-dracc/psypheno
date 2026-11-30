@@ -132,7 +132,7 @@ def _expect_leak(db: Path, config_root: Path, needle: str) -> None:
     assert EMBARGOED in message
     # The banner is the operator's instruction; it must always be present.
     assert "PROMOTION ABORTED" in message
-    assert "jbirgmei@gmail.com" in message
+    assert "psygene@ucsc.edu" in message
 
 
 def test_clean_db_passes(clean: tuple[Path, Path]) -> None:

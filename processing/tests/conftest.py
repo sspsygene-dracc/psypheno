@@ -78,7 +78,7 @@ def _resolve_real_homology_dir() -> Path:
         "Could not find data/homology/. Set $SSPSYGENE_TEST_HOMOLOGY_DIR to "
         "an absolute path containing "
         f"{', '.join(_REQUIRED_HOMOLOGY_FILES)} (e.g. "
-        "/Users/jbirgmei/prog/sspsygene/data/homology) before running tests "
+        "<main-checkout>/data/homology) before running tests "
         "from a worktree."
     )
 

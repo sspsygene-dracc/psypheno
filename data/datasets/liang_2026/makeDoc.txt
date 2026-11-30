@@ -1,0 +1,13 @@
+# Liang et al. 2026 — Single-cell multiomics of neuron activation reveals context-specific genetics of brain disorders
+# Journal: Science 392, eadw3949 (2026)
+# DOI: 10.1126/science.adw3949
+#
+# Source files provided directly by Jubao Duan (co-corresponding author):
+#   Data_for_Brittney/*.csv  (Seurat FindMarkers DEG results for RORB, MEF2C, and TCF4 KO in GABAergic and Glutamatergic iPSC neurons at 0hr, 1hr, 6hr KCl)
+#
+# Preprocessing:
+#   python preprocess.py
+# Generates:
+#   liang_2026_ko_deg.tsv
+#
+# Refresh cadence: static (published peer-reviewed study).

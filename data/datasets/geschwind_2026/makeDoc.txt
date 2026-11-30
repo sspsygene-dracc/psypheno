@@ -1,0 +1,13 @@
+# Geschwind lab (UCLA) — Bulk RNA-seq DEGs in NGN2-directed iPSC neurons (unpublished SSPsyGene consortium data)
+# Contact: Jacqueline Martin / Daniel H. Geschwind lab (UCLA)
+#
+# Raw input files (provided directly by Jacqueline Martin):
+#   DGE_allContrasts_allGenes.csv  (limma-voom DEGs for 40 autism/NDD gene perturbations vs. control, day 28 NGN2 iPSC neurons)
+#   ensembl_to_symbol.tsv          (Ensembl ID to HGNC gene symbol mapping)
+#
+# Preprocessing:
+#   python preprocess.py
+# Generates:
+#   geschwind_2026_deg.tsv
+#
+# Refresh cadence: update as remaining gene perturbations are provided by the Geschwind lab and upon publication.

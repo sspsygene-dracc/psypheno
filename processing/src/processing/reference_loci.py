@@ -226,7 +226,7 @@ def build_reference_loci_index(
     #   * several reference loci share it (GENCODE names six rRNA genes
     #     `5_8S_rRNA`).
     # Either way, fall back down the identifier preference — HGNC symbol >
-    # ENSG > accession (CLAUDE.md) — to the ENSG, or to the GeneID when the
+    # ENSG > accession — to the ENSG, or to the GeneID when the
     # locus has no ENSG. A shared name is still never a *lookup* key, so no
     # row is linked to a guessed gene; this only decides what is displayed.
     display_counts: Counter[str] = Counter(locus.display for locus in all_loci)

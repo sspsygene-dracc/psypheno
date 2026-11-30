@@ -34,7 +34,7 @@ if [[ -z "$PYTEST" ]]; then
 fi
 
 # Run pytest from the worktree's processing/src so worktrees don't silently
-# pick up the main checkout's editable install (CLAUDE.md gotcha #1).
+# pick up the main checkout's editable install.
 export PYTHONPATH="$REPO_ROOT/processing/src${PYTHONPATH:+:$PYTHONPATH}"
 
 # The pytest conftest needs data/homology/ with the gitignored payload files

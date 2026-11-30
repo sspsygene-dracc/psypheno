@@ -16,7 +16,7 @@ export default defineConfig({
     env: {
       SSPSYGENE_DATA_DB:
         process.env.SSPSYGENE_DATA_DB ??
-        "/Users/jbirgmei/prog/sspsygene/data/db/sspsygene.db",
+        path.resolve(__dirname, "../data/db/sspsygene.db"),
     },
     include: [
       "lib/**/*.test.ts",

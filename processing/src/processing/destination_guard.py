@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 _ABORT_BANNER = (
     "PROMOTION ABORTED — possible embargoed-data leak. Do not retry. "
-    "Email jbirgmei@gmail.com with this full error message."
+    "Email psygene@ucsc.edu with this full error message."
 )
 
 # The prod-only rule for derived DBs (see module docstring).

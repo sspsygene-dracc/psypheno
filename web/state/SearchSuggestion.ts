@@ -10,7 +10,7 @@ export interface SearchSuggestion {
   searchQuery: string;
   // What to show in the input box once this suggestion is selected.
   // Falls back to searchQuery if null. Prefer HGNC, then first mouse
-  // symbol; matches the gene-resolution priority in CLAUDE.md.
+  // symbol.
   displayLabel: string | null;
   humanSymbol: string | null;
   mouseSymbols: string[] | null;

@@ -1,0 +1,21 @@
+# Gordon et al. 2026 — Developmental convergence and divergence in human stem cell models of autism
+# Journal: Nature (2026)
+# DOI: 10.1038/s41586-025-10047-5
+# PMID: 41611887
+#
+# Source files downloaded from Nature data availability:
+#   https://www.nature.com/articles/s41586-025-10047-5#data-availability
+#
+# Raw input files:
+#   Supp_table_3_-_DE_results.xlsx
+#   Supp_table_12_-_DE_targets_of_M5_TFs.xlsx
+#   cnv_gene_lists.json  (curated ASD-associated CNV gene lists from ClinGen, OMIM, GeneReviews)
+#
+# Preprocessing:
+#   python preprocess.py
+# Generates:
+#   supplementary_table_3_DE_results.tsv
+#   supplementary_table_12_DE_targets_M5_TFs.tsv
+#   preprocessing.yaml
+#
+# Refresh cadence: static (published peer-reviewed study).

@@ -455,7 +455,7 @@ def test_promote_aborts_and_leaves_prod_untouched_when_the_guard_fails(
 
     message = str(excinfo.value)
     assert "PROMOTION ABORTED" in message
-    assert "jbirgmei@gmail.com" in message
+    assert "psygene@ucsc.edu" in message
     # Prod is byte-for-byte what it was, and nothing was left staged.
     assert hive["prod_main"].stat().st_ino == prod_inode
     assert not list(hive["prod_db_dir"].glob("*.new"))

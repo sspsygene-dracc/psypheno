@@ -1452,7 +1452,7 @@ rebuild, no restart. See [development.md](development.md) for the full flag
 reference (`--no-meta-analysis`, `--dry-run`, `--local`).
 
 If a promotion aborts with a "possible embargoed-data leak" banner, **do not
-retry** — send the full message to jbirgmei@gmail.com. The target instance is
+retry** — send the full message to psygene@ucsc.edu. The target instance is
 left exactly as it was.
 
 An **embargoed** dataset follows the same path; it just carries
@@ -1660,7 +1660,7 @@ To widen a dataset that is currently `deployTo: [dev]`:
   results can be shared across instances. Mark the dataset `prod` and rebuild
   to see its contribution.
 - **If a promotion aborts** with a "possible embargoed-data leak" banner, do
-  not retry — send the full message to jbirgmei@gmail.com. The target is left
+  not retry — send the full message to psygene@ucsc.edu. The target is left
   untouched.
 
 ---
