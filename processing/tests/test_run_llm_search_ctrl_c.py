@@ -1,4 +1,7 @@
 import io
+import os
+import stat
+import subprocess
 import threading
 import time
 import unittest
@@ -259,6 +262,121 @@ class CtrlCPipelineIntegrationTest(unittest.TestCase):
                         {},
                         threading.Lock(),
                     )
+
+    def test_logs_and_summary_are_group_writable_under_restrictive_umask(self) -> None:
+        ImmediateSuccessPopen.reset()
+        jobs = [{"symbol": "GENE1", "mode": "new"}]
+
+        with TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            fake_settings = tmp / "settings.json"
+            fake_settings.write_text("{}")
+            fake_db = tmp / "sspsygene.db"
+            fake_db.write_text("")
+            logs_dir = tmp / "logs"
+            results_dir = tmp / "results"
+            fake_config = type("Cfg", (), {"out_db": fake_db})()
+
+            old_umask = os.umask(0o022)
+            try:
+                with (
+                    patch.object(run_llm_search, "SETTINGS_FILE", fake_settings),
+                    patch.object(run_llm_search, "LOGS_DIR", logs_dir),
+                    patch.object(run_llm_search, "GENE_RESULTS_DIR", results_dir),
+                    patch.object(run_llm_search, "load_jobs", return_value=jobs),
+                    patch.object(
+                        run_llm_search,
+                        "get_sspsygene_config",
+                        return_value=fake_config,
+                    ),
+                    patch.object(
+                        run_llm_search,
+                        "_load_symbol_to_central_gene_id",
+                        return_value={"GENE1": 42},
+                    ),
+                    patch.object(run_llm_search.signal, "getsignal", return_value=object()),
+                    patch.object(run_llm_search.signal, "signal", return_value=object()),
+                    patch.object(run_llm_search.subprocess, "Popen", ImmediateSuccessPopen),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    rc = run_llm_search.run_pipeline(
+                        yaml_file="unused.yaml",
+                        max_workers=1,
+                        timeout=5,
+                    )
+
+                self.assertEqual(rc, 0)
+                self.assertEqual(stat.S_IMODE(logs_dir.stat().st_mode), 0o2775)
+                self.assertEqual(stat.S_IMODE(results_dir.stat().st_mode), 0o2775)
+                self.assertEqual(
+                    stat.S_IMODE((logs_dir / "GENE1.log").stat().st_mode), 0o664
+                )
+                self.assertEqual(
+                    stat.S_IMODE((logs_dir / "llm_search_summary.json").stat().st_mode),
+                    0o664,
+                )
+
+                # Timeout and error branches also chmod their log file to 0o664.
+                class _TimeoutPopen:
+                    def __init__(self, *args: Any, **kwargs: Any) -> None:
+                        self.pid = 99998
+                        self._killed = False
+
+                    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+                        if not self._killed:
+                            raise subprocess.TimeoutExpired(cmd="claude", timeout=timeout or 1)
+                        return ("", "")
+
+                    def kill(self) -> None:
+                        self._killed = True
+
+                with (
+                    patch.object(run_llm_search, "LOGS_DIR", logs_dir),
+                    patch.object(run_llm_search.subprocess, "Popen", _TimeoutPopen),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    res_to = run_llm_search.run_agent(
+                        "GENETO",
+                        "prompt",
+                        "sonnet",
+                        "1.00",
+                        1,
+                        threading.Semaphore(1),
+                        threading.Event(),
+                        {},
+                        threading.Lock(),
+                    )
+                self.assertEqual(res_to["status"], "TIMEOUT")
+                self.assertEqual(
+                    stat.S_IMODE((logs_dir / "GENETO.log").stat().st_mode), 0o664
+                )
+
+                with (
+                    patch.object(run_llm_search, "LOGS_DIR", logs_dir),
+                    patch.object(
+                        run_llm_search.subprocess,
+                        "Popen",
+                        side_effect=RuntimeError("boom"),
+                    ),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    res_err = run_llm_search.run_agent(
+                        "GENEERR",
+                        "prompt",
+                        "sonnet",
+                        "1.00",
+                        1,
+                        threading.Semaphore(1),
+                        threading.Event(),
+                        {},
+                        threading.Lock(),
+                    )
+                self.assertEqual(res_err["status"], "ERROR")
+                self.assertEqual(
+                    stat.S_IMODE((logs_dir / "GENEERR.log").stat().st_mode), 0o664
+                )
+            finally:
+                os.umask(old_umask)
 
 
 if __name__ == "__main__":

@@ -432,7 +432,7 @@ def verify_destination(
 
     findings: list[str] = []
     stale: list[str] = []
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
     try:
         if "dataset_destinations" not in _table_names(conn):
             raise DestinationGuardError(

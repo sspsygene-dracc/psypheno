@@ -551,3 +551,16 @@ def test_boundary_aware_substring_matching_avoids_prefix_false_positives(
     oconn.commit()
     oconn.close()
     _expect_leak(db, config_root, "overview DB")
+
+
+def test_verify_destination_handles_hash_and_question_mark_in_path(
+    tmp_path: Path,
+) -> None:
+    config_root = _write_configs(tmp_path / "datasets")
+    special_dir = tmp_path / "dir#frag?q"
+    special_dir.mkdir()
+    db = special_dir / "sspsygene.db"
+    _make_db(db, tables=[MEMBER], labels={"public": ["dev", "prod"]})
+    _make_meta(db.with_name("sspsygene-meta.db"), MEMBER, "test-uuid")
+
+    verify_destination(db, "prod", config_root=config_root)

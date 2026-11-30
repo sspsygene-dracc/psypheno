@@ -1050,3 +1050,35 @@ def test_overview_matrix_rejects_unsafe_src_schema() -> None:
     conn = _make_db()
     with pytest.raises(ValueError, match="Invalid SQL identifier"):
         materialize_overview_matrix(conn, src_schema="bad;schema")
+
+
+def test_materialize_ignores_wrong_json_types_for_phenotype_columns_and_significant_only() -> None:
+    conn = _make_db()
+    conn.execute(
+        "CREATE TABLE bad_types (id INTEGER, grp TEXT, tgt TEXT, p REAL, fdr REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO bad_types VALUES (?, ?, ?, ?, ?)",
+        [(1, "AAA", "T1", 0.001, 0.01), (2, "BBB", "T1", 0.002, 0.02)],
+    )
+    _add_link(conn, "bad_types__pert", [(1, 1), (2, 2)])
+    _register(
+        conn,
+        "bad_types",
+        "expression",
+        "tgt:bad_types__tgt:target,grp:bad_types__pert:perturbed",
+        pvalue_column="p",
+        fdr_column="fdr",
+    )
+    conn.execute("ALTER TABLE data_tables ADD COLUMN significant_only TEXT")
+    conn.execute(
+        "UPDATE data_tables "
+        "SET overview_matrix_phenotype_columns = '123', "
+        "    significant_only = '[1, 2]' "
+        "WHERE table_name = 'bad_types'"
+    )
+
+    materialize_overview_matrix(conn, min_groups=1)
+
+    assert set(_cells(conn, "bad_types")) == {(1, "T1"), (2, "T1")}
+    assert _inferred(conn, "bad_types") == set()

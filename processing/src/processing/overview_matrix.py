@@ -1902,11 +1902,15 @@ def materialize_overview_matrix(
             )
         except (TypeError, ValueError):
             phenotype_columns = []
+        if not isinstance(phenotype_columns, list):
+            phenotype_columns = []
         try:
             significant_only = (
                 json.loads(significant_only_raw) if significant_only_raw else None
             )
         except (TypeError, ValueError):
+            significant_only = None
+        if not isinstance(significant_only, dict):
             significant_only = None
 
         n_columns = _materialize_expansion(

@@ -22,7 +22,7 @@ import yaml
 from tqdm import tqdm
 
 from processing.config import get_sspsygene_config
-from processing.file_perms import mkdir_group_writable
+from processing.file_perms import chmod_if_owned, mkdir_group_writable
 from processing.llm_search import (
     VALID_MODES,
     build_new_prompt,
@@ -248,6 +248,7 @@ def run_agent(
                 f.write(f"\n=== STDOUT ===\n{stdout}\n")
                 if stderr:
                     f.write(f"\n=== STDERR ===\n{stderr}\n")
+            chmod_if_owned(log_file, 0o664)
 
             result_status = (
                 "ABORTED"
@@ -272,6 +273,7 @@ def run_agent(
             with open(log_file, "w") as f:
                 f.write(f"=== {symbol} ===\n")
                 f.write(f"Status: TIMEOUT after {elapsed:.1f}s\n")
+            chmod_if_owned(log_file, 0o664)
             return {
                 "symbol": symbol,
                 "status": "TIMEOUT",
@@ -285,6 +287,7 @@ def run_agent(
             _echo(f"[ERROR] {symbol}: {e}")
             with open(log_file, "w") as f:
                 f.write(f"=== {symbol} ===\nStatus: ERROR\n{e}\n")
+            chmod_if_owned(log_file, 0o664)
             return {
                 "symbol": symbol,
                 "status": "ERROR",
@@ -515,6 +518,7 @@ def run_pipeline(
             f,
             indent=2,
         )
+    chmod_if_owned(summary_file, 0o664)
     _echo(f"\nSummary written to {summary_file}")
 
     if force_abort_event.is_set():
