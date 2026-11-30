@@ -1,4 +1,5 @@
 import datetime
+from contextlib import closing
 import json
 import logging
 import os
@@ -154,7 +155,7 @@ def load_gene_tables(
             continue
         usage_rows.extend(
             (entry.row_id, table_name, species, matched_name)
-            for table_name, species, matched_name in entry.usages
+            for table_name, species, matched_name in sorted(entry.usages)
         )
         human_synonyms = entry.human_synonyms & entry.used_human_names
         mouse_synonyms = entry.mouse_synonyms & entry.used_mouse_names
@@ -163,20 +164,22 @@ def load_gene_tables(
             entry.human_symbol if entry.human_symbol else None,
             entry.human_entrez_gene.entrez_id if entry.human_entrez_gene else None,
             entry.hgnc_id if entry.hgnc_id else None,
-            ",".join(entry.mouse_symbols) if entry.mouse_symbols else None,
+            ",".join(sorted(entry.mouse_symbols)) if entry.mouse_symbols else None,
             (
-                ",".join(str(x.mgi_accession_id) for x in entry.mouse_mgi_accession_ids)
+                ",".join(
+                    sorted(str(x.mgi_accession_id) for x in entry.mouse_mgi_accession_ids)
+                )
                 if entry.mouse_mgi_accession_ids
                 else None
             ),
             (
-                ",".join(str(x) for x in entry.mouse_ensembl_genes)
+                ",".join(sorted(str(x) for x in entry.mouse_ensembl_genes))
                 if entry.mouse_ensembl_genes
                 else None
             ),
-            ",".join(human_synonyms) if entry.human_synonyms else None,
-            ",".join(mouse_synonyms) if entry.mouse_synonyms else None,
-            ",".join(entry.dataset_names) if entry.dataset_names else None,
+            ",".join(sorted(human_synonyms)) if human_synonyms else None,
+            ",".join(sorted(mouse_synonyms)) if mouse_synonyms else None,
+            ",".join(sorted(entry.dataset_names)) if entry.dataset_names else None,
             len(entry.dataset_names) if entry.dataset_names else 0,
             entry.manually_added,
             entry.kind,
@@ -194,21 +197,21 @@ def load_gene_tables(
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             to_insert,
         )
-        for synonym in human_synonyms:
+        for synonym in sorted(human_synonyms):
             cur.execute(
                 """INSERT INTO extra_gene_synonyms (
                 central_gene_id, species, synonym)
                 VALUES (?, ?, ?)""",
                 (entry.row_id, "h", synonym),
             )
-        for mouse_synonym in entry.mouse_synonyms:
+        for mouse_synonym in sorted(entry.mouse_synonyms):
             cur.execute(
                 """INSERT INTO extra_gene_synonyms (
                 central_gene_id, species, synonym)
                 VALUES (?, ?, ?)""",
                 (entry.row_id, "m", mouse_synonym),
             )
-        for mouse_symbol in entry.mouse_symbols:
+        for mouse_symbol in sorted(entry.mouse_symbols):
             cur.execute(
                 """INSERT INTO extra_mouse_symbols (
                 central_gene_id, symbol)
@@ -1007,12 +1010,7 @@ def load_db(
     # by /api/download — there is no exports/ directory on the filesystem.
     # Done BEFORE the atomic swap so the swapped-in DB has both data tables
     # and exports in one consistent observation.
-    try:
-        write_exports(staging)
-    except Exception:
-        logger.exception(
-            "write_exports failed — DB will be swapped without download bundles"
-        )
+    write_exports(staging)
 
     _checkpoint_and_swap(staging, db_name)
 
@@ -1035,7 +1033,7 @@ def _checkpoint_and_swap(staging: Path, db_name: Path) -> None:
     meta-analysis build (`run_meta_analysis`)."""
     # Checkpoint WAL into the main file and switch to rollback journal mode so
     # the final file is self-contained — no -wal/-shm sidecars needed by readers.
-    with sqlite3.connect(staging) as swap_conn:
+    with closing(sqlite3.connect(staging)) as swap_conn:
         swap_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         swap_conn.execute("PRAGMA journal_mode=DELETE")
     for leftover in (

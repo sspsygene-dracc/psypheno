@@ -144,10 +144,46 @@ def test_push_allows_a_declared_instance(
     repo_with_dataset: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The fixture declares int, so an int push gets past the guard (dry-run,
-    so nothing leaves the machine)."""
+    with rsync and remote file listing mocked so nothing touches the network)."""
+    import processing.push_data as push_data_mod
+
     monkeypatch.setenv("SSPSYGENE_DATA_DIR", str(repo_with_dataset / "data"))
     monkeypatch.delenv("SSPSYGENE_CONFIG_JSON", raising=False)
+    rsync_calls: list[tuple[list[str], str]] = []
+
+    def fake_rsync_one(cmd: list[str], name: str, *, bar=None) -> int:
+        rsync_calls.append((cmd, name))
+        return 1
+
+    monkeypatch.setattr(push_data_mod, "_rsync_one", fake_rsync_one)
+    monkeypatch.setattr(push_data_mod, "_remote_files", lambda host, remote_dir: set())
+
     run_push_data(datasets=("foo",), instance="int", host="hgwdev", dry_run=True)
+
+    assert len(rsync_calls) == 1
+    cmd, name = rsync_calls[0]
+    assert name == "foo"
+    assert "-n" in cmd
+
+
+def test_push_warns_missing_in_path_offline(
+    repo_with_dataset: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Missing local in_path checks _remote_files offline without hitting SSH."""
+    import processing.push_data as push_data_mod
+
+    ds = repo_with_dataset / "data" / "datasets" / "foo"
+    ds.joinpath("foo_cleaned.tsv").unlink()
+    monkeypatch.setenv("SSPSYGENE_DATA_DIR", str(repo_with_dataset / "data"))
+    monkeypatch.delenv("SSPSYGENE_CONFIG_JSON", raising=False)
+
+    monkeypatch.setattr(push_data_mod, "_rsync_one", lambda cmd, name, *, bar=None: 0)
+    monkeypatch.setattr(push_data_mod, "_remote_files", lambda host, remote_dir: set())
+
+    run_push_data(datasets=("foo",), instance="int", host="hgwdev", dry_run=True)
+
+    captured = capsys.readouterr()
+    assert "foo_cleaned.tsv" in captured.out or "foo_cleaned.tsv" in captured.err
 
 
 def test_push_refuses_a_dataset_with_no_deploy_to(

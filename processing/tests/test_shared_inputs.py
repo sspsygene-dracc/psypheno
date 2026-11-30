@@ -63,3 +63,44 @@ def test_shared_input_relpaths_missing_config_is_empty(
 ) -> None:
     monkeypatch.delenv("SSPSYGENE_CONFIG_JSON", raising=False)
     assert _shared_input_relpaths() == []
+
+
+def test_shared_input_relpaths_flattens_list_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "gene_map_files": {
+                    "gencode_gtf_files": [
+                        "homology/a.gtf.gz",
+                        "homology/b.gtf.gz",
+                    ],
+                    "dup": "homology/a.gtf.gz",
+                    "none_val": None,
+                    "empty_list": [],
+                }
+            }
+        )
+    )
+    monkeypatch.setenv("SSPSYGENE_CONFIG_JSON", str(cfg))
+    assert _shared_input_relpaths() == [
+        "homology/a.gtf.gz",
+        "homology/b.gtf.gz",
+    ]
+
+
+def test_shared_input_relpaths_real_config_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_cfg = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "processing"
+        / "config.json"
+    )
+    monkeypatch.setenv("SSPSYGENE_CONFIG_JSON", str(real_cfg))
+    relpaths = _shared_input_relpaths()
+    assert "homology/gencode.v38.basic.annotation.gtf.gz" in relpaths
+    assert "homology/gencode.v38.long_noncoding_RNAs.gtf.gz" in relpaths

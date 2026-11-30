@@ -21,8 +21,9 @@ export default defineConfig({
     include: [
       "lib/**/*.test.ts",
       "lib/**/__tests__/**/*.test.ts",
-      "pages/api/**/*.test.ts",
-      "pages/api/**/__tests__/**/*.test.ts",
+      "pages/**/*.test.ts?(x)",
+      "pages/**/__tests__/**/*.test.ts?(x)",
+      "components/**/__tests__/**/*.test.ts?(x)",
     ],
   },
 });

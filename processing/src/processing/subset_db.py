@@ -298,7 +298,7 @@ def _rebuild_gene_tables(conn: sqlite3.Connection) -> int:
             kept = sorted(
                 s for s in stored.split(",") if s and s in matched.get(species, set())
             )
-            values[column] = ",".join(kept)
+            values[column] = ",".join(kept) or None
         rows_out.append(tuple(values[c] for c in columns))
 
     conn.executemany(

@@ -20,6 +20,7 @@ effect, rather than letting the strongest test hide the conflict.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -116,6 +117,8 @@ def _wide_tests(
                 value = float(raw)
             except (TypeError, ValueError):
                 continue
+            if not math.isfinite(value):
+                continue
             tests.append(
                 (
                     gene,
@@ -151,22 +154,29 @@ def _long_tests(
         if term is None:
             continue
         try:
-            tests.append(
-                (
-                    gene,
-                    term,
-                    _Test(
-                        float(raw_p),
-                        None if raw_fdr is None else float(raw_fdr),
-                        None if raw_effect is None else float(raw_effect),
-                        source.table_name,
-                        source.study_label,
-                        str(value),
-                    ),
-                )
-            )
+            p = float(raw_p)
+            fdr_val = None if raw_fdr is None else float(raw_fdr)
+            effect_val = None if raw_effect is None else float(raw_effect)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(p) or (fdr_val is not None and not math.isfinite(fdr_val)):
+            continue
+        if effect_val is not None and not math.isfinite(effect_val):
+            effect_val = None
+        tests.append(
+            (
+                gene,
+                term,
+                _Test(
+                    p,
+                    fdr_val,
+                    effect_val,
+                    source.table_name,
+                    source.study_label,
+                    str(value),
+                ),
+            )
+        )
     return tests
 
 

@@ -145,7 +145,7 @@ tables:
         SAINT (Significance Analysis of INTeractome) Bayesian false discovery rate. Lower values
         indicate higher confidence. All 1,881 interactions shown have BFDR ≤ 0.05. Scored against
         six negative control pull-downs.
-      comppas_rank_wd: >
+      comppass_rank_wd: >
         CompPASS weighted D score (0-1, higher = more confident). Measures reproducibility and
         enrichment relative to background proteome, complementary to SAINT.
       avgspec: >

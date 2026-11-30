@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Head from "next/head";
 import Link from "next/link";
 import Header from "@/components/Header";
@@ -6,6 +6,7 @@ import Footer from "@/components/Footer";
 import DatasetDescription from "@/components/DatasetDescription";
 import DatasetLinkAnchor from "@/components/DatasetLinkAnchor";
 import DatasetToc, { useAssayGroups, type TocItem } from "@/components/DatasetToc";
+import DestinationBadge from "@/components/DestinationBadge";
 import type { Dataset } from "@/components/DatasetItem";
 import { ERROR_TEXT, TAG } from "@/lib/palette";
 
@@ -69,12 +70,12 @@ export default function DownloadPage() {
         return r.json() as Promise<DatasetsResponse>;
       }),
       fetch("/api/assay-types").then((r) =>
-        r.ok ? r.json() : { assayTypeLabels: {} },
+        r.ok ? r.json() : { assayTypes: {} },
       ),
     ])
       .then(([data, types]) => {
         setDatasets(data.datasets);
-        setAssayTypeLabels(types.assayTypeLabels ?? {});
+        setAssayTypeLabels(types.assayTypes ?? {});
       })
       .catch((e: unknown) => {
         const msg = e instanceof Error ? e.message : "Failed to load datasets";
@@ -92,15 +93,23 @@ export default function DownloadPage() {
     return () => mql.removeEventListener("change", handler);
   }, []);
 
-  const tocItems: TocItem[] = datasets.map((d) => ({
-    tableName: d.table_name,
-    shortLabel: d.short_label,
-    mediumLabel: d.medium_label,
-    longLabel: d.long_label,
-    assay: parseCsvList(d.assay),
-  }));
+  const tocItems: TocItem[] = useMemo(
+    () =>
+      datasets.map((d) => ({
+        tableName: d.table_name,
+        shortLabel: d.short_label,
+        mediumLabel: d.medium_label,
+        longLabel: d.long_label,
+        assay: parseCsvList(d.assay),
+        destinations: d.destinations,
+      })),
+    [datasets],
+  );
   const groups = useAssayGroups(tocItems, assayTypeLabels);
-  const datasetByTableName = new Map(datasets.map((d) => [d.table_name, d]));
+  const datasetByTableName = useMemo(
+    () => new Map(datasets.map((d) => [d.table_name, d])),
+    [datasets],
+  );
 
   return (
     <>
@@ -402,6 +411,7 @@ function DatasetRow({ dataset }: { dataset: Dataset }) {
           >
             {title}
           </Link>
+          <DestinationBadge destinations={dataset.destinations} />
           {dataset.organism && (
             <span style={{ color: "#6b7280", fontSize: 13, marginLeft: 8 }}>
               · {dataset.organism}

@@ -202,3 +202,22 @@ def test_reference_entry_is_shared_and_not_manually_added() -> None:
     assert set(table.get_human_map()) >= locus.names
     assert table.get_human_map()["ENSG00000236106"] == [entry]
     assert table.add_reference_entry("NOT_A_LOCUS", dataset="ds") is None
+
+
+def test_parse_hgnc_skips_empty_prev_symbol(tmp_path) -> None:
+    tsv = tmp_path / "hgnc.tsv"
+    tsv.write_text(
+        "hgnc_id\tsymbol\tprev_symbol\tentrez_id\tensembl_gene_id\n"
+        "HGNC:1\tTP53\t\t7157\tENSG00000141510\n"
+        "HGNC:2\tBRCA1\tOLD1||OLD2|BRCA1\t672\tENSG00000012048\n",
+        encoding="utf-8",
+    )
+    table = CentralGeneTable()
+    table.parse_hgnc(tsv)
+
+    assert "" not in table.get_human_map()
+    for entry in table.entries:
+        assert "" not in entry.human_synonyms
+
+    brca1 = next(e for e in table.entries if e.human_symbol == "BRCA1")
+    assert brca1.human_synonyms == {"OLD1", "OLD2"}

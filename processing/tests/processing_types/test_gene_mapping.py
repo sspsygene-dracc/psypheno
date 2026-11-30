@@ -440,3 +440,31 @@ def test_multi_gene_separator_counts_row_once(
     # All three values appear in the sample.
     for v in ("WEIRD1", "WEIRD2", "WEIRD3"):
         assert v in warning.message
+
+
+def test_reference_locus_not_double_registered_in_species_map(
+    central_gene_stub: CentralGeneTable,
+) -> None:
+    from processing.reference_loci import ReferenceLociIndex, ReferenceLocus
+
+    locus = ReferenceLocus(
+        key="ensg:ENSG00000236106",
+        display="AC010729.2",
+        ensembl_id="ENSG00000236106",
+        entrez_id=105372576,
+        names={"AC010729.2", "ENSG00000236106"},
+    )
+    central_gene_stub.reference_loci = ReferenceLociIndex(
+        by_name={name: locus for name in locus.names}
+    )
+
+    df = pd.DataFrame(
+        {"id": [1, 2], "target_gene": ["AC010729.2", "AC010729.2"]}
+    )
+    gm = GeneMapping.from_json(_base_mapping())
+    link = gm.resolve_to_central_gene_table("ds", df, Path("/tmp/in.csv"))
+
+    bucket = central_gene_stub.get_human_map()["AC010729.2"]
+    assert len(bucket) == 1
+    ref_id = bucket[0].row_id
+    assert link.central_gene_table_links == [(1, ref_id), (2, ref_id)]

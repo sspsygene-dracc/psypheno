@@ -850,3 +850,92 @@ def test_tables_without_significant_only_get_no_inferred_cells(
 ) -> None:
     materialize_overview_matrix(conn)
     assert conn.execute("SELECT COUNT(*) FROM overview_matrix_inferred_cells").fetchone() == (0,)
+
+
+def test_neg_log_p_rejects_non_finite_values() -> None:
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError, match="Non-finite"):
+            _neg_log_p(bad)
+
+
+def test_materialize_skips_non_finite_values_across_axes() -> None:
+    conn = _make_db()
+    # 1) P-value axis (expression) with string "nan" / "inf" and finite row
+    conn.execute(
+        "CREATE TABLE expr_nan (id INTEGER, grp TEXT, tgt TEXT, p REAL, fdr REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO expr_nan VALUES (?, ?, ?, ?, ?)",
+        [
+            (1, "AAA", "T_FIN", 0.001, 0.01),
+            (2, "BBB", "T_FIN", 0.002, 0.02),
+            (3, "CCC", "T_INF", "inf", "0.01"),
+            (4, "AAA", "T_NAN", "nan", "nan"),
+        ],
+    )
+    _add_link(conn, "expr_nan__pert", [(1, 1), (2, 2), (3, 3), (4, 4)])
+    _register(
+        conn,
+        "expr_nan",
+        "expression",
+        "tgt:expr_nan__tgt:target,grp:expr_nan__pert:perturbed",
+        pvalue_column="p",
+        fdr_column="fdr",
+    )
+
+    # 2) Wide phenotype axis with "nan", "inf", "-inf" and finite value
+    conn.execute("CREATE TABLE beh_wide_nan (id INTEGER, pheno_a REAL)")
+    conn.executemany(
+        "INSERT INTO beh_wide_nan VALUES (?, ?)",
+        [(1, 3.5), (2, "nan"), (3, "inf"), (4, "-inf")],
+    )
+    _add_link(conn, "beh_wide_nan__pert", [(1, 1), (2, 2), (3, 3), (4, 4)])
+    _register(
+        conn,
+        "beh_wide_nan",
+        "behavior",
+        "src:beh_wide_nan__pert:perturbed",
+        phenotype_columns=["pheno_a"],
+        metric="signed_neglog_p",
+    )
+
+    # 3) Long signed axis with "nan" / "inf" alongside finite row
+    conn.execute(
+        "CREATE TABLE beh_long_nan (id INTEGER, param TEXT, p REAL, b REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO beh_long_nan VALUES (?, ?, ?, ?)",
+        [
+            (1, "startle", 0.001, 2.0),
+            (2, "startle", "nan", 1.0),
+            (3, "startle", 0.001, "inf"),
+        ],
+    )
+    _add_link(conn, "beh_long_nan__pert", [(1, 1), (2, 2), (3, 3)])
+    conn.execute(
+        "ALTER TABLE data_tables ADD COLUMN effect_column TEXT"
+    )
+    _register(
+        conn,
+        "beh_long_nan",
+        "behavior",
+        "src:beh_long_nan__pert:perturbed",
+        pvalue_column="p",
+        phenotype_column="param",
+        metric="signed_neglog_p",
+    )
+    conn.execute(
+        "UPDATE data_tables SET effect_column = 'b' WHERE table_name = 'beh_long_nan'"
+    )
+
+    materialize_overview_matrix(conn, min_groups=1)
+
+    assert set(_cells(conn, "expr_nan")) == {(1, "T_FIN"), (2, "T_FIN")}
+    assert _cells(conn, "beh_wide_nan") == {(1, "pheno_a"): 3.5}
+    assert set(_cells(conn, "beh_long_nan")) == {(1, "startle")}
+    assert all(
+        math.isfinite(val)
+        for (val,) in conn.execute(
+            "SELECT value FROM overview_matrix_expanded_cells"
+        ).fetchall()
+    )

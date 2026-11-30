@@ -554,6 +554,8 @@ def _resolve_source_columns(
 
 def _neg_log_p(p: float) -> float:
     """-log10(p), clamped to [1, 20]. p <= 0 (underflow) maps to the top."""
+    if not math.isfinite(p):
+        raise ValueError(f"Non-finite p-value: {p!r}")
     if p <= 0:
         return NEG_LOG_P_MAX
     return round(min(max(-math.log10(p), NEG_LOG_P_MIN), NEG_LOG_P_MAX), 3)
@@ -843,17 +845,37 @@ def _materialize_pvalue_axis(
     """
     group_genes = _group_to_genes(conn, base_table, link_table, group_expr, src_schema)
 
-    per_group = conn.execute(
+    per_group_raw = conn.execute(
         f"""SELECT {group_expr}, {target_column}, MIN({p_col}), MIN({fdr_col})
               FROM {src_schema}.{base_table}
              WHERE {target_column} IS NOT NULL AND {target_column} != ''
              GROUP BY 1, 2"""
     ).fetchall()
 
+    per_group: list[tuple[object, object, float, float | None]] = []
+    for group, target, raw_min_p, raw_min_fdr in per_group_raw:
+        if raw_min_p is None:
+            continue
+        try:
+            min_p = float(raw_min_p)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(min_p):
+            continue
+        min_fdr: float | None = None
+        if raw_min_fdr is not None:
+            try:
+                parsed_fdr = float(raw_min_fdr)
+            except (TypeError, ValueError):
+                parsed_fdr = float("nan")
+            if math.isfinite(parsed_fdr):
+                min_fdr = parsed_fdr
+        per_group.append((group, target, min_p, min_fdr))
+
     n_sig_by_target: dict[str, int] = defaultdict(int)
     min_p_by_target: dict[str, float] = {}
     for group, target, min_p, min_fdr in per_group:
-        if min_p is None or not group_genes.get(group):
+        if not group_genes.get(group):
             continue
         if min_fdr is not None and min_fdr < 0.05:
             n_sig_by_target[target] += 1
@@ -871,7 +893,7 @@ def _materialize_pvalue_axis(
     # off-panel perturbations.
     by_target: dict[str, list[tuple[object, float, float | None]]] = defaultdict(list)
     for group, target, min_p, min_fdr in per_group:
-        if min_p is None or not group_genes.get(group):
+        if not group_genes.get(group):
             continue
         by_target[str(target)].append((group, min_p, min_fdr))
 
@@ -1073,6 +1095,8 @@ def _materialize_wide_axis(
                 v = float(raw)
             except (TypeError, ValueError):
                 continue
+            if not math.isfinite(v):
+                continue
             if signed:
                 current = signed_agg.get(gene_id)
                 if current is None or abs(v) > abs(current):
@@ -1135,6 +1159,8 @@ def _materialize_long_signed_axis(
         try:
             p, effect = float(raw_p), float(raw_effect)
         except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(p) and math.isfinite(effect)):
             continue
         value = math.copysign(-math.log10(max(p, 1e-300)), effect)
         agg = per_column.setdefault(str(column_value), {})

@@ -6,6 +6,7 @@ import { getOrthologNotes } from "@/lib/orthologs";
 import {
   sanitizeIdentifier,
   parseLinkTablesForDirection,
+  buildBestOfColumnsExpr,
 } from "@/lib/gene-query";
 
 const bodySchema = z.object({
@@ -220,17 +221,25 @@ export default async function handler(
 
         // Build aggregate query for count, best p-value, best FDR
         const pvalCols = t.pvalue_column
-          ? t.pvalue_column.split(",").map((c) => sanitizeIdentifier(c.trim()))
+          ? t.pvalue_column
+              .split(",")
+              .map((c) => c.trim())
+              .filter(Boolean)
+              .map(sanitizeIdentifier)
           : [];
         const fdrCols = t.fdr_column
-          ? t.fdr_column.split(",").map((c) => sanitizeIdentifier(c.trim()))
+          ? t.fdr_column
+              .split(",")
+              .map((c) => c.trim())
+              .filter(Boolean)
+              .map(sanitizeIdentifier)
           : [];
 
         const minPvalExpr = pvalCols.length > 0
-          ? pvalCols.map((c) => `MIN(${c})`).join(", ")
+          ? `MIN(${buildBestOfColumnsExpr(pvalCols)})`
           : null;
         const minFdrExpr = fdrCols.length > 0
-          ? fdrCols.map((c) => `MIN(${c})`).join(", ")
+          ? `MIN(${buildBestOfColumnsExpr(fdrCols)})`
           : null;
 
         const selectParts = ["COUNT(*) as cnt"];

@@ -25,6 +25,7 @@ Filed alongside sspsygene-dracc/psypheno#130.
 import argparse
 import datetime as _dt
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -78,9 +79,19 @@ def fetch_small_perturbed_link_genes(conn: sqlite3.Connection) -> set[int]:
     return rv
 
 
+def _resolve_meta_db(db_path: Path, meta_db_arg: Path | None) -> Path:
+    if meta_db_arg is not None:
+        return meta_db_arg
+    env_meta = os.environ.get("SSPSYGENE_META_DB")
+    if env_meta:
+        return Path(env_meta)
+    return db_path.with_name(f"{db_path.stem}-meta{db_path.suffix}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--db", type=Path, default=DEFAULT_DB)
+    ap.add_argument("--meta-db", type=Path, default=None)
     ap.add_argument("--out", type=Path, default=FIXTURE_PATH)
     args = ap.parse_args()
 
@@ -88,32 +99,59 @@ def main() -> int:
         print(f"error: source DB not found: {args.db}", file=sys.stderr)
         return 1
 
+    meta_db = _resolve_meta_db(args.db, args.meta_db)
     conn = sqlite3.connect(f"file:{args.db}?mode=ro", uri=True)
-    target_ids = fetch_ids(
-        conn,
-        """SELECT central_gene_id FROM gene_combined_pvalues_target
-           WHERE fisher_pvalue IS NOT NULL
-           ORDER BY fisher_pvalue ASC
-           LIMIT ?""",
-        TARGET_LIMIT,
-    )
-    perturbed_ids = fetch_ids(
-        conn,
-        """SELECT central_gene_id FROM gene_combined_pvalues_perturbed
-           WHERE cauchy_pvalue IS NOT NULL
-           ORDER BY cauchy_pvalue ASC
-           LIMIT ?""",
-        PERTURBED_LIMIT,
-    )
-    small_link_ids = fetch_small_perturbed_link_genes(conn)
-    conn.close()
+    try:
+        if meta_db.exists():
+            conn.execute(
+                "ATTACH DATABASE ? AS meta", (f"file:{meta_db}?mode=ro",)
+            )
+            prefix = "meta."
+        else:
+            has_legacy = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='gene_combined_pvalues_target'"
+            ).fetchone()
+            if not has_legacy:
+                print(
+                    f"error: meta DB not found at {meta_db} (pass --meta-db or "
+                    f"set SSPSYGENE_META_DB)",
+                    file=sys.stderr,
+                )
+                return 1
+            prefix = ""
+
+        target_ids = fetch_ids(
+            conn,
+            f"""SELECT central_gene_id FROM {prefix}gene_combined_pvalues_target
+               WHERE fisher_pvalue IS NOT NULL
+               ORDER BY fisher_pvalue ASC
+               LIMIT ?""",
+            TARGET_LIMIT,
+        )
+        perturbed_ids = fetch_ids(
+            conn,
+            f"""SELECT central_gene_id FROM {prefix}gene_combined_pvalues_perturbed
+               WHERE cauchy_pvalue IS NOT NULL
+               ORDER BY cauchy_pvalue ASC
+               LIMIT ?""",
+            PERTURBED_LIMIT,
+        )
+        small_link_ids = fetch_small_perturbed_link_genes(conn)
+    finally:
+        conn.close()
+
+    try:
+        generated_from = str(args.db.resolve().relative_to(REPO_ROOT.resolve()))
+    except ValueError:
+        generated_from = str(args.db)
 
     central_gene_ids = sorted(
         set(target_ids) | set(perturbed_ids) | small_link_ids
     )
     payload = {
         "central_gene_ids": central_gene_ids,
-        "generated_from": str(args.db.relative_to(REPO_ROOT)),
+        "generated_from": generated_from,
         "generated_at": _dt.date.today().isoformat(),
         "description": (
             f"top {TARGET_LIMIT} target Fisher + top {PERTURBED_LIMIT} "

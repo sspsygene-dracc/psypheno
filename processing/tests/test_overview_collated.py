@@ -411,3 +411,69 @@ def test_condition_columns_count_significant_readouts_per_condition() -> None:
     assert not conn.execute(
         "SELECT 1 FROM overview_matrix_condition_columns WHERE source_table = 'study_a'"
     ).fetchone()
+
+
+def test_phenotype_pooling_skips_non_finite_values() -> None:
+    import math
+
+    conn = _make_db()
+    _with_phenotype_terms(conn)
+    conn.execute("CREATE TABLE beh_wide_bad (id INTEGER, sleepd REAL, sleepn REAL)")
+    conn.executemany(
+        "INSERT INTO beh_wide_bad VALUES (?, ?, ?)",
+        [(1, -3.0, "nan"), (2, "inf", "-inf")],
+    )
+    _add_link(conn, "beh_wide_bad__perturbed", [(1, 1), (2, 2)])
+    _register(
+        conn,
+        "beh_wide_bad",
+        "behavior",
+        "src:beh_wide_bad__perturbed:perturbed",
+        phenotype_columns=["SleepD", "SleepN"],
+        metric="signed_neglog_p",
+    )
+    conn.execute(
+        "CREATE TABLE beh_long_bad (id INTEGER, param TEXT, p REAL, fdr REAL, b REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO beh_long_bad VALUES (?, ?, ?, ?, ?)",
+        [
+            (1, "night sleep", 0.001, 0.01, -1.0),
+            (2, "night sleep", "nan", 0.01, 1.0),
+            (3, "night sleep", 0.001, "inf", 1.0),
+            (4, "night sleep", 0.002, None, "nan"),
+        ],
+    )
+    _add_link(
+        conn, "beh_long_bad__perturbed", [(2, 1), (1, 2), (1, 3), (3, 4)]
+    )
+    _register(
+        conn,
+        "beh_long_bad",
+        "behavior",
+        "src:beh_long_bad__perturbed:perturbed",
+        pvalue_column="p",
+        fdr_column="fdr",
+        phenotype_column="param",
+    )
+    for table, dataset, terms in (
+        ("beh_wide_bad", "ds_wide", {"SleepD": "MP:0021198", "SleepN": "MP:0021198"}),
+        ("beh_long_bad", "ds_long", {"night sleep": "MP:0021198"}),
+    ):
+        conn.execute(
+            "UPDATE data_tables SET dataset = ?, medium_label = ?, effect_column = 'b', "
+            "overview_matrix_phenotype_terms = ? WHERE table_name = ?",
+            (dataset, f"{dataset} - fixture", json.dumps(terms), table),
+        )
+
+    materialize_overview_matrix(conn, min_groups=1)
+    rows = conn.execute(
+        "SELECT central_gene_id, p, fdr, effect FROM overview_matrix_phenotype_tests"
+    ).fetchall()
+    # Gene 1 has finite SleepD (-3.0); Gene 2 has finite long test; Gene 3 has finite p with non-finite effect->None
+    assert len(rows) == 3
+    for _gene, p, fdr, effect in rows:
+        assert math.isfinite(p)
+        assert math.isfinite(fdr)
+        if effect is not None:
+            assert math.isfinite(effect)

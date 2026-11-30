@@ -155,6 +155,36 @@ def get_sql_friendly_columns(df: pd.DataFrame) -> list[str]:
     return [normalize_column_name(col) for col in df.columns]
 
 
+def _validate_normalized_columns(
+    raw_cols: list[str],
+    norm_cols: list[str],
+    *,
+    table: str,
+    allow_id: bool = False,
+) -> None:
+    seen: dict[str, str] = {}
+    for raw, norm in zip(raw_cols, norm_cols):
+        if not norm:
+            raise ValueError(
+                f"table {table}: column {raw!r} normalizes to an empty name"
+            )
+        if norm[0].isdigit():
+            raise ValueError(
+                f"table {table}: column {raw!r} normalizes to digit-leading "
+                f"identifier {norm!r}"
+            )
+        if norm in seen:
+            raise ValueError(
+                f"table {table}: columns {seen[norm]!r} and {raw!r} both "
+                f"normalize to {norm!r}"
+            )
+        seen[norm] = raw
+    if not allow_id and "id" in seen:
+        raise ValueError(
+            f"table {table}: column {seen['id']!r} normalizes to reserved 'id'"
+        )
+
+
 def order_display_columns(
     display_columns: list[str],
     gene_columns: list[str],
@@ -979,6 +1009,9 @@ class TableToProcessConfig:
         assert "id" not in data.columns, "id column already exists in data"
         # add id column:
         display_columns = get_sql_friendly_columns(data)
+        _validate_normalized_columns(
+            [str(c) for c in data.columns], display_columns, table=self.table
+        )
         # Checked before gene resolution so a typo fails fast and cheaply.
         anatomy_column = self.tags.anatomy_column
         if anatomy_column and anatomy_column not in display_columns:
@@ -1016,7 +1049,14 @@ class TableToProcessConfig:
         display_columns = order_display_columns(
             display_columns, gene_columns, self.column_order, table=self.table
         )
-        data.columns = get_sql_friendly_columns(data)
+        final_cols = get_sql_friendly_columns(data)
+        _validate_normalized_columns(
+            [str(c) for c in data.columns],
+            final_cols,
+            table=self.table,
+            allow_id=True,
+        )
+        data.columns = final_cols
         # Validate pvalue/fdr columns exist (may be comma-separated list)
         col_set = set(data.columns)
         if self.pvalue_column:

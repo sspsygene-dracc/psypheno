@@ -85,3 +85,27 @@ def test_config_rejects_duplicate_column_order_names() -> None:
         TableToProcessConfig.from_json(
             _table_json(columnOrder=["log2FC", "log2fc"]), Path("/tmp")
         )
+
+
+def test_load_data_table_rejects_duplicate_normalized_columns(tmp_path: Path) -> None:
+    tsv = tmp_path / "t.tsv"
+    tsv.write_text("P-value\tp_value\tgene\n0.01\t0.02\tBRCA1\n", encoding="utf-8")
+    config = TableToProcessConfig.from_json(_table_json(), tmp_path)
+    with pytest.raises(ValueError, match="p_value"):
+        config.load_data_table()
+
+
+def test_load_data_table_rejects_digit_leading_column(tmp_path: Path) -> None:
+    tsv = tmp_path / "t.tsv"
+    tsv.write_text("10x_count\tgene\n5\tBRCA1\n", encoding="utf-8")
+    config = TableToProcessConfig.from_json(_table_json(), tmp_path)
+    with pytest.raises(ValueError, match="digit-leading"):
+        config.load_data_table()
+
+
+def test_load_data_table_rejects_uppercase_id_column(tmp_path: Path) -> None:
+    tsv = tmp_path / "t.tsv"
+    tsv.write_text("ID\tgene\n1\tBRCA1\n", encoding="utf-8")
+    config = TableToProcessConfig.from_json(_table_json(), tmp_path)
+    with pytest.raises(ValueError, match="reserved 'id'"):
+        config.load_data_table()

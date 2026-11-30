@@ -294,9 +294,13 @@ def _shared_input_relpaths() -> list[str]:
     seen: set[str] = set()
     relpaths: list[str] = []
     for value in gene_map.values():
-        if value and value not in seen:
-            seen.add(value)
-            relpaths.append(str(value))
+        items = value if isinstance(value, (list, tuple)) else [value]
+        for item in items:
+            if item:
+                rel = str(item)
+                if rel not in seen:
+                    seen.add(rel)
+                    relpaths.append(rel)
     return relpaths
 
 

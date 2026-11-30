@@ -395,3 +395,13 @@ def test_significant_only_needs_perturbed_and_target_mappings(tmp_path: Path) ->
             significant_only=True,
             gene_mappings=[_screen_table()["gene_mappings"][0]],
         )
+
+
+def test_wang_2026_config_uses_comppass_rank_wd_spelling() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    cfg = TablesConfig.from_yaml_root(
+        repo_root / "data", Path("datasets"), dataset="wang_2026"
+    )
+    ppi = next(t for t in cfg.tables if t.table == "wang_2026_ppi")
+    assert "comppass_rank_wd" in ppi.field_labels
+    assert "comppas_rank_wd" not in ppi.field_labels

@@ -296,7 +296,9 @@ class GeneMapping:
                     )
                     if ref_entry is not None:
                         n_reference += 1
-                        species_map.setdefault(gene_val, []).append(ref_entry)
+                        bucket = species_map.setdefault(gene_val, [])
+                        if ref_entry not in bucket:
+                            bucket.append(ref_entry)
                         data_id_to_central_gene_id.append((row_id, ref_entry.row_id))
                         continue
 

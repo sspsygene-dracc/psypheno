@@ -429,9 +429,11 @@ class CentralGeneTable:
             for row in reader:
                 rows.append(row)
 
-        symbols: set[str] = {row["symbol"] for row in rows}
+        symbols: set[str] = {row["symbol"] for row in rows if row["symbol"]}
         for row in rows:
-            synonyms = set(row["prev_symbol"].split("|")) - symbols
+            synonyms = {
+                s for s in (row["prev_symbol"] or "").split("|") if s
+            } - symbols
             entrez_id = get_entrez_id(row)
             ensembl_gene_id = get_ensembl_gene_id(row)
             symbol = row["symbol"]
