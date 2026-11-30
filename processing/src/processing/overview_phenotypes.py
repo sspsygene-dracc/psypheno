@@ -25,6 +25,8 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from processing.sql_utils import quote_identifier, sanitize_identifier
+
 COLLATE_GROUP = "phenotype"
 TESTS_TABLE = "overview_matrix_phenotype_tests"
 GROUP_LABEL = "Phenotypes across studies"
@@ -102,16 +104,24 @@ def _wide_tests(
     conn: sqlite3.Connection, source: PhenotypeSource, src_schema: str, panel: str
 ) -> list[tuple[int, str, _Test]]:
     """A wide column holds signed −log10(p) already."""
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(source.base_table)
+    safe_link = quote_identifier(source.perturbed_link)
+    safe_panel = quote_identifier(panel)
     tests: list[tuple[int, str, _Test]] = []
     for column, term in source.term_by_column.items():
         if column not in source.columns:
             continue
+        try:
+            safe_col = quote_identifier(column)
+        except ValueError:
+            continue
         for gene, raw in conn.execute(
-            f"""SELECT lt.central_gene_id, t.{column}
-                  FROM {src_schema}.{source.base_table} t
-                  JOIN {src_schema}.{source.perturbed_link} lt ON t.id = lt.id
-                 WHERE lt.central_gene_id IN (SELECT id FROM {panel})
-                   AND t.{column} IS NOT NULL"""
+            f"""SELECT lt.central_gene_id, t.{safe_col}
+                  FROM {safe_schema}.{safe_base} t
+                  JOIN {safe_schema}.{safe_link} lt ON t.id = lt.id
+                 WHERE lt.central_gene_id IN (SELECT id FROM {safe_panel})
+                   AND t.{safe_col} IS NOT NULL"""
         ):
             try:
                 value = float(raw)
@@ -139,16 +149,39 @@ def _wide_tests(
 def _long_tests(
     conn: sqlite3.Connection, source: PhenotypeSource, src_schema: str, panel: str
 ) -> list[tuple[int, str, _Test]]:
-    fdr = f"t.{source.fdr_col}" if source.fdr_col in source.columns else "NULL"
-    effect = f"t.{source.effect_col}" if source.effect_col in source.columns else "NULL"
+    if not source.phenotype_column or not source.p_col:
+        return []
+    try:
+        safe_pheno_name = sanitize_identifier(source.phenotype_column)
+        safe_p_name = sanitize_identifier(source.p_col)
+    except ValueError:
+        return []
+    if safe_pheno_name not in source.columns or safe_p_name not in source.columns:
+        return []
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(source.base_table)
+    safe_link = quote_identifier(source.perturbed_link)
+    safe_panel = quote_identifier(panel)
+    safe_pheno = f'"{safe_pheno_name}"'
+    safe_p = f'"{safe_p_name}"'
+    fdr = (
+        f"t.{quote_identifier(source.fdr_col)}"
+        if source.fdr_col and source.fdr_col in source.columns
+        else "NULL"
+    )
+    effect = (
+        f"t.{quote_identifier(source.effect_col)}"
+        if source.effect_col and source.effect_col in source.columns
+        else "NULL"
+    )
     tests: list[tuple[int, str, _Test]] = []
     for gene, value, raw_p, raw_fdr, raw_effect in conn.execute(
-        f"""SELECT lt.central_gene_id, t.{source.phenotype_column}, t.{source.p_col},
+        f"""SELECT lt.central_gene_id, t.{safe_pheno}, t.{safe_p},
                    {fdr}, {effect}
-              FROM {src_schema}.{source.base_table} t
-              JOIN {src_schema}.{source.perturbed_link} lt ON t.id = lt.id
-             WHERE lt.central_gene_id IN (SELECT id FROM {panel})
-               AND t.{source.p_col} IS NOT NULL"""
+              FROM {safe_schema}.{safe_base} t
+              JOIN {safe_schema}.{safe_link} lt ON t.id = lt.id
+             WHERE lt.central_gene_id IN (SELECT id FROM {safe_panel})
+               AND t.{safe_p} IS NOT NULL"""
     ):
         term = source.term_by_column.get(str(value))
         if term is None:

@@ -38,6 +38,7 @@ from processing.deploy import (
     PSYGENE_PROXY_JUMP,
     PSYGENE_SSH_HOST,
 )
+from processing.file_perms import mkdir_group_writable
 from processing.instances import INSTANCE_PATHS  # noqa: F401  (re-exported)
 
 # hgwdev is directly reachable and shares /hive with psygene, so it can read
@@ -386,8 +387,16 @@ def _sync_shared_inputs(
                 click.echo(f"  {rel}: not present on {instance}, skipping")
                 continue
             local_path = data_dir / rel
-            local_path.parent.mkdir(parents=True, exist_ok=True)
-            cmd = ["rsync", "-a", "--out-format=%n", "-e", transport]
+            mkdir_group_writable(local_path.parent)
+            cmd = [
+                "rsync",
+                "-a",
+                "--out-format=%n",
+                "--perms",
+                "--chmod=Dg+rws,Fg+rw",
+                "-e",
+                transport,
+            ]
             for pat in EXCLUDES:
                 cmd += ["--exclude", pat]
             if not overwrite:
@@ -591,7 +600,15 @@ def run_pull_data(
                 click.echo(f"  [{i}/{n}] {name}: not on {instance}, skipping")
                 skipped += 1
                 continue
-            cmd = ["rsync", "-a", "--out-format=%n", "-e", transport]
+            cmd = [
+                "rsync",
+                "-a",
+                "--out-format=%n",
+                "--perms",
+                "--chmod=Dg+rws,Fg+rw",
+                "-e",
+                transport,
+            ]
             for pat in EXCLUDES:
                 cmd += ["--exclude", pat]
             if not overwrite:

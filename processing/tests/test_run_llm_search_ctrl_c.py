@@ -220,6 +220,46 @@ class CtrlCPipelineIntegrationTest(unittest.TestCase):
             self.assertIn("symbol not found in central_gene table", output)
             self.assertEqual(ImmediateSuccessPopen.spawn_count, 1)
 
+    def test_builtins_print_is_not_monkey_patched(self) -> None:
+        self.assertFalse(hasattr(run_llm_search, "print"))
+
+    def test_resolve_gene_results_dir_honors_env_var_dynamically(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            custom = Path(tmpdir) / "custom_sspsygene_data"
+            with patch.dict("os.environ", {"SSPSYGENE_DATA_DIR": str(custom)}):
+                self.assertEqual(
+                    run_llm_search._resolve_gene_results_dir(),
+                    custom / "llm_gene_results",
+                )
+
+    def test_rejects_path_traversal_and_unsafe_symbols(self) -> None:
+        with TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            for bad_symbol in ("../evil", "a/b", "", ".hidden", 123):
+                yaml_path = tmp / "jobs.yaml"
+                yaml_path.write_text(
+                    f"jobs:\n  - symbol: {bad_symbol!r}\n    mode: new\n"
+                )
+                with self.assertRaises(ValueError):
+                    run_llm_search.load_jobs(str(yaml_path))
+                with self.assertRaises(ValueError):
+                    run_llm_search.build_prompt_for_job(
+                        {"symbol": bad_symbol, "mode": "new"},
+                        {},
+                    )
+                with self.assertRaises(ValueError):
+                    run_llm_search.run_agent(
+                        bad_symbol,  # type: ignore[arg-type]
+                        "prompt",
+                        "sonnet",
+                        "1.00",
+                        5,
+                        threading.Semaphore(1),
+                        threading.Event(),
+                        {},
+                        threading.Lock(),
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -143,3 +143,63 @@ def test_capability_probe_survives_rsync_being_absent(
     monkeypatch.setattr(subprocess, "run", boom)
     assert _rsync_supports_progress() is False
     _rsync_supports_progress.cache_clear()
+
+
+def test_pull_data_sets_group_writable_rsync_flags_and_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import os
+    import stat
+
+    import processing.pull_data as pull_data_mod
+
+    data_dir = tmp_path / "data"
+    ds_dir = data_dir / "datasets" / "ds_one"
+    ds_dir.mkdir(parents=True)
+    cfg = tmp_path / "config.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "table_config_root": "datasets",
+                "gene_map_files": {"hgnc": "homology/hgnc_complete_set.txt"},
+            }
+        )
+    )
+    monkeypatch.setenv("SSPSYGENE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("SSPSYGENE_CONFIG_JSON", str(cfg))
+
+    rsync_cmds: list[list[str]] = []
+
+    def fake_rsync_one(cmd: list[str], name: str, *, bar=None) -> int:
+        rsync_cmds.append(cmd)
+        return 1
+
+    monkeypatch.setattr(pull_data_mod, "_rsync_one", fake_rsync_one)
+    monkeypatch.setattr(
+        pull_data_mod,
+        "_list_remote_files",
+        lambda host, paths: set(paths),
+    )
+    monkeypatch.setattr(pull_data_mod, "_remote_sizes_of", lambda host, paths: {})
+    monkeypatch.setattr(pull_data_mod, "_list_remote_dirs", lambda host, d: {"ds_one"})
+    monkeypatch.setattr(pull_data_mod, "_remote_file_sizes", lambda host, d: {})
+
+    old_umask = os.umask(0o022)
+    try:
+        pull_data_mod.run_pull_data(
+            dataset="ds_one",
+            instance="dev",
+            host="hgwdev",
+            overwrite=False,
+            dry_run=False,
+            shared=True,
+        )
+    finally:
+        os.umask(old_umask)
+
+    assert len(rsync_cmds) == 2
+    for cmd in rsync_cmds:
+        assert "--perms" in cmd
+        assert "--chmod=Dg+rws,Fg+rw" in cmd
+    assert stat.S_IMODE((data_dir / "homology").stat().st_mode) == 0o2775

@@ -423,3 +423,131 @@ def test_staged_meta_db_is_preferred_over_the_live_one(
     _make_meta(staged.with_name("prod-meta.db"), MEMBER, "some-other-build")
     _make_meta(staged.with_name("prod-meta.db.new"), MEMBER, "test-uuid")
     verify_destination(staged, "prod", config_root=config_root)
+
+
+def test_derived_db_without_source_uuid_fails_closed_as_stale(
+    clean: tuple[Path, Path],
+) -> None:
+    db, config_root = clean
+    meta = db.with_name("prod-meta.db")
+    conn = sqlite3.connect(meta)
+    conn.execute("CREATE TABLE combined_pvalue_groups (source_table_names TEXT)")
+    conn.execute("INSERT INTO combined_pvalue_groups VALUES (?)", (MEMBER,))
+    conn.commit()
+    conn.close()
+
+    with pytest.raises(DestinationGuardError) as excinfo:
+        verify_destination(db, "prod", config_root=config_root)
+    msg = str(excinfo.value)
+    assert "records no source_build_uuid" in msg
+    assert "NOT a data leak" in msg
+
+
+def test_corrupt_table_in_scan_fails_closed_instead_of_swallowing_sqlite_error(
+    clean: tuple[Path, Path],
+) -> None:
+    from processing.destination_guard import _scan_column, _scan_substring
+
+    db, _ = clean
+
+    class _CorruptConn:
+        def execute(self, sql: str, *args, **kwargs):
+            if "sqlite_master" in sql:
+                return [("data_tables",)]
+            if "PRAGMA table_info" in sql:
+                return [(0, "table_name", "TEXT", 0, None, 0)]
+            raise sqlite3.DatabaseError("database disk image is malformed")
+
+    with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+        _scan_column(_CorruptConn(), "data_tables", "table_name", {EMBARGOED}, [])  # type: ignore[arg-type]
+    with pytest.raises(sqlite3.DatabaseError, match="malformed"):
+        _scan_substring(_CorruptConn(), "data_tables", "table_name", {EMBARGOED}, [])  # type: ignore[arg-type]
+
+    # Genuine missing column in an older DB still returns cleanly without error.
+    conn = sqlite3.connect(db)
+    try:
+        findings: list[str] = []
+        _scan_column(conn, "data_tables", "nonexistent_col", {EMBARGOED}, findings)
+        _scan_substring(conn, "data_tables", "nonexistent_col", {EMBARGOED}, findings)
+        assert findings == []
+    finally:
+        conn.close()
+
+
+def test_boundary_aware_substring_matching_avoids_prefix_false_positives(
+    tmp_path: Path,
+) -> None:
+    config_root = tmp_path / "datasets"
+    for name, table, deploy_to in (
+        ("public_v2", f"{EMBARGOED}_v2", ["dev", "prod"]),
+        ("public_dash", f"{EMBARGOED}-v2", ["dev", "prod"]),
+        ("secret", EMBARGOED, ["dev"]),
+    ):
+        d = config_root / name
+        d.mkdir(parents=True)
+        (d / "config.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "deployTo": deploy_to,
+                    "tables": [{"table": table, "description": "d"}],
+                }
+            )
+        )
+
+    db = tmp_path / "prod.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE data_tables (table_name TEXT, dataset TEXT, link_tables TEXT);
+        CREATE TABLE dataset_destinations (dataset TEXT, table_name TEXT, destination TEXT);
+        CREATE TABLE changelog_entries (table_name TEXT, date TEXT, message TEXT);
+        CREATE TABLE central_gene (id INTEGER PRIMARY KEY, dataset_names TEXT);
+        CREATE TABLE central_gene_usage (
+            central_gene_id INTEGER, table_name TEXT, species TEXT, matched_name TEXT);
+        CREATE TABLE export_files (
+            path TEXT PRIMARY KEY, content_type TEXT, content BLOB,
+            size INTEGER, last_modified INTEGER);
+        CREATE TABLE build_info (key TEXT PRIMARY KEY, value TEXT);
+        """
+    )
+    allowed_tables = [f"{EMBARGOED}_v2", f"{EMBARGOED}-v2"]
+    for ds, table in (("public_v2", allowed_tables[0]), ("public_dash", allowed_tables[1])):
+        conn.execute("INSERT INTO data_tables VALUES (?, ?, '')", (table, ds))
+        conn.execute(f'CREATE TABLE "{table}" (id INTEGER)')
+        for dest in ("dev", "prod"):
+            conn.execute("INSERT INTO dataset_destinations VALUES (?, ?, ?)", (ds, table, dest))
+        conn.execute(
+            "INSERT INTO export_files VALUES (?, 'text/tab-separated-values', X'00', 1, 0)",
+            (f"tables/{table}.tsv",),
+        )
+    conn.execute("INSERT INTO build_info VALUES ('build_uuid', 'u1')")
+    _write_zip(conn, [f"tables/{t}.tsv" for t in allowed_tables])
+    conn.commit()
+    conn.close()
+
+    # Neither secret_degs_v2 nor secret_degs-v2 triggers a false positive for secret_degs.
+    verify_destination(db, "prod", config_root=config_root)
+
+    # Exact token secret_degs in overview_matrix_info or export_files still fails closed.
+    overview = db.with_name("prod-overview.db")
+    oconn = sqlite3.connect(overview)
+    oconn.execute("CREATE TABLE overview_matrix_info (key TEXT PRIMARY KEY, value TEXT)")
+    oconn.execute(
+        "INSERT INTO overview_matrix_info VALUES ('source_build_uuid', 'u1')"
+    )
+    oconn.execute(
+        "INSERT INTO overview_matrix_info VALUES ('expanded_source_tables', ?)",
+        (f'["{EMBARGOED}_v2"]',),
+    )
+    oconn.commit()
+    oconn.close()
+    verify_destination(db, "prod", config_root=config_root)
+
+    oconn = sqlite3.connect(overview)
+    oconn.execute(
+        "INSERT OR REPLACE INTO overview_matrix_info VALUES ('expanded_source_tables', ?)",
+        (f'["{EMBARGOED}"]',),
+    )
+    oconn.commit()
+    oconn.close()
+    _expect_leak(db, config_root, "overview DB")

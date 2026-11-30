@@ -26,6 +26,7 @@ from processing.combined_pvalues.runner import (
 )
 from processing.ensembl_symbol_table import compute_ensembl_to_symbol
 from processing.exports import write_exports
+from processing.file_perms import mkdir_group_writable
 from processing.gene_descriptions import copy_gene_descriptions
 from processing.my_logger import get_sspsygene_logger
 from processing.new_sqlite3 import NewSqlite3
@@ -962,7 +963,7 @@ def load_db(
     logger = logging.getLogger(__name__)
     if assay_types:
         validate_assay_keys(table_configs, assay_types, modalities or [])
-    db_name.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_group_writable(db_name.parent)
 
     # Build a fresh DB at `{db_name}.new` and atomically swap it into place.
     # This lets long-running readers (the web process) keep serving the old
@@ -1174,7 +1175,10 @@ def run_meta_analysis(
     # same dataset DB file even if load-db swaps a new one in meanwhile.
     probe = sqlite3.connect(":memory:", uri=True)
     try:
-        probe.execute(f"ATTACH DATABASE 'file:{main_db}?mode=ro' AS src")
+        probe.execute(
+            "ATTACH DATABASE ? AS src",
+            (f"{main_db.resolve().as_uri()}?mode=ro",),
+        )
         fingerprint = fingerprint_of(probe)
         fingerprint_uuid = read_build_uuid(probe, "src")
     finally:
@@ -1206,7 +1210,7 @@ def run_meta_analysis(
             return
         echo(f"Rebuilding the meta DB: {reason}")
 
-    meta_db.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_group_writable(meta_db.parent)
     staging = _staging_path(meta_db)
 
     with NewSqlite3(staging, logger) as new_sqlite3:
@@ -1214,7 +1218,10 @@ def run_meta_analysis(
         # ATTACH the dataset DB read-only so the meta build can read its tables
         # without ever locking or mutating the file the web app serves. URI
         # attach is honored because NewSqlite3 opens the connection with uri=True.
-        conn.execute(f"ATTACH DATABASE 'file:{main_db}?mode=ro' AS src")
+        conn.execute(
+            "ATTACH DATABASE ? AS src",
+            (f"{main_db.resolve().as_uri()}?mode=ro",),
+        )
         if read_build_uuid(conn, "src") != fingerprint_uuid:
             # The dataset DB was swapped since the probe: fingerprint the file
             # this build actually reads.
@@ -1286,7 +1293,7 @@ def run_overview_matrix(
             "matrix restricts its rows to the consortium panel and will not "
             "build without it."
         )
-    overview_db.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_group_writable(overview_db.parent)
     staging = _staging_path(overview_db)
 
     with NewSqlite3(staging, logger) as new_sqlite3:
@@ -1294,7 +1301,10 @@ def run_overview_matrix(
         # ATTACH the dataset DB read-only so the build reads its tables without
         # ever locking or mutating the file the web app serves. URI attach is
         # honored because NewSqlite3 opens the connection with uri=True.
-        conn.execute(f"ATTACH DATABASE 'file:{main_db}?mode=ro' AS src")
+        conn.execute(
+            "ATTACH DATABASE ? AS src",
+            (f"{main_db.resolve().as_uri()}?mode=ro",),
+        )
         panel_symbols = load_panel_symbols(panel_gene_list)
         panel_gene_ids = resolve_panel_gene_ids(conn, panel_symbols, "src")
         click.echo(

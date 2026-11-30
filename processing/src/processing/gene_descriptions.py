@@ -11,13 +11,17 @@ Two-stage workflow:
 """
 
 import gzip
+import os
 import sqlite3
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import click
 from Bio import SeqIO
+
+from processing.file_perms import chmod_if_owned, mkdir_group_writable
 
 
 _GBFF_URL = (
@@ -79,43 +83,61 @@ def build_descriptions_db(data_dir: Path) -> Path:
     """
     gbff_path = data_dir / "homology" / "GRCh38_latest_rna.gbff.gz"
     if not gbff_path.exists():
-        gbff_path.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_group_writable(gbff_path.parent)
         click.echo(f"  Downloading {_GBFF_URL}...")
         urllib.request.urlretrieve(_GBFF_URL, gbff_path, reporthook=_download_progress)
+        chmod_if_owned(gbff_path, 0o664)
         click.echo("")
 
     db_path = data_dir / "db" / "gene_descriptions.db"
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    db_path.unlink(missing_ok=True)
-
-    conn = sqlite3.connect(str(db_path))
-    conn.execute(
-        "CREATE TABLE gene_descriptions_source "
-        "(entrez_gene_id INTEGER PRIMARY KEY, description TEXT)"
-    )
+    mkdir_group_writable(db_path.parent)
+    staging = db_path.with_name(db_path.name + ".new")
+    for leftover in (
+        staging,
+        staging.with_name(staging.name + "-wal"),
+        staging.with_name(staging.name + "-shm"),
+    ):
+        leftover.unlink(missing_ok=True)
 
     count = 0
     seen_entrez: set[int] = set()
-    click.echo("  Parsing RefSeq GenBank file (this may take a few minutes)...")
-    with gzip.open(gbff_path, "rt") as f:
-        for record in SeqIO.parse(f, "genbank"):  # type: ignore[attr-defined]
-            entrez_id = _parse_entrez_gene_id(record)
-            if entrez_id is None or entrez_id in seen_entrez:
-                continue
-            summary = _parse_summary(record)
-            if not summary:
-                continue
-            seen_entrez.add(entrez_id)
+    try:
+        with closing(sqlite3.connect(str(staging))) as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO gene_descriptions_source VALUES (?, ?)",
-                (entrez_id, summary),
+                "CREATE TABLE gene_descriptions_source "
+                "(entrez_gene_id INTEGER PRIMARY KEY, description TEXT)"
             )
-            count += 1
-            if count % 1000 == 0:
-                click.echo(f"\r  Parsed {count} gene summaries...", nl=False)
 
-    conn.commit()
-    conn.close()
+            click.echo("  Parsing RefSeq GenBank file (this may take a few minutes)...")
+            with gzip.open(gbff_path, "rt") as f:
+                for record in SeqIO.parse(f, "genbank"):  # type: ignore[attr-defined]
+                    entrez_id = _parse_entrez_gene_id(record)
+                    if entrez_id is None or entrez_id in seen_entrez:
+                        continue
+                    summary = _parse_summary(record)
+                    if not summary:
+                        continue
+                    seen_entrez.add(entrez_id)
+                    conn.execute(
+                        "INSERT OR IGNORE INTO gene_descriptions_source VALUES (?, ?)",
+                        (entrez_id, summary),
+                    )
+                    count += 1
+                    if count % 1000 == 0:
+                        click.echo(f"\r  Parsed {count} gene summaries...", nl=False)
+
+            conn.commit()
+        os.chmod(staging, 0o664)
+        staging.replace(db_path)
+    except BaseException:
+        for leftover in (
+            staging,
+            staging.with_name(staging.name + "-wal"),
+            staging.with_name(staging.name + "-shm"),
+        ):
+            leftover.unlink(missing_ok=True)
+        raise
+
     click.echo(f"\n  Wrote {count} human gene descriptions to {db_path}")
     return db_path
 
@@ -140,7 +162,10 @@ def copy_gene_descriptions(
         return
 
     click.echo("\nCopying gene descriptions...")
-    conn.execute(f"ATTACH DATABASE '{desc_db_path}' AS desc_db")
+    conn.execute(
+        "ATTACH DATABASE ? AS desc_db",
+        (f"{desc_db_path.resolve().as_uri()}?mode=ro",),
+    )
     conn.execute(
         "CREATE TABLE gene_descriptions "
         "(central_gene_id INTEGER PRIMARY KEY, description TEXT)"

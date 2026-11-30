@@ -9,6 +9,7 @@ import click
 
 from processing.click.full_help_group import FullHelpGroup
 from processing.config import get_sspsygene_config
+from processing.file_perms import mkdir_group_writable
 from processing.run_llm_search import (
     DEFAULT_MAX_BUDGET,
     DEFAULT_MAX_WORKERS,
@@ -141,9 +142,10 @@ def load_db(
         from processing.sq_load import load_db
 
         config = get_sspsygene_config(dataset=dataset)
-        config.out_db.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_group_writable(config.out_db.parent)
         if export_only:
             from processing.exports import write_exports
+            from processing.sq_load import _checkpoint_and_swap, _staging_path
 
             if not config.out_db.exists():
                 click.echo(
@@ -152,7 +154,19 @@ def load_db(
                     err=True,
                 )
                 sys.exit(1)
-            write_exports(config.out_db)
+            staging = _staging_path(config.out_db)
+            try:
+                shutil.copyfile(config.out_db, staging)
+                write_exports(staging)
+                _checkpoint_and_swap(staging, config.out_db)
+            except BaseException:
+                for p in (
+                    staging,
+                    staging.with_name(staging.name + "-wal"),
+                    staging.with_name(staging.name + "-shm"),
+                ):
+                    p.unlink(missing_ok=True)
+                raise
             click.echo(
                 click.style(
                     f"Wrote exports as BLOBs into {config.out_db}",

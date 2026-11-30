@@ -20,6 +20,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from processing.file_perms import mkdir_group_writable
+
 from .collection import precollapse
 from .data import CollectedPvalues
 
@@ -37,7 +39,7 @@ def cache_dir() -> Path:
     """
     override = os.environ.get("SSPSYGENE_R_CACHE_DIR")
     out = Path(override) if override else _DEFAULT_CACHE_DIR
-    out.mkdir(parents=True, exist_ok=True)
+    mkdir_group_writable(out)
     return out
 
 
@@ -46,7 +48,7 @@ def collapsed_csv_bytes(pvalues: CollectedPvalues) -> bytes:
 
     Byte-for-byte identical to what `write_r_inputs` writes to disk: same
     csv.writer dialect (CRLF line terminator), same row order (genes
-    sorted, per-table buckets in dict-iteration order), same scientific
+    sorted, per-table buckets sorted by table name), same scientific
     formatting `:.17e`. So a hash computed over these bytes matches one
     computed over the on-disk file.
     """
@@ -54,8 +56,9 @@ def collapsed_csv_bytes(pvalues: CollectedPvalues) -> bytes:
     writer = csv.writer(buf)
     writer.writerow(["gene_id", "pvalue"])
     for gene_id in sorted(pvalues.per_table.keys()):
-        for tbl_pvals in pvalues.per_table[gene_id].values():
-            collapsed = precollapse(tbl_pvals)
+        per_tbl = pvalues.per_table[gene_id]
+        for tbl_name in sorted(per_tbl.keys()):
+            collapsed = precollapse(per_tbl[tbl_name])
             writer.writerow([gene_id, f"{collapsed:.17e}"])
     return buf.getvalue().encode("utf-8")
 

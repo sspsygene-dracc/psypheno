@@ -259,3 +259,17 @@ def test_write_exports_omits_preprocessing_when_null(tmp_path: Path) -> None:
     paths = {r[0] for r in rows}
     assert "preprocessing/tiny_table.yaml" not in paths
     assert "tables/tiny_table.tsv" in paths
+
+
+def test_stream_table_rows_rejects_unsafe_identifiers(tmp_path: Path) -> None:
+    import pytest
+    from processing.exports import _stream_table_rows
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        with pytest.raises(ValueError, match="Invalid SQL identifier"):
+            list(_stream_table_rows(conn, "bad]table", ["id"]))
+        with pytest.raises(ValueError, match="Invalid SQL identifier"):
+            list(_stream_table_rows(conn, "tiny_table", ["id;DROP TABLE x"]))
+    finally:
+        conn.close()

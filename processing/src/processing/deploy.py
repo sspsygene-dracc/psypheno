@@ -26,6 +26,7 @@ from __future__ import annotations
 import concurrent.futures
 import dataclasses
 import getpass
+import json
 import os
 import re
 import shlex
@@ -35,6 +36,8 @@ import time
 from pathlib import Path
 
 import click
+
+from processing.sql_utils import sanitize_identifier
 
 # Instance identity (names, /hive paths, labels, ports) lives in its own
 # dependency-free module so config.py can validate `deployTo:` against the same
@@ -101,6 +104,20 @@ DEV_ENV = _site_env(DEV_PATH)
 INT_ENV = _site_env(INT_PATH)
 
 INSTANCE_ENVS = {"dev": DEV_ENV, "int": INT_ENV, "prod": PROD_ENV}
+
+_ENV_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+
+
+def _format_env_prefix(env_vars: dict[str, str] | None) -> str:
+    """Format environment assignments with ``shlex.quote`` for shell safety."""
+    if not env_vars:
+        return ""
+    parts: list[str] = []
+    for k, v in env_vars.items():
+        if not _ENV_KEY_RE.fullmatch(k):
+            raise ValueError(f"Invalid environment variable name: {k!r}")
+        parts.append(f"{k}={shlex.quote(v)}")
+    return " ".join(parts) + " "
 
 CONDA_ENV = "sspsygene"
 # Source conda.sh from whichever common location exists for this user, so
@@ -292,6 +309,11 @@ def _preflight_checks() -> None:
         capture_output=True,
         text=True,
     )
+    if result.returncode != 0:
+        raise DeployError(
+            "Preflight check failed: `git status` returned non-zero.",
+            detail=(result.stderr or result.stdout or "").strip(),
+        )
     if result.stdout.strip():
         raise DeployError(
             "Working directory has uncommitted changes to tracked files — "
@@ -306,6 +328,11 @@ def _preflight_checks() -> None:
         capture_output=True,
         text=True,
     )
+    if result.returncode != 0:
+        raise DeployError(
+            "Preflight check failed: `git rev-parse` returned non-zero.",
+            detail=(result.stderr or result.stdout or "").strip(),
+        )
     branch = result.stdout.strip()
     if branch != GIT_BRANCH:
         click.secho(
@@ -524,9 +551,10 @@ def _step_pull_all(
         path = INSTANCE_PATHS[inst]
         # Step one: the pull itself. check=True (the default) so a failed pull
         # fails the deploy — we must not build/load-db on stale code.
+        q_path = shlex.quote(path)
         _run_ssh(
             PSYGENE,
-            f"cd {path} && git -c safe.directory='*' pull",
+            f"cd {q_path} && git -c safe.directory='*' pull",
             desc=f"git pull ({path})",
         )
         if expected_sha:
@@ -537,7 +565,7 @@ def _step_pull_all(
         # never fails the deploy.
         _run_ssh(
             PSYGENE,
-            f"cd {path} && "
+            f"cd {q_path} && "
             f"find . \\( -name node_modules -o -name .next -o -name .git \\) "
             f"-prune -o -user \"$(id -un)\" ! -perm -g+w "
             f"\\( -type d -exec chmod g+ws {{}} + "
@@ -557,7 +585,7 @@ def _verify_site_has_commit(path: str, expected_sha: str) -> None:
     """
     result = _run_ssh(
         PSYGENE,
-        f"cd {path} && git -c safe.directory='*' merge-base --is-ancestor "
+        f"cd {shlex.quote(path)} && git -c safe.directory='*' merge-base --is-ancestor "
         f"{shlex.quote(expected_sha)} HEAD",
         desc=f"verify {expected_sha[:10]} is deployed ({path})",
         check=False,
@@ -648,9 +676,10 @@ def _step_preprocess_site(
     """
     click.echo(f"\n  --- {label} preprocess ({path}) ---")
 
+    q_path = shlex.quote(path)
     list_result = _run_ssh(
         PSYGENE,
-        f"cd {path} && find data/datasets -mindepth 2 -maxdepth 2 "
+        f"cd {q_path} && find data/datasets -mindepth 2 -maxdepth 2 "
         f"-name preprocess.py -printf '%h\\n' | sort",
         desc="Listing datasets with preprocess.py",
     )
@@ -659,7 +688,7 @@ def _step_preprocess_site(
         click.echo("  No datasets with preprocess.py — skipping.")
         return
 
-    env_prefix = " ".join(f"{k}={v}" for k, v in env_vars.items()) + " "
+    env_prefix = _format_env_prefix(env_vars)
     workers = min(PREPROCESS_MAX_WORKERS, len(dataset_dirs))
     click.echo(
         f"  Running preprocess.py for {len(dataset_dirs)} dataset(s) "
@@ -682,7 +711,7 @@ def _step_preprocess_site(
         click.echo(f"  START [preprocess] {name}")
         inner = f"cd {shlex.quote(dataset_dir)} && python preprocess.py"
         cmd = (
-            f"cd {path} && {CONDA_INIT} && "
+            f"cd {q_path} && {CONDA_INIT} && "
             f"{env_prefix}conda run --no-capture-output -n {CONDA_ENV} "
             f"bash -c {shlex.quote(inner)}"
         )
@@ -777,6 +806,15 @@ def _step_preprocess_site(
     finally:
         stop_beat.set()
         beat.join(timeout=1)
+        _run_ssh(
+            PSYGENE,
+            f"cd {q_path} && "
+            'find data/datasets -user "$(id -un)" '
+            r"\( -type d ! -perm -2775 -exec chmod g+rws,o+rx {} + "
+            r"-o -type f ! -perm -0664 -exec chmod g+rw,o+r {} + \) 2>/dev/null; true",
+            desc=f"group-write sweep on data/datasets ({path})",
+            check=False,
+        )
 
     if failures:
         # Remediation lines are carried on the DeployError's `detail` so they
@@ -857,7 +895,7 @@ def _step_run_tests_site(
         **env_vars,
         "SSPSYGENE_TEST_HOMOLOGY_DIR": f"{path}/data/homology",
     }
-    env_prefix = " ".join(f"{k}={v}" for k, v in test_env.items()) + " "
+    env_prefix = _format_env_prefix(test_env)
     inner = (
         "set -e; "
         # Hand scripts/test.sh the conda env's pytest — the local default of
@@ -867,7 +905,7 @@ def _step_run_tests_site(
         "scripts/test.sh server"
     )
     cmd = (
-        f"cd {path} && {CONDA_INIT} && "
+        f"cd {shlex.quote(path)} && {CONDA_INIT} && "
         f"conda run --no-capture-output -n {CONDA_ENV} bash -c {shlex.quote(inner)}"
     )
     _run_ssh(
@@ -919,12 +957,11 @@ def _step_deploy_site(
     """
     click.echo(f"\n  --- {label} ({path}) ---")
 
+    q_path = shlex.quote(path)
     if load_db:
-        env_prefix = ""
-        if env_vars:
-            env_prefix = " ".join(f"{k}={v}" for k, v in env_vars.items()) + " "
+        env_prefix = _format_env_prefix(env_vars)
         cmd = (
-            f"cd {path} && "
+            f"cd {q_path} && "
             f"{CONDA_INIT} && "
             f"{env_prefix}conda run --no-capture-output -n {CONDA_ENV} sspsygene load-db"
         )
@@ -943,27 +980,39 @@ def _step_deploy_site(
         )
         return
 
-    # Sync npm deps from package-lock.json before building so a package.json
-    # bump in the just-pulled commit doesn't get built against a stale
-    # node_modules.
-    _run_ssh(
-        PSYGENE,
-        f"cd {path}/web && npm install",
-        desc="npm install",
-        timeout=BUILD_TIMEOUT,
-        stream=True,
-    )
+    q_web = shlex.quote(f"{path}/web")
+    try:
+        # Sync npm deps from package-lock.json before building so a package.json
+        # bump in the just-pulled commit doesn't get built against a stale
+        # node_modules.
+        _run_ssh(
+            PSYGENE,
+            f"cd {q_web} && npm install",
+            desc="npm install",
+            timeout=BUILD_TIMEOUT,
+            stream=True,
+        )
 
-    # Stream the build (like npm install above) so its per-route compilation
-    # progress is visible live rather than buffered until the build finishes
-    # — a captured build is a multi-minute silent black box.
-    _run_ssh(
-        PSYGENE,
-        f"cd {path}/web && npm run build",
-        desc="npm run build (this may take a few minutes)",
-        timeout=BUILD_TIMEOUT,
-        stream=True,
-    )
+        # Stream the build (like npm install above) so its per-route compilation
+        # progress is visible live rather than buffered until the build finishes
+        # — a captured build is a multi-minute silent black box.
+        _run_ssh(
+            PSYGENE,
+            f"cd {q_web} && npm run build",
+            desc="npm run build (this may take a few minutes)",
+            timeout=BUILD_TIMEOUT,
+            stream=True,
+        )
+    finally:
+        _run_ssh(
+            PSYGENE,
+            f"cd {q_web} && "
+            'find node_modules .next -user "$(id -un)" ! -perm -g+w '
+            r"\( -type d -exec chmod g+ws {} + "
+            r"-o -type f -exec chmod g+w {} + \) 2>/dev/null; true",
+            desc=f"group-write sweep on web/node_modules and web/.next ({path})",
+            check=False,
+        )
 
 
 def _step_meta_analysis_site(
@@ -988,14 +1037,12 @@ def _step_meta_analysis_site(
     systemd / kill interaction), so unlike the restart step it works the same
     for any wrangler in the protein group."""
     click.echo(f"\n  --- meta-analysis: {label} ({path}) ---")
-    env_prefix = ""
-    if env_vars:
-        env_prefix = " ".join(f"{k}={v}" for k, v in env_vars.items()) + " "
+    env_prefix = _format_env_prefix(env_vars)
     flags = (" --no-r-cache" if no_r_cache else "") + (
         " --force" if force else ""
     )
     cmd = (
-        f"cd {path} && "
+        f"cd {shlex.quote(path)} && "
         f"{CONDA_INIT} && "
         f"{env_prefix}conda run --no-capture-output -n {CONDA_ENV} "
         f"sspsygene meta-analysis{flags}"
@@ -1038,11 +1085,12 @@ def run_deploy_meta_analysis(
 
     click.secho("\n[3/3] Running meta-analysis on selected sites", bold=True)
     for inst in selected:
+        site_path = INSTANCE_PATHS[inst]
         _step_meta_analysis_site(
-            INSTANCE_PATHS[inst],
+            site_path,
             label=INSTANCE_LABELS[inst],
             no_r_cache=no_r_cache,
-            env_vars=INSTANCE_ENVS[inst],
+            env_vars=_site_env(site_path),
             force=force,
         )
 
@@ -1069,11 +1117,9 @@ def _step_overview_matrix_site(
     for any wrangler in the protein group. Mirrors _step_meta_analysis_site."""
     scope = " (all destinations)" if all_destinations else ""
     click.echo(f"\n  --- overview-matrix{scope}: {label} ({path}) ---")
-    env_prefix = ""
-    if env_vars:
-        env_prefix = " ".join(f"{k}={v}" for k, v in env_vars.items()) + " "
+    env_prefix = _format_env_prefix(env_vars)
     cmd = (
-        f"cd {path} && "
+        f"cd {shlex.quote(path)} && "
         f"{CONDA_INIT} && "
         f"{env_prefix}conda run --no-capture-output -n {CONDA_ENV} "
         f"sspsygene overview-matrix --min-sig-groups {min_sig_groups}"
@@ -1128,20 +1174,22 @@ def _step_overview_matrix_sites(
     """Run `sspsygene overview-matrix` on each selected site — the body shared
     by `deploy-overview` and `deploy --include-overview-matrix`."""
     for inst in selected:
+        site_path = INSTANCE_PATHS[inst]
+        env_vars = _site_env(site_path)
         _step_overview_matrix_site(
-            INSTANCE_PATHS[inst],
+            site_path,
             label=INSTANCE_LABELS[inst],
             min_sig_groups=min_sig_groups,
-            env_vars=INSTANCE_ENVS[inst],
+            env_vars=env_vars,
         )
         # dev also gets its all-destinations preview (#241), which its web app
         # serves; the prod-only file above is what promotion copies onward.
         if inst == "dev":
             _step_overview_matrix_site(
-                INSTANCE_PATHS[inst],
+                site_path,
                 label=INSTANCE_LABELS[inst],
                 min_sig_groups=min_sig_groups,
-                env_vars=INSTANCE_ENVS[inst],
+                env_vars=env_vars,
                 all_destinations=True,
             )
 
@@ -1181,7 +1229,7 @@ def _step_restart_psygene(instances: list[str]) -> None:
         pids: list[str] = []
         for line in lines:
             parts = line.split()
-            if len(parts) >= 2:
+            if len(parts) >= 2 and parts[1].isdigit():
                 pids.append(parts[1])
 
         if not pids:
@@ -1259,7 +1307,7 @@ def _find_npm_pids_local(ports: list[int]) -> list[tuple[str, str]]:
             continue
         # `ps -f` columns: UID PID PPID C STIME TTY TIME CMD — PID is field 2.
         parts = line.split()
-        if len(parts) >= 2:
+        if len(parts) >= 2 and parts[1].isdigit():
             matches.append((parts[1], line.strip()))
     return matches
 
@@ -1323,9 +1371,12 @@ def run_restart(instances: list[str]) -> None:
         click.echo(f"  Found {len(matches)} process(es):")
         for _, line in matches:
             click.echo(f"    {line}")
-        pids = [pid for pid, _ in matches]
-        _run_local(["kill", *pids], desc=f"Killing {len(pids)} process(es)")
-        click.echo("  Processes killed — systemd should restart them automatically.")
+        pids = [pid for pid, _ in matches if pid.isdigit()]
+        if not pids:
+            click.secho("  Could not parse PIDs from process list.", fg="yellow")
+        else:
+            _run_local(["kill", *pids], desc=f"Killing {len(pids)} process(es)")
+            click.echo("  Processes killed — systemd should restart them automatically.")
 
     for inst in instances:
         _wait_for_local_service(INSTANCE_PORTS[inst], INSTANCE_LABELS[inst])
@@ -1440,6 +1491,7 @@ def _sqlite_scalar(
     db_path: str,
     query: str,
     *,
+    params: tuple[object, ...] | list[object] = (),
     desc: str,
     check: bool = True,
 ) -> int | None:
@@ -1452,11 +1504,19 @@ def _sqlite_scalar(
     (e.g. file missing / table absent), so callers can treat that as "unknown".
     """
     code = (
-        "import sqlite3;"
-        f"c=sqlite3.connect('file:{db_path}?mode=ro',uri=True);"
-        f"print(c.execute({query!r}).fetchone()[0])"
+        "import json, sqlite3, sys\n"
+        "from contextlib import closing\n"
+        "from pathlib import Path\n"
+        "uri = Path(sys.argv[1]).resolve().as_uri() + '?mode=ro'\n"
+        "with closing(sqlite3.connect(uri, uri=True)) as c:\n"
+        "    r = c.execute(sys.argv[2], json.loads(sys.argv[3])).fetchone()\n"
+        "    print('' if r is None or r[0] is None else r[0])\n"
     )
-    cmd = f"python3 -c {shlex.quote(code)}"
+    cmd = (
+        f"python3 -c {shlex.quote(code)} "
+        f"{shlex.quote(db_path)} {shlex.quote(query)} "
+        f"{shlex.quote(json.dumps(list(params)))}"
+    )
     result = _run_promote(local, cmd, desc=desc, check=check)
     if result.returncode != 0:
         return None
@@ -1471,6 +1531,7 @@ def _sqlite_rows(
     db_path: str,
     query: str,
     *,
+    params: tuple[object, ...] | list[object] = (),
     desc: str,
     check: bool = True,
 ) -> list[str] | None:
@@ -1481,11 +1542,18 @@ def _sqlite_rows(
     exercise the real command without SSH.
     """
     code = (
-        "import sqlite3;"
-        f"c=sqlite3.connect('file:{db_path}?mode=ro',uri=True);"
-        f"print('\\n'.join(str(r[0]) for r in c.execute({query!r})))"
+        "import json, sqlite3, sys\n"
+        "from contextlib import closing\n"
+        "from pathlib import Path\n"
+        "uri = Path(sys.argv[1]).resolve().as_uri() + '?mode=ro'\n"
+        "with closing(sqlite3.connect(uri, uri=True)) as c:\n"
+        "    print('\\n'.join(str(r[0]) for r in c.execute(sys.argv[2], json.loads(sys.argv[3])) if r[0] is not None))\n"
     )
-    cmd = f"python3 -c {shlex.quote(code)}"
+    cmd = (
+        f"python3 -c {shlex.quote(code)} "
+        f"{shlex.quote(db_path)} {shlex.quote(query)} "
+        f"{shlex.quote(json.dumps(list(params)))}"
+    )
     result = _run_promote(local, cmd, desc=desc, check=check)
     if result.returncode != 0:
         return None
@@ -1520,7 +1588,8 @@ def _assert_source_db(
         local,
         db_path,
         "SELECT DISTINCT table_name FROM dataset_destinations "
-        f"WHERE destination = '{destination}'",
+        "WHERE destination = ?",
+        params=(destination,),
         desc=f"Reading {label} destination labels for {destination}",
         check=False,
     )
@@ -1569,12 +1638,10 @@ def _site_sspsygene_cmd(site_path: str, argv: list[str]) -> str:
     uses. Factored out so the promote tests can drive the real cp/mv transport
     against temp dirs while substituting a locally-runnable invocation.
     """
-    env_prefix = "".join(
-        f"{k}={shlex.quote(v)} " for k, v in sorted(INSTANCE_ENVS["dev"].items())
-    )
+    env_prefix = _format_env_prefix(dict(sorted(_site_env(site_path).items())))
     args = " ".join(shlex.quote(a) for a in argv)
     return (
-        f"cd {site_path} && {CONDA_INIT} && "
+        f"cd {shlex.quote(site_path)} && {CONDA_INIT} && "
         f"{env_prefix}conda run --no-capture-output -n {CONDA_ENV} "
         f"sspsygene {args}"
     )
@@ -1584,10 +1651,12 @@ def _read_build_uuid(
     local: bool, db_path: str, table: str, key: str, *, desc: str
 ) -> str | None:
     """Read one `key` from a build-info-shaped table; None if absent/unreadable."""
+    safe_table = sanitize_identifier(table)
     rows = _sqlite_rows(
         local,
         db_path,
-        f"SELECT value FROM {table} WHERE key = '{key}'",
+        f'SELECT value FROM "{safe_table}" WHERE key = ?',
+        params=(key,),
         desc=desc,
         check=False,
     )
@@ -2104,21 +2173,23 @@ def _run_build_pipeline(
     if preprocess:
         click.secho("\n[3a/5] Running preprocess.py on selected sites", bold=True)
         for inst in selected:
+            site_path = INSTANCE_PATHS[inst]
             _step_preprocess_site(
-                INSTANCE_PATHS[inst],
+                site_path,
                 label=INSTANCE_LABELS[inst],
-                env_vars=INSTANCE_ENVS[inst],
+                env_vars=_site_env(site_path),
                 instance=inst,
             )
 
     click.secho("\n[3/5] Deploying sites on psygene", bold=True)
     for inst in selected:
+        site_path = INSTANCE_PATHS[inst]
         _step_deploy_site(
-            INSTANCE_PATHS[inst],
+            site_path,
             label=INSTANCE_LABELS[inst],
             load_db=load_db,
             build=build,
-            env_vars=INSTANCE_ENVS[inst],
+            env_vars=_site_env(site_path),
         )
 
     # Step 3c — optional convenience: refresh the separate meta DB on the same
@@ -2132,10 +2203,11 @@ def _run_build_pipeline(
             bold=True,
         )
         for inst in selected:
+            site_path = INSTANCE_PATHS[inst]
             _step_meta_analysis_site(
-                INSTANCE_PATHS[inst],
+                site_path,
                 label=INSTANCE_LABELS[inst],
-                env_vars=INSTANCE_ENVS[inst],
+                env_vars=_site_env(site_path),
             )
 
     # Step 3d — optional convenience: rebuild the overview matrix on the same
@@ -2183,11 +2255,12 @@ def _run_build_pipeline(
     if run_tests:
         click.secho("\n[5/5] Running test suite on selected sites", bold=True)
         for inst in selected:
+            site_path = INSTANCE_PATHS[inst]
             _step_run_tests_site(
-                INSTANCE_PATHS[inst],
+                site_path,
                 label=INSTANCE_LABELS[inst],
                 base_url=INSTANCE_E2E_URLS[inst],
-                env_vars=INSTANCE_ENVS[inst],
+                env_vars=_site_env(site_path),
             )
 
     click.secho("\nDeployment complete!", fg="green", bold=True)

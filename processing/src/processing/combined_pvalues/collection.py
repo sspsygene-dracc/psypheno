@@ -11,7 +11,7 @@ import time
 
 import click
 
-from processing.sql_utils import sanitize_identifier
+from processing.sql_utils import quote_identifier, sanitize_identifier
 
 from .data import CollectedPvalues, Regulation, SourceTableQuad
 
@@ -82,6 +82,7 @@ def collect_pvalues_for_tables(
     output DB. Both "main.<tbl>" and "src.<tbl>" are valid SQLite.
     """
     collected = CollectedPvalues()
+    schema = quote_identifier(src_schema)
 
     for table_name, pvalue_cols_raw, link_tables_raw, effect_col_raw in (
         tables_with_pvalues
@@ -117,13 +118,13 @@ def collect_pvalues_for_tables(
                 # NonTarget1" — meaningless, since controls aren't being
                 # tested for an effect. See discussion #19.
                 query = (
-                    f"SELECT lt.central_gene_id, t.{pvalue_col} "
-                    f"FROM {src_schema}.{table_name} t "
-                    f"JOIN {src_schema}.{lt_name} lt ON t.id = lt.id "
-                    f"JOIN {src_schema}.central_gene cg "
+                    f'SELECT lt.central_gene_id, t."{pvalue_col}" '
+                    f'FROM {schema}."{table_name}" t '
+                    f'JOIN {schema}."{lt_name}" lt ON t.id = lt.id '
+                    f"JOIN {schema}.central_gene cg "
                     f"ON cg.id = lt.central_gene_id "
-                    f"WHERE t.{pvalue_col} IS NOT NULL "
-                    f"AND t.{pvalue_col} > 0 AND t.{pvalue_col} <= 1 "
+                    f'WHERE t."{pvalue_col}" IS NOT NULL '
+                    f'AND t."{pvalue_col}" > 0 AND t."{pvalue_col}" <= 1 '
                     f"AND cg.kind = 'gene'"
                     f"{sign_clause}"
                 )

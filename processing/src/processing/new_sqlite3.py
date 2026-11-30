@@ -14,7 +14,9 @@ class NewSqlite3:
         self.final_path: Path = final_path
 
     def __enter__(self) -> NewSqlite3:
-        self._conn = sqlite3.connect(f"file:{self.final_path}?mode=rwc", uri=True)
+        self._conn = sqlite3.connect(
+            f"{Path(self.final_path).resolve().as_uri()}?mode=rwc", uri=True
+        )
         self._cursor = self._conn.cursor()
         self._cursor.execute("PRAGMA journal_mode=WAL")
         self._cursor.execute("PRAGMA synchronous=NORMAL")

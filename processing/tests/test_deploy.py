@@ -255,3 +255,238 @@ def test_deploy_cli_passes_include_overview_matrix(
     assert result.exit_code == 0, result.output
     assert seen["include_overview_matrix"] is True
     assert seen["load_db"] is True
+
+
+def test_ssh_builders_quote_env_vars_and_evaluate_rscript_dynamically(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shlex
+
+    tricky_rscript = "/opt/my R/bin/Rscript; echo PWNED"
+    monkeypatch.setenv("SSPSYGENE_RSCRIPT", tricky_rscript)
+
+    ssh_cmds: list[str] = []
+    monkeypatch.setattr(
+        deploy,
+        "_run_ssh",
+        lambda host, cmd, **kw: ssh_cmds.append(cmd)
+        or subprocess.CompletedProcess(["ssh"], 0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(
+        deploy,
+        "_run_promote",
+        lambda local, cmd, **kw: ssh_cmds.append(cmd)
+        or subprocess.CompletedProcess(["bash"], 0, stdout="", stderr=""),
+    )
+
+    quoted_rscript = shlex.quote(tricky_rscript)
+    assert f"SSPSYGENE_RSCRIPT={quoted_rscript}" in deploy._site_sspsygene_cmd(
+        "/hive/custom", ["verify-destination"]
+    )
+    assert "cd /hive/custom" in deploy._site_sspsygene_cmd(
+        "/hive/custom", ["verify-destination"]
+    )
+    assert deploy.INSTANCE_PATHS["dev"] not in deploy._site_sspsygene_cmd(
+        "/hive/custom", ["verify-destination"]
+    )
+
+    deploy._step_deploy_site(
+        "/hive/custom",
+        label="CUSTOM",
+        load_db=True,
+        build=True,
+        env_vars=deploy._site_env("/hive/custom"),
+    )
+    deploy._step_meta_analysis_site(
+        "/hive/custom", label="CUSTOM", env_vars=deploy._site_env("/hive/custom")
+    )
+    deploy._step_overview_matrix_site(
+        "/hive/custom", label="CUSTOM", env_vars=deploy._site_env("/hive/custom")
+    )
+
+    # load-db, npm install, npm run build, npm chmod sweep, meta-analysis, overview-matrix
+    assert any(f"SSPSYGENE_RSCRIPT={quoted_rscript}" in c for c in ssh_cmds)
+    assert sum(f"SSPSYGENE_RSCRIPT={quoted_rscript}" in c for c in ssh_cmds) == 3
+    assert any(
+        'find node_modules .next -user "$(id -un)"' in c and "chmod g+ws" in c
+        for c in ssh_cmds
+    )
+
+    # _step_run_tests_site quotes env vars inside bash -c inner command
+    monkeypatch.setattr(
+        deploy.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(["test.sh"], 0, stdout="", stderr=""),
+    )
+    ssh_cmds.clear()
+    deploy._step_run_tests_site(
+        "/hive/custom",
+        label="CUSTOM",
+        base_url="http://localhost:3000",
+        env_vars=deploy._site_env("/hive/custom"),
+    )
+    assert len(ssh_cmds) == 1
+    assert "SSPSYGENE_RSCRIPT=" in ssh_cmds[0]
+    assert "echo PWNED" in ssh_cmds[0]
+    assert "; echo PWNED conda" not in ssh_cmds[0]
+
+    # _step_preprocess_site quotes env_vars and runs data/datasets repair sweep
+    monkeypatch.setattr(
+        deploy,
+        "_run_ssh",
+        lambda host, cmd, **kw: ssh_cmds.append(cmd)
+        or subprocess.CompletedProcess(
+            ["ssh"], 0, stdout="data/datasets/ds1\n", stderr=""
+        ),
+    )
+    proc_cmds: list[list[str]] = []
+
+    def fake_proc_run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        proc_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy.subprocess, "run", fake_proc_run)
+    ssh_cmds.clear()
+    deploy._step_preprocess_site(
+        "/hive/custom",
+        label="CUSTOM",
+        env_vars=deploy._site_env("/hive/custom"),
+        instance="dev",
+    )
+    assert any(f"SSPSYGENE_RSCRIPT={quoted_rscript}" in c[-1] for c in proc_cmds)
+    assert any(
+        'find data/datasets -user "$(id -un)"' in c and "chmod g+rws,o+rx" in c
+        for c in ssh_cmds
+    )
+
+
+def test_dynamic_rscript_reaches_deploy_orchestrators(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shlex
+
+    tricky = "/tmp/dynamic R/Rscript"
+    monkeypatch.setenv("SSPSYGENE_RSCRIPT", tricky)
+    seen_envs: list[dict[str, str] | None] = []
+
+    monkeypatch.setattr(deploy, "_preflight_checks", lambda: None)
+    monkeypatch.setattr(deploy, "_step_push", lambda **k: deploy.PushResult())
+    monkeypatch.setattr(deploy, "_step_pull_all", lambda *a, **k: None)
+    monkeypatch.setattr(
+        deploy,
+        "_step_meta_analysis_site",
+        lambda *a, **k: seen_envs.append(k.get("env_vars")),
+    )
+    monkeypatch.setattr(
+        deploy,
+        "_step_overview_matrix_site",
+        lambda *a, **k: seen_envs.append(k.get("env_vars")),
+    )
+    monkeypatch.setattr(
+        deploy,
+        "_step_deploy_site",
+        lambda *a, **k: seen_envs.append(k.get("env_vars")),
+    )
+
+    deploy.run_deploy_meta_analysis(no_push=True, instances="dev")
+    deploy._step_overview_matrix_sites(["dev"])
+    deploy._run_build_pipeline(
+        ["dev"],
+        load_db=True,
+        build=False,
+        restart=False,
+        preprocess=False,
+        run_tests=False,
+    )
+    assert len(seen_envs) == 4
+    for env in seen_envs:
+        assert env is not None
+        assert env.get("SSPSYGENE_RSCRIPT") == tricky
+        assert f"SSPSYGENE_RSCRIPT={shlex.quote(tricky)}" in deploy._format_env_prefix(env)
+
+
+def test_pid_validation_filters_non_digits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ps_out = (
+        "user  12345  1 0 10:00 ? 00:00:01 npm start --port 3000\n"
+        "user  -9999  1 0 10:00 ? 00:00:01 npm start --port 3000\n"
+        "user  abc    1 0 10:00 ? 00:00:01 npm start --port 3000\n"
+    )
+    monkeypatch.setattr(
+        deploy.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(["ps"], 0, stdout=ps_out, stderr=""),
+    )
+    assert deploy._find_npm_pids_local([3000]) == [
+        ("12345", "user  12345  1 0 10:00 ? 00:00:01 npm start --port 3000")
+    ]
+
+    ssh_cmds: list[str] = []
+
+    def fake_run_ssh(host: str, cmd: str, **kw: object) -> subprocess.CompletedProcess[str]:
+        ssh_cmds.append(cmd)
+        if "grep -E" in cmd:
+            return subprocess.CompletedProcess(["ssh"], 0, stdout=ps_out, stderr="")
+        return subprocess.CompletedProcess(["ssh"], 0, stdout="", stderr="")
+
+    monkeypatch.setattr(deploy, "_run_ssh", fake_run_ssh)
+    deploy._step_restart_psygene(["dev"])
+    kill_cmds = [c for c in ssh_cmds if c.startswith("kill ")]
+    assert kill_cmds == ["kill 12345"]
+
+
+def test_preflight_checks_raises_on_nonzero_git_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        deploy.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(
+            ["git"], 128, stdout="", stderr="fatal: not a git repository"
+        ),
+    )
+    with pytest.raises(DeployError, match="git status"):
+        deploy._preflight_checks()
+
+    calls = iter(
+        [
+            subprocess.CompletedProcess(["git"], 0, stdout="", stderr=""),
+            subprocess.CompletedProcess(
+                ["git"], 128, stdout="", stderr="fatal: bad HEAD"
+            ),
+        ]
+    )
+    monkeypatch.setattr(deploy.subprocess, "run", lambda *a, **k: next(calls))
+    with pytest.raises(DeployError, match="git rev-parse"):
+        deploy._preflight_checks()
+
+
+def test_sqlite_probes_handle_special_paths_empty_scalar_and_bad_table(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+
+    db = tmp_path / "a'b c?d#e.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        "CREATE TABLE items (name TEXT);"
+        "INSERT INTO items VALUES ('alpha'), ('beta');"
+        "CREATE TABLE build_info (key TEXT PRIMARY KEY, value TEXT);"
+        "INSERT INTO build_info VALUES ('build_uuid', 'u123');"
+    )
+    conn.commit()
+    conn.close()
+
+    assert deploy._sqlite_scalar(
+        True, str(db), "SELECT count(*) FROM items WHERE name = ?", params=("alpha",), desc="count"
+    ) == 1
+    assert deploy._sqlite_scalar(
+        True, str(db), "SELECT 1 FROM items WHERE name = ?", params=("missing",), desc="empty"
+    ) is None
+    assert deploy._sqlite_rows(
+        True, str(db), "SELECT name FROM items WHERE name != ? ORDER BY name", params=("alpha",), desc="rows"
+    ) == ["beta"]
+    assert deploy._read_build_uuid(True, str(db), "build_info", "build_uuid", desc="uuid") == "u123"
+    with pytest.raises(ValueError, match="Invalid SQL identifier"):
+        deploy._read_build_uuid(True, str(db), "bad;table", "build_uuid", desc="bad")

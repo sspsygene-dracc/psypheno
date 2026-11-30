@@ -472,3 +472,27 @@ def test_candidate_orthologs_are_copied_verbatim(
         "SELECT id, candidate_human_orthologs FROM central_gene "
         "WHERE candidate_human_orthologs IS NOT NULL",
     ) == {(gene_id, value)}
+
+
+def test_subset_db_handles_special_chars_in_source_path_and_sets_perms(
+    superset: tuple[Path, Path], tmp_path: Path
+) -> None:
+    import os
+    import shutil
+    import stat
+
+    src, config_root = superset
+    special_src = tmp_path / "src 'quote' ?q #h" / "sspsygene.db"
+    special_src.parent.mkdir(parents=True)
+    shutil.copyfile(src, special_src)
+
+    out = tmp_path / "new_db_dir" / "prod.db"
+    old_umask = os.umask(0o022)
+    try:
+        subset_db(special_src, out, "prod", config_root=config_root)
+    finally:
+        os.umask(old_umask)
+
+    assert stat.S_IMODE(out.parent.stat().st_mode) == 0o2775
+    assert stat.S_IMODE(out.stat().st_mode) == 0o664
+    assert _rows(out, "SELECT table_name FROM data_tables") == {(MEMBER,)}

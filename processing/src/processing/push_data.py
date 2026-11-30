@@ -15,10 +15,12 @@ data/datasets/<name>/ …``:
   server through ``git pull``. The old ``-av`` copied everything, dirtying the
   server's git tree and breaking the next ``git pull`` (§1.2a).
 - **Group-write is preserved.** The remote dataset dir is created (if missing)
-  with ``mkdir -p`` + ``chmod g+ws`` and rsync runs with
-  ``--perms --chmod=Dg+ws,Fg+w`` so files/dirs land group-writable for the
-  ``protein`` group, not mode 644/755 owned solely by the pusher (§1.2b/1.2c/
-  §1.3) — otherwise the next wrangler can't overwrite them.
+  with ``mkdir -p`` and ``chmod 2775`` gated on ``[ -O ... ]`` (so a second
+  wrangler never fails on a directory owned by someone else), rsync runs with
+  ``--perms --chmod=Dg+rws,Fg+rw,Fo+r`` (preserving nested subdirectories via
+  default ``--relative`` with ``--files-from``), and a post-transfer
+  ``-user "$(id -un)"`` repair sweep fixes any files/dirs when a client rsync
+  such as macOS openrsync ignores ``--chmod``.
 
 Reuses ``pull_data``'s rsync transport/streaming helpers — this is the same
 ``/hive``-over-``hgwdev`` plumbing, just running in the opposite direction.
@@ -154,14 +156,17 @@ def _remote_files(host: str, remote_dataset_dir: str) -> set[str]:
 
 
 def _ensure_remote_dir(host: str, remote_dataset_dir: str, dry_run: bool) -> None:
-    """Create the remote dataset dir group-writable (mkdir -p + chmod g+ws)."""
+    """Create the remote dataset dir group-writable when owned by us."""
     quoted = shlex.quote(remote_dataset_dir)
     if dry_run:
-        click.echo(f"        [dry-run] mkdir -p {remote_dataset_dir} && chmod g+ws")
+        click.echo(
+            f"        [dry-run] mkdir -p {remote_dataset_dir} && "
+            f"if [ -O {remote_dataset_dir} ]; then chmod 2775 {remote_dataset_dir}; fi"
+        )
         return
     cmd = [
         *_ssh_prefix(host),
-        f"mkdir -p {quoted} && chmod g+ws {quoted}",
+        f"mkdir -p {quoted} && if [ -O {quoted} ]; then chmod 2775 {quoted}; fi",
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
@@ -169,6 +174,22 @@ def _ensure_remote_dir(host: str, remote_dataset_dir: str, dry_run: bool) -> Non
             f"Could not create remote dir {host}:{remote_dataset_dir}\n"
             f"{(result.stderr or result.stdout).strip()}"
         )
+
+
+def _repair_remote_perms(
+    host: str, remote_dataset_dir: str, dry_run: bool
+) -> None:
+    """Ensure owned dirs/files under *remote_dataset_dir* are 02775 / 0664."""
+    if dry_run:
+        return
+    quoted = shlex.quote(remote_dataset_dir)
+    cmd = [
+        *_ssh_prefix(host),
+        f'find {quoted} -user "$(id -un)" '
+        r"\( -type d ! -perm -2775 -exec chmod g+rws,o+rx {} + "
+        r"-o -type f ! -perm -0664 -exec chmod g+rw,o+r {} + \) 2>/dev/null; true",
+    ]
+    subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
 
 
 def run_push_data(
@@ -254,11 +275,12 @@ def run_push_data(
 
             _ensure_remote_dir(host, remote_dataset_dir, dry_run)
 
-            # Feed the explicit file list through --files-from. --no-relative
-            # keeps the paths relative to the dataset dir (source) rather
-            # than recreating data/datasets/<name>/ from the repo root, so
-            # nothing touches the perms of shared parent dirs we may not
-            # own. --chmod keeps group-write.
+            # Feed the explicit file list through --files-from against
+            # ``dataset_dir/``. Without --no-relative, rsync preserves nested
+            # subdirectories under dataset_dir/ (e.g. behavior/*.csv) without
+            # touching shared parent directories outside it. --chmod sets
+            # group-write on GNU rsync, and _repair_remote_perms fixes up
+            # anything left non-group-writable (e.g. from macOS openrsync).
             with tempfile.NamedTemporaryFile(
                 "w", suffix=".files-from", delete=True
             ) as tf:
@@ -269,8 +291,7 @@ def run_push_data(
                     "-a",
                     "--out-format=%n",
                     "--perms",
-                    "--chmod=Dg+ws,Fg+w",
-                    "--no-relative",
+                    "--chmod=Dg+rws,Fg+rw,Fo+r",
                     f"--files-from={tf.name}",
                     "-e",
                     transport,
@@ -284,6 +305,8 @@ def run_push_data(
                     f"{rsync_host}:{remote_dataset_dir}/",
                 ]
                 count = _rsync_one(cmd, name, bar=bar)
+
+            _repair_remote_perms(host, remote_dataset_dir, dry_run)
 
             total_files += count
             verb = "would push" if dry_run else "pushed"

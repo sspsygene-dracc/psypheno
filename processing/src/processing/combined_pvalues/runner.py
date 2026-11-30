@@ -23,6 +23,8 @@ from typing import Any
 import click
 from tqdm import tqdm
 
+from processing.sql_utils import quote_identifier, sanitize_identifier
+
 from . import r_runner
 from .collection import collect_pvalues_for_tables, filter_collected
 from .data import (
@@ -90,7 +92,7 @@ class MetaAnalysisRun:
         # combined ranking interpretable across comparable (differential-
         # expression) assays only (issue #187). None means "combine every
         # p-value table", the legacy behavior the test suite exercises.
-        self.src_schema = src_schema
+        self.src_schema = sanitize_identifier(src_schema)
         self.deg_assays = deg_assays
         # False once any R job returned no result (R unavailable / failed). The
         # caller must then not record an input fingerprint: the output is
@@ -150,20 +152,23 @@ class MetaAnalysisRun:
         """Whether data_tables (in the source schema) has `column`. Lets the
         runner stay compatible with older DBs and the in-memory test fixtures
         that predate a column (e.g. include_in_meta_analysis)."""
+        schema = quote_identifier(self.src_schema)
         info = self.conn.execute(
-            f"PRAGMA {self.src_schema}.table_info(data_tables)"
+            f"PRAGMA {schema}.table_info(data_tables)"
         ).fetchall()
         return any(r[1] == column for r in info)
 
     def _has_table(self, name: str) -> bool:
+        schema = quote_identifier(self.src_schema)
         row = self.conn.execute(
-            f"SELECT 1 FROM {self.src_schema}.sqlite_master "
+            f"SELECT 1 FROM {schema}.sqlite_master "
             f"WHERE type='table' AND name=?",
             (name,),
         ).fetchone()
         return row is not None
 
     def _load_source_tables(self) -> list[SourceTableRow]:
+        schema = quote_identifier(self.src_schema)
         # Per-table opt-out (#187): exclude tables flagged
         # `meta_analysis: false`. Guarded so DBs/fixtures without the column
         # (treat every table as included) still load.
@@ -187,13 +192,14 @@ class MetaAnalysisRun:
         if self._has_table("dataset_destinations"):
             exclude_clause += (
                 f" AND table_name IN (SELECT table_name FROM "
-                f"{self.src_schema}.dataset_destinations "
+                f"{schema}.dataset_destinations "
                 f"WHERE destination = 'prod')"
             )
         rows = self.conn.execute(
             "SELECT table_name, pvalue_column, link_tables, assay, condition, "
-            f"organism_key, effect_column FROM {self.src_schema}.data_tables "
-            f"WHERE pvalue_column IS NOT NULL{exclude_clause}"
+            f"organism_key, effect_column FROM {schema}.data_tables "
+            f"WHERE pvalue_column IS NOT NULL{exclude_clause} "
+            f"ORDER BY table_name"
         ).fetchall()
         if self.deg_assays is None:
             return rows

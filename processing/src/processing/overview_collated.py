@@ -42,7 +42,11 @@ from dataclasses import dataclass
 import click
 
 from processing.combined_pvalues.collection import parse_link_tables_for_direction
-from processing.sql_utils import sanitize_identifier
+from processing.sql_utils import (
+    finite_numeric_sql,
+    quote_identifier,
+    sanitize_identifier,
+)
 
 # Modality key → collate group. Modalities not listed aren't collated.
 COLLATE_GROUPS = {
@@ -167,6 +171,13 @@ def _load_source_tests(
     src_schema: str,
 ) -> None:
     """Reported rows of one table → temp.collate_tests (panel genes only)."""
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(source.base_table)
+    safe_target_link = quote_identifier(source.target_link)
+    safe_group_col = quote_identifier(source.group_column)
+    safe_p = quote_identifier(source.p_col)
+    safe_fdr = quote_identifier(source.fdr_col)
+
     conn.execute("DELETE FROM temp.collate_group_gene")
     conn.executemany(
         "INSERT INTO temp.collate_group_gene (grp, gene) VALUES (?, ?)",
@@ -175,20 +186,26 @@ def _load_source_tests(
     conn.execute("DELETE FROM temp.collate_target")
     conn.execute(
         f"INSERT INTO temp.collate_target (id, target) "
-        f"SELECT id, central_gene_id FROM {src_schema}.{source.target_link}"
+        f"SELECT id, central_gene_id FROM {safe_schema}.{safe_target_link}"
     )
     conn.execute("DROP INDEX IF EXISTS temp.collate_target_id_idx")
     conn.execute("CREATE INDEX temp.collate_target_id_idx ON collate_target (id)")
     conn.execute("DROP INDEX IF EXISTS temp.collate_group_gene_idx")
     conn.execute("CREATE INDEX temp.collate_group_gene_idx ON collate_group_gene (grp)")
-    effect = f"t.{source.effect_col}" if source.effect_col else "NULL"
+    p_expr = finite_numeric_sql(f"t.{safe_p}")
+    fdr_expr = finite_numeric_sql(f"t.{safe_fdr}")
+    effect_expr = (
+        finite_numeric_sql(f"t.{quote_identifier(source.effect_col)}")
+        if source.effect_col
+        else "NULL"
+    )
     conn.execute(
         f"""INSERT INTO temp.collate_tests
                 (source_table, gene, target, ctx, p, fdr, effect)
-            SELECT ?, gg.gene, ct.target, {context_expr}, t.{source.p_col},
-                   t.{source.fdr_col}, {effect}
-              FROM {src_schema}.{source.base_table} t
-              JOIN temp.collate_group_gene gg ON gg.grp = t.{source.group_column}
+            SELECT ?, gg.gene, ct.target, {context_expr}, {p_expr},
+                   {fdr_expr}, {effect_expr}
+              FROM {safe_schema}.{safe_base} t
+              JOIN temp.collate_group_gene gg ON gg.grp = t.{safe_group_col}
               JOIN temp.collate_target ct ON ct.id = t.id""",
         (source.table_name,),
     )
@@ -371,15 +388,16 @@ def materialize_collated(
         """CREATE TEMP TABLE collate_cells AS
            SELECT collate_group, target, gene,
                   SUM(significant) AS k, COUNT(*) AS n,
-                  SUM(significant AND effect > 0) AS n_up,
-                  SUM(significant AND effect < 0) AS n_down,
+                  COALESCE(SUM(significant AND effect > 0), 0) AS n_up,
+                  COALESCE(SUM(significant AND effect < 0), 0) AS n_down,
                   SUM(inferred_basis IS NOT NULL) AS n_inferred
              FROM temp.collate_study_pairs
             GROUP BY collate_group, target, gene"""
     )
 
+    safe_schema = quote_identifier(src_schema)
     gene_columns = {
-        row[1] for row in conn.execute(f"PRAGMA {src_schema}.table_info(central_gene)")
+        row[1] for row in conn.execute(f"PRAGMA {safe_schema}.table_info(central_gene)")
     }
     label_expr = (
         "COALESCE(NULLIF(human_symbol, ''), NULLIF(TRIM(SUBSTR(mouse_symbols || ',', "
@@ -409,7 +427,7 @@ def materialize_collated(
             conn.execute(
                 # No human symbol (a mouse gene without a mapped human
                 # ortholog, e.g. Pmch): label it by its first mouse symbol.
-                f"SELECT id, {label_expr} FROM {src_schema}.central_gene "
+                f"SELECT id, {label_expr} FROM {safe_schema}.central_gene "
                 f"WHERE id IN ({','.join('?' for _ in ranked)})",
                 [r[0] for r in ranked],
             ).fetchall()

@@ -1,0 +1,153 @@
+"""Tests for processing.gene_descriptions (permissions, staging swap, ATTACH)."""
+
+from __future__ import annotations
+
+import gzip
+import os
+import sqlite3
+import stat
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from processing import gene_descriptions
+from processing.gene_descriptions import build_descriptions_db, copy_gene_descriptions
+
+
+def _write_gbff_gz(path: Path, records_text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt") as f:
+        f.write(records_text)
+
+
+def _fake_record(entrez_id: int, summary: str) -> object:
+    feat = SimpleNamespace(type="gene", qualifiers={"db_xref": [f"GeneID:{entrez_id}"]})
+    return SimpleNamespace(
+        features=[feat],
+        annotations={"comment": f"Summary: {summary}."},
+    )
+
+
+def test_build_descriptions_db_sets_group_writable_perms_and_cleans_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gbff = tmp_path / "homology" / "GRCh38_latest_rna.gbff.gz"
+    _write_gbff_gz(gbff, "stub")
+
+    monkeypatch.setattr(
+        gene_descriptions.SeqIO,
+        "parse",
+        lambda _f, _fmt: iter([_fake_record(1234, "Important gene")]),
+    )
+
+    old_umask = os.umask(0o022)
+    try:
+        db_path = build_descriptions_db(tmp_path)
+    finally:
+        os.umask(old_umask)
+
+    assert db_path == tmp_path / "db" / "gene_descriptions.db"
+    assert stat.S_IMODE(db_path.parent.stat().st_mode) == 0o2775
+    assert stat.S_IMODE(db_path.stat().st_mode) == 0o664
+    assert not db_path.with_name(db_path.name + ".new").exists()
+
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT entrez_gene_id, description FROM gene_descriptions_source"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert rows == [(1234, "Important gene.")]
+
+
+def test_build_descriptions_db_sets_perms_on_downloaded_gbff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_urlretrieve(_url: str, dest: Path, reporthook=None) -> tuple[Path, None]:
+        _write_gbff_gz(dest, "stub")
+        os.chmod(dest, 0o600)
+        return dest, None
+
+    monkeypatch.setattr(gene_descriptions.urllib.request, "urlretrieve", fake_urlretrieve)
+    monkeypatch.setattr(
+        gene_descriptions.SeqIO,
+        "parse",
+        lambda _f, _fmt: iter([_fake_record(42, "Downloaded summary")]),
+    )
+
+    old_umask = os.umask(0o022)
+    try:
+        build_descriptions_db(tmp_path)
+    finally:
+        os.umask(old_umask)
+
+    gbff = tmp_path / "homology" / "GRCh38_latest_rna.gbff.gz"
+    assert stat.S_IMODE(gbff.parent.stat().st_mode) == 0o2775
+    assert stat.S_IMODE(gbff.stat().st_mode) == 0o664
+
+
+def test_build_descriptions_db_preserves_existing_db_and_cleans_staging_on_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gbff = tmp_path / "homology" / "GRCh38_latest_rna.gbff.gz"
+    _write_gbff_gz(gbff, "stub")
+    db_path = tmp_path / "db" / "gene_descriptions.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "CREATE TABLE gene_descriptions_source "
+        "(entrez_gene_id INTEGER PRIMARY KEY, description TEXT)"
+    )
+    conn.execute("INSERT INTO gene_descriptions_source VALUES (99, 'Keep existing')")
+    conn.commit()
+    conn.close()
+
+    def failing_parse(_f, _fmt):
+        yield _fake_record(1, "Partial")
+        raise RuntimeError("parse boom")
+
+    monkeypatch.setattr(gene_descriptions.SeqIO, "parse", failing_parse)
+
+    with pytest.raises(RuntimeError, match="parse boom"):
+        build_descriptions_db(tmp_path)
+
+    assert not db_path.with_name(db_path.name + ".new").exists()
+    check = sqlite3.connect(db_path)
+    try:
+        rows = check.execute(
+            "SELECT entrez_gene_id, description FROM gene_descriptions_source"
+        ).fetchall()
+    finally:
+        check.close()
+    assert rows == [(99, "Keep existing")]
+
+
+def test_copy_gene_descriptions_handles_special_chars_in_path(tmp_path: Path) -> None:
+    special_dir = tmp_path / "dir with 'quotes' ?and #hash"
+    db_path = special_dir / "db" / "gene_descriptions.db"
+    db_path.parent.mkdir(parents=True)
+    src = sqlite3.connect(db_path)
+    src.execute(
+        "CREATE TABLE gene_descriptions_source "
+        "(entrez_gene_id INTEGER PRIMARY KEY, description TEXT)"
+    )
+    src.execute("INSERT INTO gene_descriptions_source VALUES (7157, 'Tumor protein p53')")
+    src.commit()
+    src.close()
+
+    main_db = special_dir / "main.db"
+    conn = sqlite3.connect(f"{main_db.resolve().as_uri()}?mode=rwc", uri=True)
+    try:
+        conn.execute(
+            "CREATE TABLE central_gene (id INTEGER PRIMARY KEY, human_entrez_gene INTEGER)"
+        )
+        conn.execute("INSERT INTO central_gene VALUES (1, 7157)")
+        copy_gene_descriptions(conn, special_dir, no_index=True)
+        rows = conn.execute(
+            "SELECT central_gene_id, description FROM gene_descriptions"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert rows == [(1, "Tumor protein p53")]

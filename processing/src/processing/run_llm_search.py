@@ -6,9 +6,9 @@ its result directly to data/llm_gene_results/{SYMBOL}.json.
 """
 
 import concurrent.futures
-import functools
 import json
 import os
+import re
 import signal
 import sqlite3
 import subprocess
@@ -22,6 +22,7 @@ import yaml
 from tqdm import tqdm
 
 from processing.config import get_sspsygene_config
+from processing.file_perms import mkdir_group_writable
 from processing.llm_search import (
     VALID_MODES,
     build_new_prompt,
@@ -31,17 +32,53 @@ from processing.llm_search import (
     load_gene_result,
 )
 
-# Force unbuffered stdout so log lines appear immediately
-# pylint: disable=redefined-builtin
-print = functools.partial(print, flush=True)  # type: ignore[assignment]
+
+def _echo(*args: Any, **kwargs: Any) -> None:
+    """Flush stdout on each log line without monkey-patching builtins.print."""
+    kwargs.setdefault("flush", True)
+    print(*args, **kwargs)
+
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 PROCESSING_DIR = PACKAGE_DIR.parents[1]
 PROJECT_ROOT = PROCESSING_DIR.parent
 DATA_DIR = PROJECT_ROOT / "data"
-GENE_RESULTS_DIR = DATA_DIR / "llm_gene_results"
+_DEFAULT_GENE_RESULTS_DIR = DATA_DIR / "llm_gene_results"
+GENE_RESULTS_DIR = _DEFAULT_GENE_RESULTS_DIR
 LOGS_DIR = PROCESSING_DIR / "logs"
 SETTINGS_FILE = PROCESSING_DIR / ".claude" / "settings.json"
+
+_VALID_SYMBOL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _resolve_gene_results_dir() -> Path:
+    """Resolve the gene-results directory, honoring SSPSYGENE_DATA_DIR dynamically."""
+    if GENE_RESULTS_DIR != _DEFAULT_GENE_RESULTS_DIR:
+        return GENE_RESULTS_DIR
+    env_data_dir = os.environ.get("SSPSYGENE_DATA_DIR")
+    if env_data_dir:
+        return Path(env_data_dir) / "llm_gene_results"
+    return GENE_RESULTS_DIR
+
+
+def _validate_symbol(symbol: object) -> str:
+    """Ensure a job gene symbol is safe to embed in result/log filenames."""
+    if (
+        not isinstance(symbol, str)
+        or ".." in symbol
+        or not _VALID_SYMBOL_RE.fullmatch(symbol)
+    ):
+        raise ValueError(f"Unsafe or invalid gene symbol: {symbol!r}")
+    return symbol
+
+
+def _safe_child_path(base_dir: Path, filename: str) -> Path:
+    """Resolve *filename* inside *base_dir*, rejecting path escapes."""
+    resolved_base = base_dir.resolve()
+    candidate = (resolved_base / filename).resolve()
+    if not candidate.is_relative_to(resolved_base):
+        raise ValueError(f"Path escapes base directory {base_dir}: {filename!r}")
+    return candidate
 
 # Defaults
 DEFAULT_MAX_WORKERS = 20
@@ -63,6 +100,7 @@ def load_jobs(yaml_path: str) -> list[dict[str, Any]]:
     for i, job in enumerate(jobs):
         if "symbol" not in job:
             raise ValueError(f"Job {i} missing 'symbol': {job}")
+        _validate_symbol(job["symbol"])
         if "mode" not in job:
             raise ValueError(
                 f"Job for '{job['symbol']}' missing 'mode' "
@@ -83,9 +121,10 @@ def build_prompt_for_job(
     symbol_to_central_gene_id: dict[str, int] | None = None,
 ) -> tuple[str, str | None]:
     """Build the agent prompt for a job. Returns (prompt, skip_reason)."""
-    symbol = job["symbol"]
+    symbol = _validate_symbol(job["symbol"])
     mode = str(job["mode"]).lower()
-    gene_file = GENE_RESULTS_DIR / f"{symbol}.json"
+    results_dir = _resolve_gene_results_dir()
+    gene_file = _safe_child_path(results_dir, f"{symbol}.json")
     gene_file_path = str(gene_file)
 
     # For 'new' mode, skip if file already exists
@@ -153,8 +192,9 @@ def run_agent(
     active_processes_lock: threading.Lock,
 ) -> dict[str, Any]:
     """Run a single gene search agent via Claude CLI."""
+    symbol = _validate_symbol(symbol)
     start_time = time.time()
-    log_file = LOGS_DIR / f"{symbol}.log"
+    log_file = _safe_child_path(LOGS_DIR, f"{symbol}.log")
 
     with semaphore:
         if abort_event.is_set():
@@ -228,7 +268,7 @@ def run_agent(
             if process is not None:
                 process.kill()
                 process.communicate()
-            print(f"[TIMEOUT] {symbol} ({elapsed:.1f}s)")
+            _echo(f"[TIMEOUT] {symbol} ({elapsed:.1f}s)")
             with open(log_file, "w") as f:
                 f.write(f"=== {symbol} ===\n")
                 f.write(f"Status: TIMEOUT after {elapsed:.1f}s\n")
@@ -242,7 +282,7 @@ def run_agent(
 
         except Exception as e:
             elapsed = time.time() - start_time
-            print(f"[ERROR] {symbol}: {e}")
+            _echo(f"[ERROR] {symbol}: {e}")
             with open(log_file, "w") as f:
                 f.write(f"=== {symbol} ===\nStatus: ERROR\n{e}\n")
             return {
@@ -269,30 +309,31 @@ def run_pipeline(
 
     Returns 0 on success, 1 if any jobs failed.
     """
-    LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    GENE_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    results_dir = _resolve_gene_results_dir()
+    mkdir_group_writable(LOGS_DIR)
+    mkdir_group_writable(results_dir)
 
     if not SETTINGS_FILE.exists():
-        print(f"ERROR: Settings file not found at {SETTINGS_FILE}")
-        print("Create processing/.claude/settings.json with agent permissions.")
+        _echo(f"ERROR: Settings file not found at {SETTINGS_FILE}")
+        _echo("Create processing/.claude/settings.json with agent permissions.")
         return 1
 
     jobs = load_jobs(yaml_file)
     config = get_sspsygene_config()
     db_path = config.out_db
     if not db_path.exists():
-        print(f"ERROR: Database not found at {db_path}")
-        print("Run 'sspsygene load-db' first.")
+        _echo(f"ERROR: Database not found at {db_path}")
+        _echo("Run 'sspsygene load-db' first.")
         return 1
     symbol_to_central_gene_id = _load_symbol_to_central_gene_id(db_path)
 
-    print("=== LLM Gene Search Pipeline ===")
-    print(f"Jobs: {len(jobs)}")
-    print(f"Model: {model}")
-    print(f"Max workers: {max_workers}")
-    print(f"Budget per agent: ${max_budget}")
-    print(f"Timeout: {timeout}s")
-    print()
+    _echo("=== LLM Gene Search Pipeline ===")
+    _echo(f"Jobs: {len(jobs)}")
+    _echo(f"Model: {model}")
+    _echo(f"Max workers: {max_workers}")
+    _echo(f"Budget per agent: ${max_budget}")
+    _echo(f"Timeout: {timeout}s")
+    _echo()
 
     # Resolve prompts and check prerequisites
     resolved = []
@@ -302,21 +343,21 @@ def run_pipeline(
         mode = str(job["mode"]).lower()
         prompt, skip_reason = build_prompt_for_job(job, symbol_to_central_gene_id)
         if skip_reason:
-            print(f"  [SKIP] {symbol:20s} ({mode}) - {skip_reason}")
+            _echo(f"  [SKIP] {symbol:20s} ({mode}) - {skip_reason}")
             skipped.append({"symbol": symbol, "mode": mode, "reason": skip_reason})
         else:
-            print(f"  [QUEUE] {symbol:20s} ({mode})")
+            _echo(f"  [QUEUE] {symbol:20s} ({mode})")
             resolved.append({"symbol": symbol, "mode": mode, "prompt": prompt})
 
     if dry_run:
-        print(f"\nDry run - {len(resolved)} jobs queued, {len(skipped)} skipped.")
+        _echo(f"\nDry run - {len(resolved)} jobs queued, {len(skipped)} skipped.")
         return 0
 
     if not resolved:
-        print("\nNo jobs to run.")
+        _echo("\nNo jobs to run.")
         return 0
 
-    print()
+    _echo()
     start_time = time.time()
     results: list[dict[str, Any]] = []
     semaphore = threading.Semaphore(max_workers)
@@ -324,40 +365,63 @@ def run_pipeline(
     force_abort_event = threading.Event()
     active_processes: dict[str, subprocess.Popen[str]] = {}
     active_processes_lock = threading.Lock()
-    sigint_count = 0
 
     def _kill_running_agents() -> None:
         with active_processes_lock:
             running = list(active_processes.items())
         if not running:
-            print("  No active sub-agents to terminate.")
+            _echo("  No active sub-agents to terminate.")
             return
 
         for running_symbol, process in running:
             try:
                 if process.poll() is None:
                     process.kill()
-                    print(f"  [KILL] Killed {running_symbol} (pid={process.pid})")
+                    _echo(f"  [KILL] Killed {running_symbol} (pid={process.pid})")
             except Exception as e:
-                print(f"  [WARN] Could not terminate {running_symbol}: {e}")
+                _echo(f"  [WARN] Could not terminate {running_symbol}: {e}")
+
+    sigint_r, sigint_w = os.pipe()
+    os.set_blocking(sigint_w, False)
+
+    def _sigint_monitor() -> None:
+        sigint_count = 0
+        while True:
+            try:
+                data = os.read(sigint_r, 64)
+            except OSError:
+                break
+            if not data:
+                break
+            for byte in data:
+                if byte == ord("q"):
+                    return
+                if byte == ord("s"):
+                    sigint_count += 1
+                    if sigint_count == 1:
+                        _echo(
+                            "\n[WARN] Ctrl-C received. Press Ctrl-C again to abort the run "
+                            "and kill all running sub-agents."
+                        )
+                    else:
+                        if not force_abort_event.is_set():
+                            _echo(
+                                "\n[ABORT] Second Ctrl-C received. Aborting run and killing "
+                                "all running sub-agents..."
+                            )
+                            abort_event.set()
+                            force_abort_event.set()
+                        _kill_running_agents()
+
+    monitor_thread = threading.Thread(target=_sigint_monitor, daemon=True)
+    monitor_thread.start()
 
     def _handle_sigint(_signum: int, _frame: Any) -> None:
-        nonlocal sigint_count
-        sigint_count += 1
-        if sigint_count == 1:
-            print(
-                "\n[WARN] Ctrl-C received. Press Ctrl-C again to abort the run "
-                "and kill all running sub-agents."
-            )
-            return
-
-        print(
-            "\n[ABORT] Second Ctrl-C received. Aborting run and killing "
-            "all running sub-agents..."
-        )
-        abort_event.set()
-        force_abort_event.set()
-        _kill_running_agents()
+        # Keep the signal handler async-signal-safe: no print() or locks here.
+        try:
+            os.write(sigint_w, b"s")
+        except OSError:
+            pass
 
     previous_sigint_handler = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, _handle_sigint)
@@ -402,26 +466,36 @@ def run_pipeline(
                     pbar.update(1)
     finally:
         signal.signal(signal.SIGINT, previous_sigint_handler)
+        try:
+            os.write(sigint_w, b"q")
+        except OSError:
+            pass
+        monitor_thread.join(timeout=5)
+        for fd in (sigint_r, sigint_w):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     total_elapsed = time.time() - start_time
     succeeded = [r for r in results if r["success"]]
     failed = [r for r in results if not r["success"]]
     aborted = [r for r in results if r["returncode"] == -2]
 
-    print(f"\n{'=' * 50}")
-    print("=== SUMMARY ===")
-    print(f"Total time: {total_elapsed:.1f}s ({total_elapsed / 60:.1f}m)")
-    print(f"Succeeded: {len(succeeded)}/{len(results)}")
+    _echo(f"\n{'=' * 50}")
+    _echo("=== SUMMARY ===")
+    _echo(f"Total time: {total_elapsed:.1f}s ({total_elapsed / 60:.1f}m)")
+    _echo(f"Succeeded: {len(succeeded)}/{len(results)}")
     if skipped:
-        print(f"Skipped: {len(skipped)}")
+        _echo(f"Skipped: {len(skipped)}")
     if failed:
-        print(f"Failed: {len(failed)}")
+        _echo(f"Failed: {len(failed)}")
     if aborted:
-        print(f"Aborted before start: {len(aborted)}")
-    print()
+        _echo(f"Aborted before start: {len(aborted)}")
+    _echo()
     for r in sorted(results, key=lambda x: x["symbol"]):
         status = "ABORT" if r["returncode"] == -2 else ("OK" if r["success"] else "FAIL")
-        print(f"  [{status}] {r['symbol']:20s} {r['elapsed']:7.1f}s")
+        _echo(f"  [{status}] {r['symbol']:20s} {r['elapsed']:7.1f}s")
 
     # Write summary JSON
     summary_file = LOGS_DIR / "llm_search_summary.json"
@@ -441,7 +515,7 @@ def run_pipeline(
             f,
             indent=2,
         )
-    print(f"\nSummary written to {summary_file}")
+    _echo(f"\nSummary written to {summary_file}")
 
     if force_abort_event.is_set():
         return 130

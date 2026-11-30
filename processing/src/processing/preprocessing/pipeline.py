@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 import pandas as pd
 import yaml
 
+from processing.file_perms import chmod_if_owned, mkdir_group_writable
 from processing.preprocessing.ensembl_index import EnsemblToSymbolMapper
 from processing.preprocessing.gencode_clone_index import GencodeCloneIndex
 from processing.preprocessing.symbol_index import GeneSymbolNormalizer, IdKind, Species
@@ -139,7 +140,7 @@ class Tracker:
             "actions": action_entries,
         }
         sidecar = output_path.parent / (output_path.name + ".preprocessing.yaml")
-        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_group_writable(sidecar.parent)
         with sidecar.open("w", encoding="utf-8") as f:
             yaml.safe_dump(
                 payload,
@@ -148,6 +149,7 @@ class Tracker:
                 allow_unicode=True,
                 width=100,
             )
+        chmod_if_owned(sidecar, 0o664)
         return sidecar
 
     def write_concat(
@@ -459,8 +461,9 @@ def copy_file(src: str | Path, dst: str | Path, *, tracker: Tracker) -> None:
     """
     src = Path(src)
     dst = Path(dst)
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_group_writable(dst.parent)
     shutil.copyfile(src, dst)
+    chmod_if_owned(dst, 0o664)
     tracker.note_input(src.name)
     tracker.record("copy_file", table=dst.name, source=src.name)
     tracker.write_sidecar(dst, inputs=[src.name])

@@ -235,3 +235,40 @@ class TestCallRCombineCaching:
         # Two distinct cache entries.
         cached = sorted(isolated_cache.glob("*.csv"))
         assert len(cached) == 2
+
+
+def test_cache_dir_and_store_are_group_writable_under_umask_022(
+    isolated_cache: Path, tmp_path: Path
+) -> None:
+    import os
+    import stat
+
+    old_umask = os.umask(0o022)
+    try:
+        cdir = r_cache.cache_dir()
+        assert stat.S_IMODE(cdir.stat().st_mode) == 0o2775
+        src = tmp_path / "results.csv"
+        src.write_text("gene_id,fisher_p\n1,0.01\n")
+        r_cache.store("permtest", src)
+        assert stat.S_IMODE((cdir / "permtest.csv").stat().st_mode) == 0o664
+    finally:
+        os.umask(old_umask)
+
+
+def test_collapsed_csv_bytes_and_key_are_independent_of_table_dict_order(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "script.R"
+    script.write_text("# v1\n")
+
+    pv_ab = _make_pvalues({1: {"tbl_a": [0.01, 0.02], "tbl_b": [0.05]}})
+    pv_ba = CollectedPvalues.from_dicts(
+        {1: {"tbl_b": [0.05], "tbl_a": [0.01, 0.02]}},
+        {1: [0.01, 0.02, 0.05]},
+    )
+
+    assert r_cache.collapsed_csv_bytes(pv_ab) == r_cache.collapsed_csv_bytes(pv_ba)
+    assert (
+        r_cache.compute_key_from_pvalues(pv_ab, script)
+        == r_cache.compute_key_from_pvalues(pv_ba, script)
+    )

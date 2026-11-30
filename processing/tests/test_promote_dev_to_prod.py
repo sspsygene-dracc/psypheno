@@ -479,7 +479,9 @@ def test_promote_main_only_when_no_meta_flag(hive: dict[str, Path]) -> None:
     """--no-meta-analysis neither rebuilds nor copies the meta DB."""
     _make_dataset_db(hive["dev_main"], LABELS)
     _make_simple_db(hive["dev_meta"], "combined_pvalue_groups", 4)
-    _make_simple_db(hive["prod_meta"], "combined_pvalue_groups", 1)
+    _make_current_derived(
+        hive["prod_meta"], "meta_analysis_info", "combined_pvalue_groups", 1
+    )
 
     run_promote_dev_to_prod(local=True, include_meta_analysis=False)
 

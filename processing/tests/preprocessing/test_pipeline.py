@@ -480,3 +480,43 @@ def test_manual_aliases_human_constant_unchanged() -> None:
         "SARS": "SARS1",
         "TAZ": "TAFAZZIN",
     }
+
+
+def test_pipeline_outputs_and_dirs_are_group_writable_under_umask_022(
+    normalizer: GeneSymbolNormalizer, tmp_path: Path
+) -> None:
+    import os
+    import stat
+
+    old_umask = os.umask(0o022)
+    try:
+        raw = tmp_path / "raw.csv"
+        pd.DataFrame({"target_gene": ["BRCA1"], "x": [1]}).to_csv(raw, index=False)
+
+        out_csv = tmp_path / "sub_out" / "cleaned.csv"
+        tracker = Tracker()
+        (
+            Pipeline("cleaned.csv", tracker=tracker, normalizer=normalizer)
+            .read_csv(raw)
+            .write_csv(out_csv)
+            .run()
+        )
+        assert stat.S_IMODE(out_csv.parent.stat().st_mode) == 0o2775
+        assert stat.S_IMODE(out_csv.stat().st_mode) == 0o664
+        sidecar = out_csv.parent / "cleaned.csv.preprocessing.yaml"
+        assert stat.S_IMODE(sidecar.stat().st_mode) == 0o664
+
+        concat_out = tmp_path / "sub_concat" / "combined.csv"
+        concat_sidecar = tracker.write_concat(concat_out, inputs=["raw.csv"], rows=1)
+        assert stat.S_IMODE(concat_sidecar.parent.stat().st_mode) == 0o2775
+        assert stat.S_IMODE(concat_sidecar.stat().st_mode) == 0o664
+
+        companion_dst = tmp_path / "sub_copy" / "companion.tsv"
+        copy_file(raw, companion_dst, tracker=tracker)
+        assert stat.S_IMODE(companion_dst.parent.stat().st_mode) == 0o2775
+        assert stat.S_IMODE(companion_dst.stat().st_mode) == 0o664
+        assert stat.S_IMODE(
+            (companion_dst.parent / "companion.tsv.preprocessing.yaml").stat().st_mode
+        ) == 0o664
+    finally:
+        os.umask(old_umask)

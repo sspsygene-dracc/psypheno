@@ -974,3 +974,79 @@ def test_materialize_pvalue_axis_ignores_ieee_inf_in_same_group() -> None:
     assert cells[(1, "T_MIX")] == pytest.approx(_neg_log_p(0.002))
     summary = _summary_cells(conn, "expr_inf")
     assert summary[1] == (1, 1, pytest.approx(_neg_log_p(0.002)))
+
+
+def test_long_signed_axis_skips_cleanly_on_missing_effect_or_multicol_p() -> None:
+    conn = _make_db()
+    conn.execute("ALTER TABLE data_tables ADD COLUMN effect_column TEXT")
+    conn.execute(
+        "CREATE TABLE beh_ls (id INTEGER, pgene TEXT, param TEXT, p1 REAL, p2 REAL, eff REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO beh_ls VALUES (?, ?, ?, ?, ?, ?)",
+        [(1, "AAA", "sleep", 0.001, 0.01, 2.0), (2, "BBB", "sleep", 0.002, 0.02, -1.5)],
+    )
+    _add_link(conn, "beh_ls__pert", [(1, 1), (2, 2)])
+    # Missing effect_column on signed_neglog_p -> skips without IndexError.
+    _register(
+        conn,
+        "beh_ls",
+        "behavior",
+        "pgene:beh_ls__pert:perturbed",
+        pvalue_column="p1,p2",
+        phenotype_column="param",
+        metric="signed_neglog_p",
+    )
+    materialize_overview_matrix(conn, min_groups=1)
+    assert _columns(conn, "beh_ls") == []
+
+    # With effect_column set and multi-column pvalue_column ("p1,p2") -> uses p1 cleanly.
+    conn.execute("UPDATE data_tables SET effect_column = 'eff' WHERE table_name = 'beh_ls'")
+    materialize_overview_matrix(conn, min_groups=1)
+    assert _columns(conn, "beh_ls") == [("sleep", 2, "signed_neglog_p", 0)]
+
+
+def test_conditions_ignore_non_finite_fdr_and_malformed_json() -> None:
+    conn = _make_db()
+    conn.execute("ALTER TABLE data_tables ADD COLUMN overview_matrix_condition_columns TEXT")
+    conn.execute(
+        "CREATE TABLE cond_inf (id INTEGER, grp TEXT, tgt TEXT, ctx TEXT, p REAL, fdr REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO cond_inf VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (1, "AAA", "T1", "c1", 0.5, -1e999),  # IEEE -Inf must NOT count as < 0.05
+            (2, "AAA", "T2", "c1", 0.001, 0.01),
+        ],
+    )
+    _add_link(conn, "cond_inf__pert", [(1, 1), (1, 2)])
+    _register(
+        conn,
+        "cond_inf",
+        "expression",
+        "tgt:cond_inf__tgt:target,grp:cond_inf__pert:perturbed",
+        pvalue_column="p",
+        fdr_column="fdr",
+    )
+    conn.execute(
+        "UPDATE data_tables SET overview_matrix_condition_columns = ? WHERE table_name = 'cond_inf'",
+        (json.dumps(["ctx"]),),
+    )
+    materialize_overview_matrix(conn, min_groups=1)
+    row = conn.execute(
+        "SELECT n_sig, n_measured FROM overview_matrix_condition_cells "
+        "WHERE source_table = 'cond_inf' AND condition = 'c1'"
+    ).fetchone()
+    assert row == (1, 2)
+
+    # Malformed condition_columns JSON is ignored without crashing.
+    conn.execute(
+        "UPDATE data_tables SET overview_matrix_condition_columns = '{bad' WHERE table_name = 'cond_inf'"
+    )
+    materialize_overview_matrix(conn, min_groups=1)
+
+
+def test_overview_matrix_rejects_unsafe_src_schema() -> None:
+    conn = _make_db()
+    with pytest.raises(ValueError, match="Invalid SQL identifier"):
+        materialize_overview_matrix(conn, src_schema="bad;schema")

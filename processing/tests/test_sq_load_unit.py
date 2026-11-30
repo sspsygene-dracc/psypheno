@@ -127,3 +127,46 @@ def test_checkpoint_and_swap_closes_connection_before_replace(tmp_path: Path) ->
     assert verify.execute("SELECT x FROM t").fetchall() == [(42,)]
     verify.close()
     db_name.unlink()
+
+
+def test_db_builders_create_group_writable_dirs_and_attach_special_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+    from processing.sq_load import run_meta_analysis, run_overview_matrix
+
+    special_dir = tmp_path / "dir with 'quote' ?q #h"
+    main_db = special_dir / "src_dir" / "sspsygene.db"
+    meta_db = special_dir / "meta_out" / "sspsygene-meta.db"
+    overview_db = special_dir / "overview_out" / "sspsygene-overview.db"
+    panel = special_dir / "panel.txt"
+    special_dir.mkdir(parents=True)
+    panel.write_text("TP53\n")
+
+    monkeypatch.setattr(
+        "processing.sq_load.get_central_gene_table", lambda: CentralGeneTable()
+    )
+
+    old_umask = os.umask(0o022)
+    try:
+        load_db(
+            main_db,
+            table_configs=[],
+            skip_gene_descriptions=True,
+            no_index=True,
+        )
+        assert stat.S_IMODE(main_db.parent.stat().st_mode) == 0o2775
+        assert stat.S_IMODE(main_db.stat().st_mode) == 0o664
+
+        run_meta_analysis(main_db, meta_db, no_index=True, use_r_cache=False)
+        assert stat.S_IMODE(meta_db.parent.stat().st_mode) == 0o2775
+        assert stat.S_IMODE(meta_db.stat().st_mode) == 0o664
+
+        run_overview_matrix(
+            main_db, overview_db, no_index=True, panel_gene_list=panel
+        )
+        assert stat.S_IMODE(overview_db.parent.stat().st_mode) == 0o2775
+        assert stat.S_IMODE(overview_db.stat().st_mode) == 0o664
+    finally:
+        os.umask(old_umask)

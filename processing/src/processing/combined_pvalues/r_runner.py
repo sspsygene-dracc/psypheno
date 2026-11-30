@@ -22,6 +22,11 @@ from pathlib import Path
 
 import click
 
+from processing.file_perms import (
+    ensure_tree_group_writable,
+    mkdir_group_writable,
+)
+
 from . import r_cache
 from .data import CollectedPvalues, GeneCombinedPvalues
 
@@ -54,13 +59,16 @@ _MANUAL_INSTALL_HINT = (
     "  To enable combined p-values, install R and the required packages once:\n"
     "    Rscript -e 'install.packages(c(\"poolr\",\"harmonicmeanp\",\"remotes\"), "
     'repos="https://cloud.r-project.org")\'\n'
-    "    Rscript -e 'remotes::install_github(\"yaowuliu/ACAT\")'\n"
+    '    Rscript -e \'remotes::install_github("yaowuliu/ACAT", '
+    'ref="e737d7d188ba6731800c5e6971539ca6a3888405")\'\n'
     f'  (or into the project library: lib="{_R_USER_LIB}").\n'
     "  If a package fails to compile, install a build toolchain first\n"
     "    macOS:        xcode-select --install   (and `brew install gcc` for gfortran)\n"
     "    Debian/Ubuntu: apt install r-base-dev\n"
     f"  Then re-run, or point {_RSCRIPT_ENV_VAR} at a known-good Rscript.\n"
 )
+
+_ACAT_GITHUB_REF = "e737d7d188ba6731800c5e6971539ca6a3888405"
 
 
 def reset_r_prep() -> None:
@@ -150,93 +158,119 @@ def _ensure_r_packages(rscript: str) -> bool:
     Uses a project-local R library to avoid requiring write access
     to the system R library.
     """
+    mkdir_group_writable(_R_USER_LIB)
     setup = _r_lib_setup_code()
     check_code = (
         setup + "; " + "; ".join(f"library({pkg})" for pkg in _REQUIRED_R_PACKAGES)
     )
-    check = subprocess.run(
-        [rscript, "-e", check_code],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+    try:
+        check = subprocess.run(
+            [rscript, "-e", check_code],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        click.echo(
+            click.style(
+                "  WARNING: Timed out checking R packages.",
+                fg="yellow",
+                bold=True,
+            )
+        )
+        return False
     if check.returncode == 0:
         return True
 
     lib_path = str(_R_USER_LIB).replace("\\", "/")
 
-    # Try to install missing CRAN packages
-    cran_pkgs = [p for p in _REQUIRED_R_PACKAGES if p != "ACAT"]
-    if cran_pkgs:
-        pkg_list = ", ".join(f'"{p}"' for p in cran_pkgs)
+    try:
+        # Try to install missing CRAN packages
+        cran_pkgs = [p for p in _REQUIRED_R_PACKAGES if p != "ACAT"]
+        if cran_pkgs:
+            pkg_list = ", ".join(f'"{p}"' for p in cran_pkgs)
+            click.echo(
+                f"  Attempting to install missing R packages "
+                f"({', '.join(cran_pkgs)})..."
+            )
+            install = subprocess.run(
+                [
+                    rscript,
+                    "-e",
+                    f'{setup}; install.packages(c({pkg_list}), lib="{lib_path}", '
+                    f'repos="https://cloud.r-project.org", quiet=TRUE)',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+            if install.returncode != 0:
+                click.echo(
+                    click.style(
+                        f"  Failed to install CRAN packages:\n{install.stderr.strip()}",
+                        fg="yellow",
+                        bold=True,
+                    )
+                )
+
+        # ACAT is not on CRAN; install from GitHub via remotes (pinned commit)
+        acat_check = subprocess.run(
+            [rscript, "-e", f"{setup}; library(ACAT)"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        if acat_check.returncode != 0:
+            click.echo("  Attempting to install ACAT from GitHub...")
+            acat_install = subprocess.run(
+                [
+                    rscript,
+                    "-e",
+                    f"{setup}; "
+                    f'if (!requireNamespace("remotes", quietly=TRUE)) '
+                    f'install.packages("remotes", lib="{lib_path}", '
+                    f'repos="https://cloud.r-project.org", quiet=TRUE); '
+                    f'remotes::install_github("yaowuliu/ACAT", '
+                    f'ref="{_ACAT_GITHUB_REF}", lib="{lib_path}", quiet=TRUE)',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+            if acat_install.returncode != 0:
+                click.echo(
+                    click.style(
+                        f"  Failed to install ACAT:\n{acat_install.stderr.strip()}",
+                        fg="yellow",
+                        bold=True,
+                    )
+                )
+
+        # Verify all packages
+        verify = subprocess.run(
+            [rscript, "-e", check_code],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
         click.echo(
-            f"  Attempting to install missing R packages "
-            f"({', '.join(cran_pkgs)})..."
-        )
-        install = subprocess.run(
-            [
-                rscript,
-                "-e",
-                f'{setup}; install.packages(c({pkg_list}), lib="{lib_path}", '
-                f'repos="https://cloud.r-project.org", quiet=TRUE)',
-            ],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-        )
-        if install.returncode != 0:
-            click.echo(
-                click.style(
-                    f"  Failed to install CRAN packages:\n{install.stderr.strip()}",
-                    fg="yellow",
-                    bold=True,
-                )
+            click.style(
+                "\n  WARNING: Timed out while installing or verifying R packages. "
+                "Combined p-values will not be computed.\n",
+                fg="yellow",
+                bold=True,
             )
-
-    # ACAT is not on CRAN; install from GitHub via remotes
-    acat_check = subprocess.run(
-        [rscript, "-e", f"{setup}; library(ACAT)"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if acat_check.returncode != 0:
-        click.echo("  Attempting to install ACAT from GitHub...")
-        acat_install = subprocess.run(
-            [
-                rscript,
-                "-e",
-                f"{setup}; "
-                f'if (!requireNamespace("remotes", quietly=TRUE)) '
-                f'install.packages("remotes", lib="{lib_path}", '
-                f'repos="https://cloud.r-project.org", quiet=TRUE); '
-                f'remotes::install_github("yaowuliu/ACAT", lib="{lib_path}", quiet=TRUE)',
-            ],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
         )
-        if acat_install.returncode != 0:
-            click.echo(
-                click.style(
-                    f"  Failed to install ACAT:\n{acat_install.stderr.strip()}",
-                    fg="yellow",
-                    bold=True,
-                )
-            )
+        return False
+    finally:
+        ensure_tree_group_writable(_R_USER_LIB)
 
-    # Verify all packages
-    verify = subprocess.run(
-        [rscript, "-e", check_code],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
     if verify.returncode != 0:
         click.echo(
             click.style(
@@ -332,13 +366,16 @@ def call_r_combine(
         if rscript is None:
             return None
 
-        result = subprocess.run(
-            [rscript, str(_R_SCRIPT), str(tmp_dir)],
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                [rscript, str(_R_SCRIPT), str(tmp_dir)],
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError("R script timed out after 600s") from e
 
         if result.stdout:
             for line in result.stdout.strip().splitlines():

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -41,6 +42,7 @@ import yaml
 
 from processing.build_info import read_build_uuid
 from processing.instances import INSTANCE_ORDER
+from processing.sql_utils import quote_identifier, sanitize_identifier
 
 logger = logging.getLogger(__name__)
 
@@ -206,12 +208,35 @@ def _check_link_only(
 
 
 def _table_names(conn: sqlite3.Connection, schema: str = "main") -> set[str]:
+    safe_schema = quote_identifier(schema)
     return {
         row[0]
         for row in conn.execute(
-            f"SELECT name FROM {schema}.sqlite_master WHERE type='table'"
+            f"SELECT name FROM {safe_schema}.sqlite_master WHERE type='table'"
         )
     }
+
+
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    safe_table = quote_identifier(table)
+    return {
+        row[1]
+        for row in conn.execute(f"PRAGMA table_info({safe_table})")
+    }
+
+
+def _compile_forbidden_patterns(
+    forbidden: set[str],
+) -> list[tuple[str, re.Pattern[str]]]:
+    return [
+        (
+            name,
+            re.compile(
+                rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_-])"
+            ),
+        )
+        for name in sorted(forbidden)
+    ]
 
 
 def _scan_column(
@@ -229,12 +254,15 @@ def _scan_column(
     overview_matrix_expansions.source_tables), where one cell can carry many
     table names.
     """
-    if table not in _table_names(conn):
+    safe_table = sanitize_identifier(table)
+    safe_column = sanitize_identifier(column)
+    if safe_table not in _table_names(conn):
         return
-    try:
-        rows = conn.execute(f'SELECT DISTINCT "{column}" FROM "{table}"').fetchall()
-    except sqlite3.Error:
+    if safe_column not in _column_names(conn, safe_table):
         return  # column absent in an older DB — nothing to scan
+    rows = conn.execute(
+        f'SELECT DISTINCT "{safe_column}" FROM "{safe_table}"'
+    ).fetchall()
     for (value,) in rows:
         if not value:
             continue
@@ -255,24 +283,29 @@ def _scan_substring(
     forbidden: set[str],
     findings: list[str],
 ) -> None:
-    """Flag rows whose value *contains* a forbidden table name.
+    """Flag rows whose value *contains* a forbidden table name token.
 
     For paths and JSON blobs (export_files.path,
     overview_matrix_info.expanded_source_tables) where the name is embedded
-    rather than being the whole cell.
+    rather than being the whole cell. Uses boundary-aware matching so
+    ``foo_bar`` or ``foo-v2`` does not false-positive for ``foo``.
     """
-    if table not in _table_names(conn):
+    safe_table = sanitize_identifier(table)
+    safe_column = sanitize_identifier(column)
+    if safe_table not in _table_names(conn):
         return
-    try:
-        rows = conn.execute(f'SELECT DISTINCT "{column}" FROM "{table}"').fetchall()
-    except sqlite3.Error:
+    if safe_column not in _column_names(conn, safe_table):
         return
+    patterns = _compile_forbidden_patterns(forbidden)
+    rows = conn.execute(
+        f'SELECT DISTINCT "{safe_column}" FROM "{safe_table}"'
+    ).fetchall()
     for (value,) in rows:
         if not value:
             continue
         text = str(value)
-        for name in sorted(forbidden):
-            if name in text:
+        for name, pattern in patterns:
+            if pattern.search(text):
                 findings.append(
                     f"{table}.{column} value {text!r} contains non-member "
                     f"table {name!r}"
@@ -307,9 +340,10 @@ def _scan_export_zip(
     except zipfile.BadZipFile:
         findings.append("export_files: all-tables.zip is not a readable zip")
         return
+    patterns = _compile_forbidden_patterns(forbidden)
     for member in members:
-        for name in sorted(forbidden):
-            if name in member:
+        for name, pattern in patterns:
+            if pattern.search(member):
                 findings.append(
                     f"all-tables.zip contains {member!r}, which names "
                     f"non-member table {name!r}"
@@ -337,7 +371,7 @@ def _verify_derived_db(
     # Collect into a local list so this pass's findings can be labelled with the
     # file they came from without touching findings from earlier passes.
     local: list[str] = []
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         for table, column, split in columns:
             _scan_column(conn, table, column, forbidden, local, split=split)
@@ -348,17 +382,24 @@ def _verify_derived_db(
         for info_table in ("meta_analysis_info", "overview_matrix_info"):
             if info_table in _table_names(conn):
                 row = conn.execute(
-                    f"SELECT value FROM {info_table} "
+                    f'SELECT value FROM "{info_table}" '
                     f"WHERE key = 'source_build_uuid'"
                 ).fetchone()
                 if row:
                     derived_uuid = row[0]
-        if main_uuid and derived_uuid and derived_uuid != main_uuid:
-            stale.append(
-                f"{label}: built from main DB build {derived_uuid!r} but this "
-                f"main DB is build {main_uuid!r} — the two would be served "
-                f"together while describing different dataset sets"
-            )
+        if main_uuid and (not derived_uuid or derived_uuid != main_uuid):
+            if not derived_uuid:
+                stale.append(
+                    f"{label}: records no source_build_uuid, while this "
+                    f"main DB is build {main_uuid!r} — cannot verify the "
+                    f"two describe the same dataset set"
+                )
+            else:
+                stale.append(
+                    f"{label}: built from main DB build {derived_uuid!r} but this "
+                    f"main DB is build {main_uuid!r} — the two would be served "
+                    f"together while describing different dataset sets"
+                )
     finally:
         conn.close()
     findings.extend(f"{label}: {finding}" for finding in local)

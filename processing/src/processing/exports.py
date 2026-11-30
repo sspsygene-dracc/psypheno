@@ -32,6 +32,8 @@ from typing import Any, Iterator
 
 import yaml
 
+from processing.sql_utils import quote_identifier
+
 logger = logging.getLogger(__name__)
 
 # Mirrors web/lib/ensembl-symbol-resolver.ts: standalone or embedded ENSG /
@@ -144,13 +146,13 @@ def _stream_table_rows(
     """Yield `(row, ...)` tuples for the given table.
 
     Uses a fresh cursor and selects only the requested columns; ordered by
-    `id` for deterministic output. The SQL identifiers are validated upstream
-    (table name comes from `data_tables.table_name`, columns from
-    `display_columns`) and pre-quoted with [] brackets.
+    `id` for deterministic output. Identifiers are validated via
+    `quote_identifier` before SQL interpolation.
     """
-    quoted = ", ".join(f"[{c}]" for c in columns)
+    safe_table = quote_identifier(table)
+    quoted = ", ".join(quote_identifier(c) for c in columns)
     cur = conn.cursor()
-    cur.execute(f"SELECT {quoted} FROM [{table}] ORDER BY id")
+    cur.execute(f"SELECT {quoted} FROM {safe_table} ORDER BY id")
     for row in cur:
         yield row
 

@@ -35,6 +35,7 @@ from pathlib import Path
 
 from processing.build_info import copy_build_info
 from processing.exports import write_exports
+from processing.file_perms import mkdir_group_writable
 from processing.instances import INSTANCE_ORDER
 from processing.new_sqlite3 import NewSqlite3
 from processing.sql_utils import sanitize_identifier
@@ -347,7 +348,7 @@ def subset_db(
             f"be a different file"
         )
 
-    destination_db.parent.mkdir(parents=True, exist_ok=True)
+    mkdir_group_writable(destination_db.parent)
     staging = destination_db.with_name(destination_db.name + ".new")
     for leftover in (
         staging,
@@ -358,7 +359,10 @@ def subset_db(
 
     with NewSqlite3(staging, logger) as new_sqlite3:
         conn = new_sqlite3.conn
-        conn.execute(f"ATTACH DATABASE 'file:{source}?mode=ro' AS src")
+        conn.execute(
+            "ATTACH DATABASE ? AS src",
+            (f"{source.resolve().as_uri()}?mode=ro",),
+        )
 
         member_tables = _member_tables(conn, destination)
         if not member_tables:

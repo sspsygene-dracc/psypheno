@@ -477,3 +477,34 @@ def test_phenotype_pooling_skips_non_finite_values() -> None:
         assert math.isfinite(fdr)
         if effect is not None:
             assert math.isfinite(effect)
+
+
+def test_collated_filters_non_finite_values_and_handles_null_effect_counts() -> None:
+    conn = _make_db()
+    _with_extra_columns(conn)
+    _add_study(
+        conn,
+        "study_inf",
+        dataset="ds_inf",
+        rows=[
+            # IEEE -Inf and text "nan" in p/fdr must NOT make the cell significant.
+            ("P_AAA", 3, "", -1e999, -1e999, 1.0),
+            ("P_AAA", 3, "", "nan", "inf", 2.0),  # type: ignore[arg-type]
+            # Significant row with non-finite effect -> significant=1, effect=NULL -> n_up=0, n_down=0.
+            ("P_BBB", 3, "", 0.001, 0.01, "nan"),  # type: ignore[arg-type]
+        ],
+        pert_gene=PERTS,
+    )
+    materialize_overview_matrix(conn, min_groups=1)
+
+    cells = _cells(conn)
+    # AAA×T3: measured (n=1), NOT significant (k=0)
+    assert cells[(1, 3)] == (0, 1, 0, 0, 0)
+    # BBB×T3: significant (k=1), NULL effect -> n_up=0, n_down=0 (NOT NULL constraint intact)
+    assert cells[(2, 3)] == (1, 1, 0, 0, 0)
+
+    contrib_aaa = conn.execute(
+        "SELECT min_fdr, best_p, effect, significant FROM overview_matrix_collated_contrib "
+        "WHERE central_gene_id = 1 AND target_gene_id = 3"
+    ).fetchone()
+    assert contrib_aaa == (None, None, None, 0)

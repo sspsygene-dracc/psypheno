@@ -1540,3 +1540,133 @@ class TestMetaAnalysisExclusion:
         run = MetaAnalysisRun(conn, deg_assays=None)
         names = [r[0] for r in run._load_source_tables()]
         assert names == ["tbl_a"]
+
+
+class TestRRunnerAndScriptHardening:
+    def test_acat_github_ref_is_pinned(self) -> None:
+        from processing.combined_pvalues import r_runner
+
+        assert r_runner._ACAT_GITHUB_REF == "e737d7d188ba6731800c5e6971539ca6a3888405"
+        assert r_runner._ACAT_GITHUB_REF in r_runner._MANUAL_INSTALL_HINT
+
+    def test_ensure_r_packages_repairs_user_lib_perms_and_pins_acat(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import os
+        import stat
+        from processing.combined_pvalues import r_runner
+
+        rlib = tmp_path / "r" / "lib"
+        monkeypatch.setattr(r_runner, "_R_USER_LIB", rlib)
+        seen_cmds: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            seen_cmds.append(cmd)
+            if "install.packages" in cmd[-1] and "ACAT" not in cmd[-1]:
+                pkg_dir = rlib / "poolr" / "libs"
+                pkg_dir.mkdir(parents=True, exist_ok=True)
+                os.chmod(rlib, 0o755)
+                os.chmod(rlib / "poolr", 0o755)
+                os.chmod(pkg_dir, 0o755)
+                so_file = pkg_dir / "poolr.so"
+                so_file.write_bytes(b"ELF")
+                os.chmod(so_file, 0o755)
+                desc = rlib / "poolr" / "DESCRIPTION"
+                desc.write_text("Package: poolr\n")
+                os.chmod(desc, 0o644)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if "remotes::install_github" in cmd[-1]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            # First library(...) check and ACAT check fail; final verify succeeds.
+            if len(seen_cmds) in (1, 3):
+                return subprocess.CompletedProcess(cmd, 1, "", "missing")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(r_runner.subprocess, "run", fake_run)
+        old_umask = os.umask(0o022)
+        try:
+            ok = r_runner._ensure_r_packages("/usr/bin/Rscript")
+        finally:
+            os.umask(old_umask)
+
+        assert ok is True
+        assert any(
+            'ref="e737d7d188ba6731800c5e6971539ca6a3888405"' in c[-1]
+            for c in seen_cmds
+        )
+        assert stat.S_IMODE(rlib.stat().st_mode) == 0o2775
+        assert stat.S_IMODE((rlib / "poolr" / "libs" / "poolr.so").stat().st_mode) == 0o775
+        assert stat.S_IMODE((rlib / "poolr" / "DESCRIPTION").stat().st_mode) == 0o664
+
+    def test_ensure_r_packages_timeout_returns_false(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from processing.combined_pvalues import r_runner
+
+        monkeypatch.setattr(r_runner, "_R_USER_LIB", tmp_path / "r" / "lib")
+
+        def boom(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            raise subprocess.TimeoutExpired(cmd="Rscript", timeout=30)
+
+        monkeypatch.setattr(r_runner.subprocess, "run", boom)
+        assert r_runner._ensure_r_packages("/usr/bin/Rscript") is False
+
+    def test_call_r_combine_timeout_raises_runtime_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from processing.combined_pvalues import r_runner
+
+        monkeypatch.setattr(r_runner, "prepare_r", lambda: "/usr/bin/Rscript")
+
+        def boom(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+            raise subprocess.TimeoutExpired(cmd="Rscript", timeout=600)
+
+        monkeypatch.setattr(r_runner.subprocess, "run", boom)
+        pv = CollectedPvalues.from_dicts({1: {"t": [0.01]}}, {1: [0.01]})
+        with pytest.raises(RuntimeError, match="timed out"):
+            call_r_combine(pv, use_cache=False)
+
+    def test_runner_orders_source_tables_and_rejects_bad_schema(self) -> None:
+        conn = _make_test_db()
+        conn.execute(
+            "INSERT INTO data_tables (table_name, pvalue_column, link_tables, assay) "
+            "VALUES ('z_tbl', 'pval', 'g:z__l:target', 'expression')"
+        )
+        conn.execute(
+            "INSERT INTO data_tables (table_name, pvalue_column, link_tables, assay) "
+            "VALUES ('a_tbl', 'pval', 'g:a__l:target', 'expression')"
+        )
+        conn.commit()
+        run = MetaAnalysisRun(conn, deg_assays=None)
+        assert [r[0] for r in run._load_source_tables()] == ["a_tbl", "z_tbl"]
+
+        with pytest.raises(ValueError, match="Invalid SQL identifier"):
+            MetaAnalysisRun(conn, src_schema="bad;schema")
+
+    @requires_r
+    def test_r_script_filters_na_and_nonpositive_pvalues_without_crashing(
+        self, tmp_path: Path
+    ) -> None:
+        from processing.combined_pvalues import r_runner
+
+        (tmp_path / "collapsed_pvalues.csv").write_text(
+            "gene_id,pvalue\n1,NA\n1,0.0\n1,-0.1\n1,0.01\n1,0.02\n2,NA\n2,0.0\n"
+        )
+        (tmp_path / "raw_pvalues.csv").write_text(
+            "gene_id,pvalue\n1,NA\n1,0.0\n1,-0.1\n1,0.01\n1,0.02\n2,NA\n2,0.0\n"
+        )
+        proc = subprocess.run(
+            ["Rscript", str(r_runner._R_SCRIPT), str(tmp_path)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        parsed = parse_r_results(tmp_path / "results.csv")
+        assert parsed[1].fisher_p is not None and 0 < parsed[1].fisher_p < 1
+        assert parsed[1].cauchy_p is not None and 0 < parsed[1].cauchy_p < 1
+        assert parsed[1].hmp_p is not None and 0 < parsed[1].hmp_p < 1
+        assert parsed[2].fisher_p is None
+        assert parsed[2].cauchy_p is None
+        assert parsed[2].hmp_p is None

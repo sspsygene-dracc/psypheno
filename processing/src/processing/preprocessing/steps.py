@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar, Literal, cast
 
 import pandas as pd
 
+from processing.file_perms import chmod_if_owned, mkdir_group_writable
 from processing.preprocessing.dataframe import clean_gene_column
 from processing.preprocessing.symbol_index import IdKind, Species
 
@@ -482,8 +483,9 @@ class WriteCsv(Step):
 
     def apply(self, df: pd.DataFrame | None, ctx: "Context") -> pd.DataFrame:
         df = _require_df(df, self.name)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        mkdir_group_writable(self.path.parent)
         df.to_csv(self.path, sep=self.sep, index=False)
+        chmod_if_owned(self.path, 0o664)
         ctx.tracker.record(
             self.name,
             table=ctx.table,

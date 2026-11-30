@@ -47,8 +47,9 @@ for (pkg in required_packages) {
 # --- Wrappers that match our pipeline conventions ---
 
 fisher_combine <- function(pvals) {
-  # Filter out 1.0 (contribute no information: ln(1) = 0)
-  valid <- pvals[pvals < 1.0]
+  # Filter out NA, non-finite, <= 0, and >= 1.0 (ln(1) = 0 contributes nothing;
+  # <= 0 or non-finite values would bias or crash poolr::fisher).
+  valid <- pvals[!is.na(pvals) & is.finite(pvals) & pvals > 0 & pvals < 1.0]
   if (length(valid) < 2) return(NA_real_)
   poolr::fisher(valid)$p
 }
@@ -99,17 +100,44 @@ for (i in seq_along(gene_ids)) {
   # Collapsed p-values for Fisher
   cp <- collapsed_by_gene[[gid_str]]
   if (!is.null(cp) && length(cp) > 0) {
-    fisher_p[i] <- tryCatch(fisher_combine(cp), error = function(e) NA_real_)
+    fisher_p[i] <- tryCatch(
+      fisher_combine(cp),
+      error = function(e) {
+        cat(
+          sprintf("  R WARNING: fisher failed for gene %s: %s\n", gid_str, conditionMessage(e)),
+          file = stderr()
+        )
+        NA_real_
+      }
+    )
   }
 
   # Raw p-values for CCT/HMP
   rp <- raw_by_gene[[gid_str]]
   if (!is.null(rp) && length(rp) > 0) {
-    cauchy_p[i] <- tryCatch(ACAT::ACAT(rp), error = function(e) NA_real_)
-    hmp_p[i]    <- tryCatch(
-      harmonicmeanp::p.hmp(rp, L = length(rp)),
-      error = function(e) NA_real_
-    )
+    rp <- rp[!is.na(rp) & is.finite(rp) & rp > 0 & rp <= 1.0]
+    if (length(rp) > 0) {
+      cauchy_p[i] <- tryCatch(
+        ACAT::ACAT(rp),
+        error = function(e) {
+          cat(
+            sprintf("  R WARNING: ACAT failed for gene %s: %s\n", gid_str, conditionMessage(e)),
+            file = stderr()
+          )
+          NA_real_
+        }
+      )
+      hmp_p[i] <- tryCatch(
+        harmonicmeanp::p.hmp(rp, L = length(rp)),
+        error = function(e) {
+          cat(
+            sprintf("  R WARNING: p.hmp failed for gene %s: %s\n", gid_str, conditionMessage(e)),
+            file = stderr()
+          )
+          NA_real_
+        }
+      )
+    }
   }
 }
 

@@ -64,7 +64,11 @@ from processing.overview_collated import (
     materialize_collated,
     target_link_for,
 )
-from processing.sql_utils import sanitize_identifier
+from processing.sql_utils import (
+    finite_numeric_sql as _finite_numeric_sql,
+    quote_identifier,
+    sanitize_identifier,
+)
 from processing.types.table_to_process_config import normalize_column_name
 
 
@@ -161,19 +165,20 @@ def resolve_panel_gene_ids(
     the current one — so a plain equijoin silently drops consortium genes. Any
     symbol that resolves through neither path is logged, not swallowed.
     """
+    safe_schema = quote_identifier(src_schema)
     log = get_sspsygene_logger()
     gene_ids: set[int] = set()
     unresolved: list[str] = []
     for symbol in symbols:
         row = conn.execute(
-            f"SELECT id FROM {src_schema}.central_gene WHERE human_symbol = ?",
+            f"SELECT id FROM {safe_schema}.central_gene WHERE human_symbol = ?",
             (symbol,),
         ).fetchone()
         if row is None:
             row = conn.execute(
                 f"""SELECT e.central_gene_id
-                      FROM {src_schema}.extra_gene_synonyms e
-                      JOIN {src_schema}.central_gene c ON c.id = e.central_gene_id
+                      FROM {safe_schema}.extra_gene_synonyms e
+                      JOIN {safe_schema}.central_gene c ON c.id = e.central_gene_id
                      WHERE e.synonym = ? AND c.human_symbol IS NOT NULL
                      LIMIT 1""",
                 (symbol,),
@@ -196,12 +201,13 @@ def resolve_panel_gene_ids(
 def _create_panel_filter(
     conn: sqlite3.Connection, panel_gene_ids: set[int] | None, src_schema: str
 ) -> None:
+    safe_schema = quote_identifier(src_schema)
     conn.execute(f"DROP TABLE IF EXISTS temp.{_PANEL_TABLE}")
     conn.execute(f"CREATE TEMP TABLE {_PANEL_TABLE} (id INTEGER PRIMARY KEY)")
     if panel_gene_ids is None:
         conn.execute(
             f"""INSERT INTO {_PANEL_TABLE} (id)
-                SELECT id FROM {src_schema}.central_gene WHERE kind != 'control'"""
+                SELECT id FROM {safe_schema}.central_gene WHERE kind != 'control'"""
         )
         return
     conn.executemany(
@@ -212,7 +218,7 @@ def _create_panel_filter(
     # depend on that holding.
     conn.execute(
         f"""DELETE FROM {_PANEL_TABLE} WHERE id IN
-            (SELECT id FROM {src_schema}.central_gene WHERE kind = 'control')"""
+            (SELECT id FROM {safe_schema}.central_gene WHERE kind = 'control')"""
     )
 
 
@@ -356,8 +362,9 @@ def _load_modalities(
     conn: sqlite3.Connection, src_schema: str
 ) -> tuple[list[str], dict[str, list[str]]]:
     """Return (ordered modality keys, assay-type key → modality keys)."""
+    safe_schema = quote_identifier(src_schema)
     rows = conn.execute(
-        f"SELECT key, assay_types FROM {src_schema}.modalities ORDER BY sort_order ASC"
+        f"SELECT key, assay_types FROM {safe_schema}.modalities ORDER BY sort_order ASC"
     ).fetchall()
     keys = [row[0] for row in rows]
     assay_to_modalities: dict[str, list[str]] = defaultdict(list)
@@ -387,22 +394,41 @@ def _phenotype_source(
 ) -> PhenotypeSource | None:
     """Describe a phenotype table for the by-readout view; warn on unmapped columns."""
     log = get_sspsygene_logger()
+    safe_schema = quote_identifier(src_schema)
     base_table = sanitize_identifier(table_name)
     links = parse_link_tables_for_direction(link_tables_raw or "", "perturbed")
     if not links:
         return None
-    terms: dict[str, str] = json.loads(terms_raw)
+    try:
+        terms: dict[str, str] = json.loads(terms_raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(terms, dict):
+        return None
     columns = _table_columns(conn, base_table, src_schema)
+    p_cols = _split_columns(pvalue_column)
+    fdr_cols = _split_columns(fdr_column)
+    effect_cols = _split_columns(effect_column)
+    p_col = p_cols[0] if p_cols and p_cols[0] in columns else None
+    fdr_col = fdr_cols[0] if fdr_cols and fdr_cols[0] in columns else None
+    effect_col = effect_cols[0] if effect_cols and effect_cols[0] in columns else None
+    safe_pheno_name: str | None = None
     if phenotype_column:
-        if not pvalue_column:
+        try:
+            safe_pheno_name = sanitize_identifier(phenotype_column)
+        except ValueError:
+            return None
+        if safe_pheno_name not in columns or not p_col:
             return None
         declared = set(terms)
+        safe_pheno_q = f'"{safe_pheno_name}"'
+        safe_base_q = f'"{base_table}"'
         present = {
             str(row[0])
             for row in conn.execute(
-                f"SELECT DISTINCT {phenotype_column} "
-                f"FROM {src_schema}.{base_table} "
-                f"WHERE {phenotype_column} IS NOT NULL"
+                f"SELECT DISTINCT {safe_pheno_q} "
+                f"FROM {safe_schema}.{safe_base_q} "
+                f"WHERE {safe_pheno_q} IS NOT NULL"
             )
         }
         by_column = terms
@@ -425,10 +451,10 @@ def _phenotype_source(
         base_table=base_table,
         perturbed_link=links[0],
         term_by_column=by_column,
-        phenotype_column=phenotype_column,
-        p_col=pvalue_column,
-        fdr_col=fdr_column,
-        effect_col=(_split_columns(effect_column) or [None])[0],
+        phenotype_column=safe_pheno_name,
+        p_col=p_col,
+        fdr_col=fdr_col,
+        effect_col=effect_col,
         columns=columns,
         column_labels=column_labels,
     )
@@ -470,7 +496,9 @@ def _modality_keys_for(
 
 
 def _table_columns(conn: sqlite3.Connection, table: str, src_schema: str) -> set[str]:
-    return {row[1] for row in conn.execute(f"PRAGMA {src_schema}.table_info({table})")}
+    safe_schema = quote_identifier(src_schema)
+    safe_table = quote_identifier(table)
+    return {row[1] for row in conn.execute(f"PRAGMA {safe_schema}.table_info({safe_table})")}
 
 
 def _group_to_genes(
@@ -489,10 +517,14 @@ def _group_to_genes(
     count; on any mismatch we fall back to the exact (slower) DISTINCT join.
     """
     log = get_sspsygene_logger()
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(base_table)
+    safe_link = quote_identifier(link_table)
+    safe_group_expr = "''" if group_expr == "''" else quote_identifier(group_expr)
     allowed = {row[0] for row in conn.execute(f"SELECT id FROM {_PANEL_TABLE}")}
     reps = conn.execute(
-        f"SELECT {group_expr}, MIN(id), COUNT(*) "
-        f"FROM {src_schema}.{base_table} GROUP BY {group_expr}"
+        f"SELECT {safe_group_expr}, MIN(id), COUNT(*) "
+        f"FROM {safe_schema}.{safe_base} GROUP BY {safe_group_expr}"
     ).fetchall()
     rep_id_to_group = {rep_id: group for group, rep_id, _ in reps}
     rows_per_group = {group: n_rows for group, _, n_rows in reps}
@@ -501,7 +533,7 @@ def _group_to_genes(
     full_mapping: dict[object, list[int]] = {group: [] for group in rows_per_group}
     if rep_id_to_group:
         for row_id, gene_id in conn.execute(
-            f"""SELECT id, central_gene_id FROM {src_schema}.{link_table}
+            f"""SELECT id, central_gene_id FROM {safe_schema}.{safe_link}
                  WHERE id IN ({placeholders})""",
             list(rep_id_to_group),
         ):
@@ -511,7 +543,7 @@ def _group_to_genes(
         rows_per_group[group] * len(gene_ids) for group, gene_ids in full_mapping.items()
     )
     (actual,) = conn.execute(
-        f"SELECT COUNT(*) FROM {src_schema}.{link_table}"
+        f"SELECT COUNT(*) FROM {safe_schema}.{safe_link}"
     ).fetchone()
     if expected == actual:
         return {
@@ -528,9 +560,9 @@ def _group_to_genes(
     )
     mapping: dict[object, list[int]] = {group: [] for group in rows_per_group}
     for group, gene_id in conn.execute(
-        f"""SELECT DISTINCT {group_expr}, lt.central_gene_id
-              FROM {src_schema}.{base_table} t
-              JOIN {src_schema}.{link_table} lt ON lt.id = t.id
+        f"""SELECT DISTINCT {safe_group_expr}, lt.central_gene_id
+              FROM {safe_schema}.{safe_base} t
+              JOIN {safe_schema}.{safe_link} lt ON lt.id = t.id
              WHERE lt.central_gene_id IN (SELECT id FROM {_PANEL_TABLE})"""
     ):
         mapping.setdefault(group, []).append(gene_id)
@@ -547,8 +579,12 @@ def _resolve_source_columns(
         if len(parts) < 3:
             continue
         candidate = normalize_column_name(parts[0])
-        if parts[2] in source_columns and candidate in columns:
-            source_columns[parts[2]] = candidate
+        try:
+            safe_candidate = sanitize_identifier(candidate)
+        except ValueError:
+            continue
+        if parts[2] in source_columns and safe_candidate in columns:
+            source_columns[parts[2]] = safe_candidate
     return source_columns
 
 
@@ -689,11 +725,12 @@ def _resolve_perturbation_values(
     comma-joined list); anything else matches `human_symbol`, then synonyms.
     Returns (panel gene ids, values that resolved to no gene at all).
     """
+    safe_schema = quote_identifier(src_schema)
     gene_ids: set[int] = set()
     unresolved: list[str] = []
     mouse = "mouse" in (species or "")
     has_synonyms = conn.execute(
-        f"SELECT 1 FROM {src_schema}.sqlite_master "
+        f"SELECT 1 FROM {safe_schema}.sqlite_master "
         f"WHERE type = 'table' AND name = 'extra_gene_synonyms'"
     ).fetchone() is not None
     for value in values:
@@ -703,7 +740,7 @@ def _resolve_perturbation_values(
             rows = [
                 (gene_id,)
                 for gene_id, symbols in conn.execute(
-                    f"""SELECT id, mouse_symbols FROM {src_schema}.central_gene
+                    f"""SELECT id, mouse_symbols FROM {safe_schema}.central_gene
                          WHERE mouse_symbols LIKE '%' || ? || '%'""",
                     (value,),
                 )
@@ -711,12 +748,12 @@ def _resolve_perturbation_values(
             ]
         else:
             rows = conn.execute(
-                f"SELECT id FROM {src_schema}.central_gene WHERE human_symbol = ?",
+                f"SELECT id FROM {safe_schema}.central_gene WHERE human_symbol = ?",
                 (value,),
             ).fetchall()
             if not rows and has_synonyms:
                 rows = conn.execute(
-                    f"""SELECT central_gene_id FROM {src_schema}.extra_gene_synonyms
+                    f"""SELECT central_gene_id FROM {safe_schema}.extra_gene_synonyms
                          WHERE synonym = ? LIMIT 1""",
                     (value,),
                 ).fetchall()
@@ -750,6 +787,10 @@ def _infer_for_table(
     if significant_only is None:
         return None
     log = get_sspsygene_logger()
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(base_table)
+    safe_target = quote_identifier(target_column)
+    safe_group_expr = "''" if group_expr == "''" else quote_identifier(group_expr)
     columns = _table_columns(conn, base_table, src_schema)
     context_columns = list(significant_only.get("context_columns") or [])
     context_expr = _context_expr(context_columns, columns)
@@ -764,9 +805,9 @@ def _infer_for_table(
     rows = [
         (group, context, str(target))
         for group, context, target in conn.execute(
-            f"""SELECT DISTINCT {group_expr}, {context_expr}, {target_column}
-                  FROM {src_schema}.{base_table}
-                 WHERE {target_column} IS NOT NULL AND {target_column} != ''"""
+            f"""SELECT DISTINCT {safe_group_expr}, {context_expr}, {safe_target}
+                  FROM {safe_schema}.{safe_base}
+                 WHERE {safe_target} IS NOT NULL AND {safe_target} != ''"""
         )
     ]
     library_values = list(significant_only.get("tested_perturbations") or [])
@@ -786,7 +827,7 @@ def _infer_for_table(
     if library_only:
         conn.executemany(
             f"""INSERT OR IGNORE INTO overview_matrix_genes (central_gene_id, human_symbol)
-                SELECT id, human_symbol FROM {src_schema}.central_gene WHERE id = ?""",
+                SELECT id, human_symbol FROM {safe_schema}.central_gene WHERE id = ?""",
             [(gene_id,) for gene_id in sorted(library_only)],
         )
     measured = infer_measured_readouts(rows, group_genes, library_gene_ids)
@@ -801,23 +842,22 @@ def _infer_for_table(
 def _context_expr(context_columns: list[str], columns: set[str]) -> str | None:
     """SQL for a row's screen context: '' (one context) or the joined columns.
 
-    None when a declared context column isn't in the table — the caller skips
-    inference rather than silently treating the table as one context.
+    None when a declared context column isn't in the table or isn't a valid
+    SQL identifier — the caller skips inference rather than silently treating
+    the table as one context.
     """
     if not context_columns:
         return "''"
-    if any(col not in columns for col in context_columns):
-        return None
-    return " || char(31) || ".join(f"COALESCE({col}, '')" for col in context_columns)
-
-
-def _finite_numeric_sql(col: str) -> str:
-    """SQL expression keeping only finite numeric values; others evaluate to NULL."""
-    return (
-        f"CASE WHEN typeof({col}) IN ('integer', 'real') "
-        f"AND {col} = {col} AND {col} != 1e999 AND {col} != -1e999 "
-        f"THEN {col} END"
-    )
+    safe_cols: list[str] = []
+    for col in context_columns:
+        try:
+            safe_col = sanitize_identifier(col)
+        except ValueError:
+            return None
+        if safe_col not in columns:
+            return None
+        safe_cols.append(safe_col)
+    return " || char(31) || ".join(f'COALESCE("{col}", \'\')' for col in safe_cols)
 
 
 def _materialize_pvalue_axis(
@@ -852,14 +892,21 @@ def _materialize_pvalue_axis(
     written to `overview_matrix_inferred_cells` and counted in the summary —
     and "not measured" (absent). See `infer_measured_readouts`.
     """
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(base_table)
+    safe_target = quote_identifier(target_column)
+    safe_group_expr = "''" if group_expr == "''" else quote_identifier(group_expr)
+    safe_p = quote_identifier(p_col)
+    safe_fdr = quote_identifier(fdr_col)
+
     group_genes = _group_to_genes(conn, base_table, link_table, group_expr, src_schema)
 
-    p_expr = _finite_numeric_sql(p_col)
-    fdr_expr = _finite_numeric_sql(fdr_col)
+    p_expr = _finite_numeric_sql(safe_p)
+    fdr_expr = _finite_numeric_sql(safe_fdr)
     per_group_raw = conn.execute(
-        f"""SELECT {group_expr}, {target_column}, MIN({p_expr}), MIN({fdr_expr})
-              FROM {src_schema}.{base_table}
-             WHERE {target_column} IS NOT NULL AND {target_column} != ''
+        f"""SELECT {safe_group_expr}, {safe_target}, MIN({p_expr}), MIN({fdr_expr})
+              FROM {safe_schema}.{safe_base}
+             WHERE {safe_target} IS NOT NULL AND {safe_target} != ''
              GROUP BY 1, 2"""
     ).fetchall()
 
@@ -1076,6 +1123,9 @@ def _materialize_wide_axis(
     stored verbatim in the metric's units (the frontend scale clamps to domain).
     """
     log = get_sspsygene_logger()
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(base_table)
+    safe_link = quote_identifier(link_table)
     existing = _table_columns(conn, base_table, src_schema)
     signed = metric == "signed_neglog_p"
 
@@ -1083,7 +1133,11 @@ def _materialize_wide_axis(
     labels: dict[str, str] = {}
     for raw_pc in phenotype_columns:
         pc = normalize_column_name(raw_pc)
-        if pc not in existing:
+        try:
+            safe_pc_name = sanitize_identifier(pc)
+        except ValueError:
+            safe_pc_name = ""
+        if not safe_pc_name or safe_pc_name not in existing:
             log.warning(
                 "overview matrix: %s has no phenotype column %r (normalized %r), "
                 "skipping it",
@@ -1092,12 +1146,13 @@ def _materialize_wide_axis(
                 pc,
             )
             continue
+        safe_pc = f'"{safe_pc_name}"'
         rows = conn.execute(
-            f"""SELECT lt.central_gene_id, t.{pc}
-                  FROM {src_schema}.{base_table} t
-                  JOIN {src_schema}.{link_table} lt ON t.id = lt.id
+            f"""SELECT lt.central_gene_id, t.{safe_pc}
+                  FROM {safe_schema}.{safe_base} t
+                  JOIN {safe_schema}.{safe_link} lt ON t.id = lt.id
                  WHERE lt.central_gene_id IN (SELECT id FROM {_PANEL_TABLE})
-                   AND t.{pc} IS NOT NULL"""
+                   AND t.{safe_pc} IS NOT NULL"""
         ).fetchall()
         signed_agg: dict[int, float] = {}
         mean_acc: dict[int, list[float]] = {}
@@ -1155,15 +1210,21 @@ def _materialize_long_signed_axis(
     The p-value gives the magnitude and the effect column the sign, so a long
     table lands on the same scale as a wide `signed_neglog_p` table.
     """
+    safe_schema = quote_identifier(src_schema)
+    safe_base = quote_identifier(base_table)
+    safe_link = quote_identifier(link_table)
+    safe_pheno = quote_identifier(phenotype_column)
+    safe_p = quote_identifier(pvalue_column)
+    safe_eff = quote_identifier(effect_column)
     rows = conn.execute(
-        f"""SELECT lt.central_gene_id, t.{phenotype_column}, t.{pvalue_column},
-                   t.{effect_column}
-              FROM {src_schema}.{base_table} t
-              JOIN {src_schema}.{link_table} lt ON t.id = lt.id
+        f"""SELECT lt.central_gene_id, t.{safe_pheno}, t.{safe_p},
+                   t.{safe_eff}
+              FROM {safe_schema}.{safe_base} t
+              JOIN {safe_schema}.{safe_link} lt ON t.id = lt.id
              WHERE lt.central_gene_id IN (SELECT id FROM {_PANEL_TABLE})
-               AND t.{phenotype_column} IS NOT NULL
-               AND t.{pvalue_column} IS NOT NULL
-               AND t.{effect_column} IS NOT NULL"""
+               AND t.{safe_pheno} IS NOT NULL
+               AND t.{safe_p} IS NOT NULL
+               AND t.{safe_eff} IS NOT NULL"""
     ).fetchall()
     per_column: dict[str, dict[int, float]] = {}
     for gene_id, column_value, raw_p, raw_effect in rows:
@@ -1387,6 +1448,7 @@ def _materialize_conditions(
     table has no FDR, as elsewhere). Conditions are ordered by value.
     """
     log = get_sspsygene_logger()
+    safe_schema = quote_identifier(src_schema)
     base_table = sanitize_identifier(table_name)
     perturbed_links = parse_link_tables_for_direction(link_tables_raw or "", "perturbed")
     columns = _table_columns(conn, base_table, src_schema)
@@ -1400,6 +1462,7 @@ def _materialize_conditions(
         or not group_column
         or not target_column
         or not fdr_cols
+        or fdr_cols[0] not in columns
         or condition_expr is None
     ):
         log.warning(
@@ -1411,13 +1474,18 @@ def _materialize_conditions(
     group_genes = _group_to_genes(
         conn, base_table, perturbed_links[0], group_column, src_schema
     )
+    safe_base = quote_identifier(base_table)
+    safe_group = quote_identifier(group_column)
+    safe_target = quote_identifier(target_column)
+    safe_fdr = quote_identifier(fdr_cols[0])
+    fdr_expr = _finite_numeric_sql(safe_fdr)
     rows = conn.execute(
-        f"""SELECT {group_column}, {condition_expr} AS cond,
-                   COUNT(DISTINCT {target_column}),
-                   COUNT(DISTINCT CASE WHEN {fdr_cols[0]} < {SIG_ALPHA}
-                                       THEN {target_column} END)
-              FROM {src_schema}.{base_table}
-             WHERE {target_column} IS NOT NULL AND {target_column} != ''
+        f"""SELECT {safe_group}, {condition_expr} AS cond,
+                   COUNT(DISTINCT {safe_target}),
+                   COUNT(DISTINCT CASE WHEN {fdr_expr} < {SIG_ALPHA}
+                                       THEN {safe_target} END)
+              FROM {safe_schema}.{safe_base}
+             WHERE {safe_target} IS NOT NULL AND {safe_target} != ''
              GROUP BY 1, 2"""
     ).fetchall()
     cells: dict[tuple[str, int], list[int]] = {}
@@ -1512,6 +1580,26 @@ def _materialize_expansion(
 
     if phenotype_column and metric == "signed_neglog_p":
         # LONG with a direction — config validation requires both columns.
+        p_cols = _split_columns(pvalue_column)
+        e_cols = _split_columns(effect_column)
+        try:
+            safe_pheno = sanitize_identifier(phenotype_column)
+        except ValueError:
+            safe_pheno = ""
+        if (
+            not safe_pheno
+            or safe_pheno not in columns
+            or not p_cols
+            or p_cols[0] not in columns
+            or not e_cols
+            or e_cols[0] not in columns
+        ):
+            log.warning(
+                "overview matrix: %s signed_neglog_p axis lacks usable "
+                "phenotype/pvalue/effect columns, skipping expansion",
+                table_name,
+            )
+            return 0
         return _materialize_long_signed_axis(
             conn,
             modality_key=modality_key,
@@ -1519,15 +1607,18 @@ def _materialize_expansion(
             source_label=source_label,
             base_table=base_table,
             link_table=link_table,
-            phenotype_column=phenotype_column,
-            pvalue_column=pvalue_column or "",
-            effect_column=_split_columns(effect_column)[0],
+            phenotype_column=safe_pheno,
+            pvalue_column=p_cols[0],
+            effect_column=e_cols[0],
             metric_domain=metric_domain,
             src_schema=src_schema,
         )
 
     if phenotype_column:
-        target_column = phenotype_column
+        try:
+            target_column: str | None = sanitize_identifier(phenotype_column)
+        except ValueError:
+            target_column = None
         column_is_gene = False
         show_all = True
     else:
@@ -1601,13 +1692,14 @@ def _collate_source(
     so both views read a table identically.
     """
     log = get_sspsygene_logger()
+    safe_schema = quote_identifier(src_schema)
     base_table = sanitize_identifier(table_name)
     perturbed_links = parse_link_tables_for_direction(link_tables_raw or "", "perturbed")
     target_link = target_link_for(link_tables_raw)
     if not perturbed_links or target_link is None:
         return None
     if not conn.execute(
-        f"SELECT 1 FROM {src_schema}.sqlite_master WHERE type = 'table' AND name = ?",
+        f"SELECT 1 FROM {safe_schema}.sqlite_master WHERE type = 'table' AND name = ?",
         (target_link,),
     ).fetchone():
         log.warning(
@@ -1705,14 +1797,16 @@ def materialize_overview_matrix(
     table in the source DB contributes, dev- and int-only ones included (#241).
     That file is dev's wrangler preview and is never promoted.
     """
+    safe_schema_name = sanitize_identifier(src_schema)
+    safe_schema = f'"{safe_schema_name}"'
     min_groups = max(1, min_groups)
     scope = "all" if all_destinations else "prod"
     _create_schema(conn)
-    _create_panel_filter(conn, panel_gene_ids, src_schema)
+    _create_panel_filter(conn, panel_gene_ids, safe_schema_name)
 
-    modality_keys, assay_to_modalities = _load_modalities(conn, src_schema)
+    modality_keys, assay_to_modalities = _load_modalities(conn, safe_schema_name)
     if not modality_keys:
-        _write_info(conn, min_groups, [], panel_gene_ids, src_schema, scope)
+        _write_info(conn, min_groups, [], panel_gene_ids, safe_schema_name, scope)
         conn.commit()
         return
 
@@ -1727,16 +1821,16 @@ def materialize_overview_matrix(
     # all-destinations build (#241), which stays on dev.
     prod_clause = ""
     if not all_destinations and conn.execute(
-        f"SELECT 1 FROM {src_schema}.sqlite_master "
+        f"SELECT 1 FROM {safe_schema}.sqlite_master "
         f"WHERE type='table' AND name='dataset_destinations'"
     ).fetchone():
         prod_clause = (
             f" AND table_name IN (SELECT table_name FROM "
-            f"{src_schema}.dataset_destinations WHERE destination = 'prod')"
+            f"{safe_schema}.dataset_destinations WHERE destination = 'prod')"
         )
     # Columns newer than some source DBs (and than the test fixtures) are read
     # as NULL when absent, so an old dataset DB still materializes.
-    dt_columns = _table_columns(conn, "data_tables", src_schema)
+    dt_columns = _table_columns(conn, "data_tables", safe_schema_name)
     optional = ", ".join(
         col if col in dt_columns else f"NULL AS {col}"
         for col in (
@@ -1757,7 +1851,7 @@ def materialize_overview_matrix(
                    overview_matrix_phenotype_columns,
                    overview_matrix_metric, overview_matrix_metric_domain,
                    {optional}
-             FROM {src_schema}.data_tables
+             FROM {safe_schema}.data_tables
             WHERE include_in_overview_matrix = 1{prod_clause}"""
     ).fetchall()
 
@@ -1834,15 +1928,20 @@ def materialize_overview_matrix(
             effect_column=effect_column,
         )
         if condition_columns_raw and not phenotype_column and not phenotype_columns:
-            _materialize_conditions(
-                conn,
-                table_name=table_name,
-                link_tables_raw=link_tables_raw,
-                pvalue_column=pvalue_column,
-                fdr_column=fdr_column,
-                condition_columns=json.loads(condition_columns_raw),
-                src_schema=src_schema,
-            )
+            try:
+                parsed_condition_columns = json.loads(condition_columns_raw)
+            except (TypeError, ValueError):
+                parsed_condition_columns = None
+            if isinstance(parsed_condition_columns, list) and parsed_condition_columns:
+                _materialize_conditions(
+                    conn,
+                    table_name=table_name,
+                    link_tables_raw=link_tables_raw,
+                    pvalue_column=pvalue_column,
+                    fdr_column=fdr_column,
+                    condition_columns=parsed_condition_columns,
+                    src_schema=safe_schema_name,
+                )
         if modality_key in COLLATE_GROUPS and not phenotype_column and not phenotype_columns:
             prepared = _collate_source(
                 conn,
@@ -1907,14 +2006,14 @@ def materialize_overview_matrix(
     # Rows: every perturbed (non-control) gene across the expanded tables.
     for link_table in dict.fromkeys(perturbed_link_tables):
         try:
-            safe_link = sanitize_identifier(link_table)
+            safe_link = quote_identifier(link_table)
         except ValueError:
             continue
         conn.execute(
             f"""INSERT OR IGNORE INTO overview_matrix_genes (central_gene_id, human_symbol)
                SELECT DISTINCT lt.central_gene_id, cg.human_symbol
-                 FROM {src_schema}.{safe_link} lt
-                 JOIN {src_schema}.central_gene cg ON cg.id = lt.central_gene_id
+                 FROM {safe_schema}.{safe_link} lt
+                 JOIN {safe_schema}.central_gene cg ON cg.id = lt.central_gene_id
                 WHERE lt.central_gene_id IN (SELECT id FROM {_PANEL_TABLE})"""
         )
 
@@ -1926,7 +2025,7 @@ def materialize_overview_matrix(
         )
 
     _write_info(
-        conn, min_groups, expanded_source_tables, panel_gene_ids, src_schema,
+        conn, min_groups, expanded_source_tables, panel_gene_ids, safe_schema_name,
         scope,
     )
     conn.commit()

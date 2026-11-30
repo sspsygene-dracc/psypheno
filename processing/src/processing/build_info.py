@@ -23,6 +23,8 @@ import datetime
 import sqlite3
 import uuid
 
+from processing.sql_utils import quote_identifier
+
 
 def write_build_info(conn: sqlite3.Connection) -> str:
     """Create `build_info` in `conn`'s main schema and stamp a fresh UUID."""
@@ -49,9 +51,10 @@ def copy_build_info(
     DBs promoted alongside it would read as stale.
     """
     conn.execute("CREATE TABLE build_info (key TEXT PRIMARY KEY, value TEXT)")
+    schema = quote_identifier(src_schema)
     try:
         rows = conn.execute(
-            f"SELECT key, value FROM {src_schema}.build_info"
+            f"SELECT key, value FROM {schema}.build_info"
         ).fetchall()
     except sqlite3.Error:
         rows = []
@@ -69,9 +72,10 @@ def read_build_uuid(
 
     Returns None when the table is absent — a DB built before #225.
     """
+    safe_schema = quote_identifier(schema)
     try:
         row = conn.execute(
-            f"SELECT value FROM {schema}.build_info WHERE key = 'build_uuid'"
+            f"SELECT value FROM {safe_schema}.build_info WHERE key = 'build_uuid'"
         ).fetchone()
     except sqlite3.Error:
         return None

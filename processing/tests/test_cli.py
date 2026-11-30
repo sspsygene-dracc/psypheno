@@ -105,3 +105,52 @@ def test_load_db_missing_input_without_skip_flag_errors(
         assert "File not found" in result.output
     finally:
         moved.rename(in_path)
+
+
+def test_load_db_export_only_stages_swaps_and_sets_perms(
+    mini_fixture: Path,
+) -> None:
+    import os
+    import stat
+
+    runner = CliRunner()
+    res1 = runner.invoke(cli, ["load-db", *_FAST_FLAGS])
+    assert res1.exit_code == 0, res1.output
+
+    out_db = _out_db(mini_fixture)
+    os.chmod(out_db, 0o600)
+    inode_before = out_db.stat().st_ino
+
+    old_umask = os.umask(0o022)
+    try:
+        res2 = runner.invoke(cli, ["load-db", "--export-only"])
+    finally:
+        os.umask(old_umask)
+
+    assert res2.exit_code == 0, res2.output
+    assert out_db.stat().st_ino != inode_before
+    assert stat.S_IMODE(out_db.stat().st_mode) == 0o664
+    assert stat.S_IMODE(out_db.parent.stat().st_mode) == 0o2775
+    assert not out_db.with_name(out_db.name + ".new").exists()
+
+
+def test_load_db_export_only_cleans_staging_and_preserves_db_on_failure(
+    mini_fixture: Path, monkeypatch
+) -> None:
+    runner = CliRunner()
+    res1 = runner.invoke(cli, ["load-db", *_FAST_FLAGS])
+    assert res1.exit_code == 0, res1.output
+
+    out_db = _out_db(mini_fixture)
+    before_bytes = out_db.read_bytes()
+    inode_before = out_db.stat().st_ino
+
+    def boom(_path: Path) -> None:
+        raise RuntimeError("export error")
+
+    monkeypatch.setattr("processing.exports.write_exports", boom)
+    res2 = runner.invoke(cli, ["load-db", "--export-only"])
+    assert res2.exit_code != 0
+    assert out_db.stat().st_ino == inode_before
+    assert out_db.read_bytes() == before_bytes
+    assert not out_db.with_name(out_db.name + ".new").exists()
