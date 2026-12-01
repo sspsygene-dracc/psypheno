@@ -232,12 +232,14 @@ publication:
                                     # facets on /publications. Look up the paper's
                                     # funding section against this table:
                                     #   UCLA    RM1MH132651
-                                    #   Rutgers R01MH131296
+                                    #   UCLA II R56MH143740
+                                    #   Rutgers RM1MH133065
                                     #   Yale    RM1MH132648
                                     #   Broad   R01MH128366
                                     #   UCSC    U24MH132628
-                                    #   Scripps R01HG012819
+                                    #   Scripps R01MH137042
                                     #   WUSTL   RM1MH138313
+                                    #   SING    RM1MH138309
 
 # ============================================================================
 # Who loaded this dataset and when

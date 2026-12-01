@@ -29,7 +29,9 @@ publication:
   journal: Cell
   doi: 10.1016/j.cell.2024.04.050
   pmid: "38772369"
-  sspsygene_grants: ["R01HG012819"]
+  # Funded by NHGRI R01HG012819 (May 2024), predating Scripps' SSPsyGene grant
+  # R01MH137042 (awarded Sep 2024; see #59/#245). Kept in overview_matrix.
+  sspsygene_grants: []
 maintainers:
   - name: Johannes Birgmeier
     email: jbirgmei@ucsc.edu
