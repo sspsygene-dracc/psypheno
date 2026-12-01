@@ -78,9 +78,15 @@ def test_pull_and_backstop_are_separate_steps(
     monkeypatch.setattr(deploy, "_run_ssh", fake_run_ssh)
     deploy._step_pull_all(["dev"])
 
-    assert len(calls) == 2, "expected a pull step and a separate backstop step"
-    (pull_host, pull_cmd, pull_kwargs), (bk_host, bk_cmd, bk_kwargs) = calls
-    assert pull_host == PSYGENE and bk_host == PSYGENE
+    assert len(calls) == 3, (
+        "expected a pull step, an untracked-input preserve step, and a separate backstop step"
+    )
+    (
+        (pull_host, pull_cmd, pull_kwargs),
+        (restore_host, restore_cmd, restore_kwargs),
+        (bk_host, bk_cmd, bk_kwargs),
+    ) = calls
+    assert pull_host == PSYGENE and restore_host == PSYGENE and bk_host == PSYGENE
 
     # 1. The pull is its own command: the pull, nothing fused after it.
     assert "git -c safe.directory='*' pull" in pull_cmd
@@ -89,13 +95,93 @@ def test_pull_and_backstop_are_separate_steps(
     # A failed pull must fail the deploy → default check (NOT check=False).
     assert pull_kwargs.get("check", True) is True
 
-    # 2. The backstop is best-effort and prunes the heavy build/dep trees.
+    # 2. The preserve step runs best-effort to restore newly-gitignored in_path files.
+    assert "ORIG_HEAD" in restore_cmd
+    assert restore_kwargs.get("check") is False
+
+    # 3. The backstop is best-effort and prunes the heavy build/dep trees.
     assert "chmod g+w" in bk_cmd
     assert "-name node_modules" in bk_cmd
     assert "-name .next" in bk_cmd
     assert "-prune" in bk_cmd
     # Best-effort: a chmod hiccup must never fail the deploy.
     assert bk_kwargs.get("check") is False
+
+
+def test_restore_untracked_dataset_inputs_preserves_live_in_path_only(
+    tmp_path: Path,
+) -> None:
+    """When `git pull` crosses a commit that untracks + gitignores a dataset's
+    `in_path` file (plus PDFs / logs), the post-pull snippet restores ONLY the
+    live `in_path` file with 0o664 permissions."""
+    import stat
+
+    from processing.deploy_ops.git_ops import _RESTORE_UNTRACKED_INPUTS_PY
+
+    origin = tmp_path / "origin.git"
+    work = tmp_path / "work"
+    site = tmp_path / "site"
+
+    def git(cwd: Path, *args: str) -> None:
+        subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    subprocess.run(["git", "init", "--bare", str(origin)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", str(origin), str(work)], check=True, capture_output=True)
+    git(work, "config", "user.email", "test@example.com")
+    git(work, "config", "user.name", "Test")
+
+    ds = work / "data" / "datasets" / "demo_ds"
+    ds.mkdir(parents=True)
+    (ds / "config.yaml").write_text(
+        "tables:\n  - table: demo_tbl\n    in_path: cleaned.tsv\n",
+        encoding="utf-8",
+    )
+    (ds / "cleaned.tsv").write_text("gene\tp\nCHD8\t0.01\n", encoding="utf-8")
+    (ds / "paper.pdf").write_bytes(b"%PDF-1.4")
+    (ds / "log.txt").write_text("old log\n", encoding="utf-8")
+    git(work, "add", "-A")
+    git(work, "commit", "-m", "initial tracked dataset")
+    git(work, "push", "origin", "HEAD:main")
+
+    subprocess.run(
+        ["git", "clone", "-b", "main", str(origin), str(site)],
+        check=True,
+        capture_output=True,
+    )
+
+    # Second commit untracks cleaned.tsv, paper.pdf, and log.txt and ignores them.
+    (ds / ".gitignore").write_text("cleaned.tsv\n*.pdf\nlog.txt\n", encoding="utf-8")
+    git(work, "rm", "data/datasets/demo_ds/cleaned.tsv", "data/datasets/demo_ds/paper.pdf", "data/datasets/demo_ds/log.txt")
+    git(work, "add", "data/datasets/demo_ds/.gitignore")
+    git(work, "commit", "-m", "untrack cleaned output, pdf, and log")
+    git(work, "push", "origin", "HEAD:main")
+
+    # Pulling on `site` removes all three from the working tree.
+    git(site, "pull")
+    site_ds = site / "data" / "datasets" / "demo_ds"
+    assert not (site_ds / "cleaned.tsv").exists()
+    assert not (site_ds / "paper.pdf").exists()
+    assert not (site_ds / "log.txt").exists()
+
+    # Running the post-pull snippet restores ONLY cleaned.tsv (0o664).
+    proc = subprocess.run(
+        ["python3", "-c", _RESTORE_UNTRACKED_INPUTS_PY],
+        cwd=site,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "cleaned.tsv" in proc.stdout
+    assert (site_ds / "cleaned.tsv").read_text(encoding="utf-8") == "gene\tp\nCHD8\t0.01\n"
+    assert stat.S_IMODE((site_ds / "cleaned.tsv").stat().st_mode) == 0o664
+    assert not (site_ds / "paper.pdf").exists()
+    assert not (site_ds / "log.txt").exists()
 
 
 def _completed(returncode: int) -> "subprocess.CompletedProcess[str]":

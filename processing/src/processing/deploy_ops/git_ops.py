@@ -240,13 +240,73 @@ def _echo_push_warning(push: PushResult | None) -> None:
         click.secho(f"\n{push.warning}", fg="yellow", bold=True)
 
 
+# Inline stdlib-only Python executed on psygene after `git pull` to restore
+# any dataset `in_path` file that the pull untracked and added to `.gitignore`
+# (git deletes working-tree copies on pull when a commit transitions a file
+# from tracked -> deleted+gitignored). Only files still referenced by a live
+# `data/datasets/<name>/config.yaml` `in_path:` and missing on disk are
+# restored, preserving 0o664 group-writable permissions.
+_RESTORE_UNTRACKED_INPUTS_PY = """
+import os, re, subprocess
+from pathlib import Path
+
+def git(*args, text=True):
+    return subprocess.run(
+        ["git", "-c", "safe.directory=*", *args],
+        capture_output=True, text=text,
+    )
+
+old_r = git("rev-parse", "-q", "--verify", "ORIG_HEAD")
+new_r = git("rev-parse", "-q", "--verify", "HEAD")
+old_sha = old_r.stdout.strip()
+new_sha = new_r.stdout.strip()
+if old_r.returncode != 0 or new_r.returncode != 0 or not old_sha or old_sha == new_sha:
+    raise SystemExit(0)
+
+diff_r = git("diff", "--name-only", "--diff-filter=D", old_sha, new_sha, "--", "data/datasets/")
+if diff_r.returncode != 0:
+    raise SystemExit(0)
+
+in_path_re = re.compile(r"^\\s*in_path:\\s*['\\\"]?([^'\\\"#\\n]+?)['\\\"]?\\s*(?:#.*)?$")
+os.umask(0o002)
+for rel in [line.strip() for line in diff_r.stdout.splitlines() if line.strip()]:
+    dest = Path(rel)
+    if dest.exists():
+        continue
+    parts = dest.parts
+    if len(parts) < 4 or parts[0] != "data" or parts[1] != "datasets":
+        continue
+    if git("check-ignore", "-q", "--no-index", rel).returncode != 0:
+        continue
+    cfg = Path(parts[0], parts[1], parts[2], "config.yaml")
+    if not cfg.is_file():
+        continue
+    subpath = Path(*parts[3:]).as_posix()
+    in_paths = set()
+    for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = in_path_re.match(line)
+        if m:
+            in_paths.add(m.group(1).strip())
+    if subpath not in in_paths:
+        continue
+    blob = git("show", f"{old_sha}:{rel}", text=False)
+    if blob.returncode != 0:
+        continue
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(blob.stdout)
+    os.chmod(dest, 0o664)
+    print(f"Restored newly-gitignored dataset input: {rel}")
+""".strip()
+
+
 def _step_pull_all(
     instances: list[str], *, expected_sha: str | None = None
 ) -> None:
     """Pull latest code on the selected sites before any build/load-db steps.
 
-    The pull and the chmod sweep are run as **two separate SSH steps** with
-    their own heartbeats, rather than one compound command.
+    The pull, newly-gitignored dataset input preservation, and chmod sweep are
+    run as separate SSH steps with their own heartbeats, rather than one
+    compound command.
     """
     deploy = _facade()
     click.secho("\n[2/5] Pulling latest code on psygene", bold=True)
@@ -262,7 +322,16 @@ def _step_pull_all(
         )
         if expected_sha:
             deploy._verify_site_has_commit(path, expected_sha)
-        # Step two: best-effort group-write backstop, scoped to source + data
+        # Step two: if the pull crossed a commit that untracked and gitignored
+        # a cleaned dataset input still referenced by config.yaml, restore it
+        # from ORIG_HEAD so load-db doesn't lose its input file.
+        deploy._run_ssh(
+            PSYGENE,
+            f"cd {q_path} && python3 -c {shlex.quote(_RESTORE_UNTRACKED_INPUTS_PY)}",
+            desc=f"preserve newly-gitignored dataset inputs ({path})",
+            check=False,
+        )
+        # Step three: best-effort group-write backstop, scoped to source + data
         # and pruning the npm dep/build trees (the slow, unimportant part).
         deploy._run_ssh(
             PSYGENE,
