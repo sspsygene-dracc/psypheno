@@ -206,7 +206,7 @@ export function MetricLegend({
                   height: 12,
                   borderRadius: 2,
                   border: "1px solid rgba(0,0,0,0.12)",
-                  background: legendGradientCss(m.id, m.domain),
+                  background: legendGradientCss(m.id),
                 }}
               />
               <span style={{ color: "#6b7280" }}>{hi}</span>

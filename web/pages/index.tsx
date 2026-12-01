@@ -156,7 +156,7 @@ export default function Home() {
           (s) => !s.humanSymbol && (s.mouseSymbols ?? []).includes(symbol),
         );
       return exact || suggestions[0] || null;
-    } catch (_) {
+    } catch {
       return null;
     }
   };
@@ -165,6 +165,15 @@ export default function Home() {
     typeof router.query.perturbed === "string" ? router.query.perturbed : null;
   const qTarget =
     typeof router.query.target === "string" ? router.query.target : null;
+
+  const perturbedRef = useRef(perturbed);
+  const targetRef = useRef(target);
+  const routerRef = useRef(router);
+  useEffect(() => {
+    perturbedRef.current = perturbed;
+    targetRef.current = target;
+    routerRef.current = router;
+  }, [perturbed, target, router]);
 
   // Hydrate the restrictor from the URL once on first load (synchronous, so it
   // doesn't need to share the async gene-resolution effect below).
@@ -191,26 +200,28 @@ export default function Home() {
       // the resulting query change re-triggers this hydration with
       // cancelled=true — orphaning the in-flight target resolve. Resolve
       // both first, then apply both atomically so React can batch.
+      const currentPerturbed = perturbedRef.current;
+      const currentTarget = targetRef.current;
       let nextPerturbed: SearchSuggestion | null | undefined = undefined;
       let nextTarget: SearchSuggestion | null | undefined = undefined;
 
       if (qPerturbed) {
-        if (urlSymbol(perturbed) !== qPerturbed) {
+        if (urlSymbol(currentPerturbed) !== qPerturbed) {
           const sp = await resolveSymbol(qPerturbed);
           if (cancelled) return;
           if (sp) nextPerturbed = sp;
         }
-      } else if (perturbed) {
+      } else if (currentPerturbed) {
         nextPerturbed = null;
       }
 
       if (qTarget) {
-        if (urlSymbol(target) !== qTarget) {
+        if (urlSymbol(currentTarget) !== qTarget) {
           const st = await resolveSymbol(qTarget);
           if (cancelled) return;
           if (st) nextTarget = st;
         }
-      } else if (target) {
+      } else if (currentTarget) {
         nextTarget = null;
       }
 
@@ -236,7 +247,9 @@ export default function Home() {
     if (restriction.condition) nextQuery.condition = restriction.condition;
     if (restriction.organism) nextQuery.organism = restriction.organism;
 
-    const curr: Record<string, string | string[] | undefined> = router.query;
+    const currentRouter = routerRef.current;
+    const curr: Record<string, string | string[] | undefined> =
+      currentRouter.query;
     const keys = new Set([...Object.keys(curr), ...Object.keys(nextQuery)]);
     let changed = false;
     for (const k of keys) {
@@ -249,9 +262,13 @@ export default function Home() {
     }
     if (!changed) return;
 
-    router.replace({ pathname: router.pathname, query: nextQuery }, undefined, {
-      shallow: true,
-    });
+    currentRouter.replace(
+      { pathname: currentRouter.pathname, query: nextQuery },
+      undefined,
+      {
+        shallow: true,
+      },
+    );
   }, [perturbed, target, restriction, router.isReady]);
 
   useEffect(() => {
@@ -397,6 +414,7 @@ export default function Home() {
     >
       <div className={styles.hero}>
         <div className={styles.logoWrap}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- static local logo sized via CSS */}
           <img
             src="/1763-ssPsyGeneLogo_v2_A.png"
             alt="SSPsyGene Logo"

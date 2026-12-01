@@ -137,6 +137,7 @@ export default function Header() {
       <div className={styles.inner}>
         <div className={styles.logoWrap}>
           <Link href="/" className={styles.logoLink}>
+            {/* eslint-disable-next-line @next/next/no-img-element -- static local logo sized via CSS */}
             <img
               src="/1763-ssPsyGeneLogo_v2_A.png"
               alt="SSPsyGene Logo"

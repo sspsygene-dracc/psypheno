@@ -232,10 +232,7 @@ export function scaleColor(
 }
 
 /** A `linear-gradient(...)` string for the legend bar of `metric`. */
-export function legendGradientCss(
-  metric: string,
-  domainOverride?: [number, number] | null
-): string {
+export function legendGradientCss(metric: string): string {
   const scale = scaleFor(metric);
   const stops = scale.stops
     .map(([pos, [r, g, b]]) => `rgb(${r}, ${g}, ${b}) ${(pos * 100).toFixed(0)}%`)
