@@ -779,3 +779,59 @@ def test_staged_main_db_prefers_staged_exports_dir(
     (staged_exports / "all-tables.zip").write_bytes(b"corrupt")
     with pytest.raises(DestinationGuardError, match="not a readable zip"):
         verify_destination(staged_db, "prod", config_root=config_root)
+
+
+def test_load_config_manifest_and_single_pass_verify(
+    clean: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from processing.destination_guard import (
+        ConfigManifest,
+        destinations_from_configs,
+        link_only_destinations_from_configs,
+        load_config_manifest,
+    )
+
+    db, config_root = clean
+    link_only_dir = config_root / "paper_only"
+    link_only_dir.mkdir()
+    (link_only_dir / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "deployTo": ["dev", "prod"],
+                "links": ["https://example.org/browser"],
+            }
+        )
+    )
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE link_only_publications (dataset TEXT, deploy_to TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO link_only_publications VALUES ('paper_only', 'dev,prod')"
+    )
+    conn.commit()
+    conn.close()
+    _make_meta(db.with_name("prod-meta.db"), MEMBER, "test-uuid")
+
+    manifest = load_config_manifest(config_root)
+    assert isinstance(manifest, ConfigManifest)
+    assert manifest.table_destinations == {
+        MEMBER: {"dev", "prod"},
+        EMBARGOED: {"dev"},
+    }
+    assert manifest.link_only_destinations == {"paper_only": {"dev", "prod"}}
+    assert destinations_from_configs(config_root) == manifest.table_destinations
+    assert link_only_destinations_from_configs(config_root) == manifest.link_only_destinations
+
+    real_safe_load = yaml.safe_load
+    parse_calls = 0
+
+    def counting_safe_load(stream: object) -> object:
+        nonlocal parse_calls
+        parse_calls += 1
+        return real_safe_load(stream)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(yaml, "safe_load", counting_safe_load)
+    verify_destination(db, "prod", config_root=config_root, check_derived=True)
+    # 3 config.yaml files (public, secret, paper_only) parsed once total.
+    assert parse_calls == 3

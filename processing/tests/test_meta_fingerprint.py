@@ -11,7 +11,9 @@ from __future__ import annotations
 import os
 import sqlite3
 import stat
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pandas as pd
@@ -44,7 +46,7 @@ def _table(
     if effect is not None:
         data["lfc"] = effect
     link = LinkTable(
-        central_gene_table_links=list(zip(range(len(genes)), genes)),
+        central_gene_table_links=list(zip(range(len(genes)), genes, strict=True)),
         gene_column_name="gene",
         link_table_name=f"{name}__gene",
         perturbed_or_target="target",
@@ -149,7 +151,13 @@ class Run:
         self.meta_db = tmp_path / "s-meta.db"
         self.scans = 0
 
-    def __call__(self, *, assays=frozenset({"expression"}), r=_fake_r, **kw):
+    def __call__(
+        self,
+        *,
+        assays: Iterable[str] | None = frozenset({"expression"}),
+        r: Any = _fake_r,
+        **kw: Any,
+    ) -> int:
         real = collection.collect_pvalues_for_tables
 
         def spy(*a, **k):

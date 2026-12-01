@@ -1,0 +1,80 @@
+{
+  "model_systems": [
+    "in_vivo",
+    "postmortem",
+    "organoid",
+    "primary_culture",
+    "ineurons",
+    "ipsc_other",
+    "cell_line",
+    "curated"
+  ],
+  "stages": [
+    "embryonic",
+    "fetal",
+    "postnatal",
+    "adult",
+    "larval",
+    "in_vitro"
+  ],
+  "experiment_types": [
+    "crispr_ko",
+    "crispri",
+    "crispra",
+    "knockdown",
+    "overexpression",
+    "isogenic_variant",
+    "patient_lines",
+    "drug_treatment",
+    "multiple",
+    "observational",
+    "human_genetics",
+    "curated",
+    "other"
+  ],
+  "anatomy_optional_model_systems": [
+    "curated",
+    "cell_line"
+  ],
+  "anatomy_label_overrides": {
+    "UBERON:0000955": "Whole brain"
+  },
+  "coarse_region_keys": [
+    "cerebral_cortex",
+    "forebrain",
+    "brain",
+    "whole_organism"
+  ],
+  "destinations": {
+    "order": [
+      "dev",
+      "int",
+      "prod"
+    ],
+    "required": "dev"
+  },
+  "overview_matrix_metrics": {
+    "neglog_p": {
+      "default_domain": [1, 20]
+    },
+    "neglog_q": {
+      "default_domain": [1, 2]
+    },
+    "signed_neglog_p": {
+      "default_domain": [-5, 5],
+      "mid": 0
+    },
+    "activity_ratio": {
+      "default_domain": [0, 2],
+      "mid": 1
+    }
+  },
+  "study_kinds": [
+    "perturbation",
+    "case_control",
+    "cell_type_reference",
+    "age_association",
+    "observational",
+    "other"
+  ]
+}

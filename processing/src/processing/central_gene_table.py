@@ -1,14 +1,23 @@
 from __future__ import annotations
 
-from collections import defaultdict
-import csv
-import gzip
 import logging
+from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from processing.config import get_sspsygene_config
+from processing.homology_parsers import (
+    parse_alliance_best_orthologs as parse_alliance_best_orthologs,
+)
+from processing.homology_parsers import (
+    parse_hgnc_file,
+    parse_mgi_file,
+    parse_mgi_homology_file,
+)
+from processing.homology_parsers import (
+    resolve_multi_orthologs as _resolve_multi_orthologs,
+)
 from processing.reference_loci import (
     ReferenceLociIndex,
     build_reference_loci_index,
@@ -17,43 +26,10 @@ from processing.reference_loci import (
 from processing.shared_inputs import require_shared_input
 from processing.types.ensembl_gene import EnsemblGene
 from processing.types.entrez_gene import EntrezGene
-from processing.types.mgi_accession_id import MGIAcessionID
+from processing.types.mgi_accession_id import MGIAccessionID
 
-
-_ENSMUS_STR_TO_CHECK = "ENSMUSG00000071265"
-
-
-_mgi_entrez_header = [
-    "MGI Marker Accession ID",
-    "Marker Symbol",
-    "Status",
-    "Marker Name",
-    "cM Position",
-    "Chromosome",
-    "Type",
-    "Secondary Accession IDs",
-    "Entrez Gene ID",
-    "Synonyms",
-    "Feature Types",
-    "Genome Coordinate Start",
-    "Genome Coordinate End",
-    "Strand",
-    "BioTypes",
-]
-
-
-_mgi_elem_types = {
-    "Complex/Cluster/Region",
-    "BAC/YAC end",
-    "Cytogenetic Marker",
-    "QTL",
-    "Transgene",
-    "Pseudogene",
-    "DNA Segment",
-    "Gene",
-    "Other Genome Feature",
-}
-
+if TYPE_CHECKING:
+    from processing.config import GeneMapConfig
 
 EntryKind = Literal["gene", "control"]
 
@@ -67,7 +43,7 @@ class CentralGeneTableEntry:
     human_ensembl_gene: EnsemblGene | None
     hgnc_id: str | None
     mouse_symbols: set[str]
-    mouse_mgi_accession_ids: set[MGIAcessionID]
+    mouse_mgi_accession_ids: set[MGIAccessionID]
     mouse_ensembl_genes: set[EnsemblGene]
     human_synonyms: set[str]
     mouse_synonyms: set[str]
@@ -323,8 +299,9 @@ class CentralGeneTable:
             rv_entrez[entry.hgnc_id] = entry.human_entrez_gene
         return rv_entrez
 
-    def construct(self):
-        gene_map = get_sspsygene_config().gene_map_config
+    def construct(self, gene_map: GeneMapConfig | None = None) -> None:
+        if gene_map is None:
+            gene_map = get_sspsygene_config().gene_map_config
         self.parse_hgnc(
             require_shared_input(gene_map.hgnc_file, description="HGNC complete set")
         )
@@ -384,7 +361,7 @@ class CentralGeneTable:
                 for h in sorted(candidates, key=lambda h: str(h.human_symbol))
             ]
 
-    def build_reference_loci(self, gene_map) -> None:
+    def build_reference_loci(self, gene_map: GeneMapConfig) -> None:
         """Index the GENCODE / NCBI loci HGNC doesn't name.
 
         Runs after HGNC and MGI so `claimed_names` is the full set of names the
@@ -412,49 +389,18 @@ class CentralGeneTable:
         )
 
     def parse_hgnc(self, fname: Path) -> None:
-        def get_entrez_id(row: dict[str, str]) -> int | None:
-            entrez_id_str = row["entrez_id"]
-            if entrez_id_str == "" or entrez_id_str == "null":
-                return None
-            return int(entrez_id_str)
-
-        def get_ensembl_gene_id(row: dict[str, str]) -> EnsemblGene | None:
-            ensembl_id_str = row["ensembl_gene_id"]
-            if ensembl_id_str == "" or ensembl_id_str == "null":
-                return None
-            return EnsemblGene(ensembl_id_str)
-
-        rows: list[dict[str, str]] = []
-        with open(fname, encoding="utf-8") as f:
-            reader = csv.DictReader(f, delimiter="\t")
-            for row in reader:
-                rows.append(row)
-
-        symbols: set[str] = {row["symbol"] for row in rows if row["symbol"]}
-        for row in rows:
-            synonyms = {
-                s for s in (row["prev_symbol"] or "").split("|") if s
-            } - symbols
-            entrez_id = get_entrez_id(row)
-            ensembl_gene_id = get_ensembl_gene_id(row)
-            symbol = row["symbol"] or None
+        for record in parse_hgnc_file(fname):
             self.entries.append(
                 CentralGeneTableEntry(
                     row_id=len(self.entries),
-                    human_symbol=symbol,
-                    human_entrez_gene=(
-                        EntrezGene(entrez_id) if entrez_id is not None else None
-                    ),
-                    human_ensembl_gene=ensembl_gene_id,
-                    hgnc_id=(
-                        row["hgnc_id"]
-                        if (row["hgnc_id"] and row["hgnc_id"] != "null")
-                        else None
-                    ),
+                    human_symbol=record.symbol,
+                    human_entrez_gene=record.entrez_gene,
+                    human_ensembl_gene=record.ensembl_gene,
+                    hgnc_id=record.hgnc_id,
                     mouse_symbols=set(),
                     mouse_ensembl_genes=set(),
                     mouse_mgi_accession_ids=set(),
-                    human_synonyms=synonyms,
+                    human_synonyms=record.synonyms,
                     mouse_synonyms=set(),
                 )
             )
@@ -462,9 +408,9 @@ class CentralGeneTable:
 
     def resolve_multi_orthologs(
         self,
-        mgi_accession_id_to_hgnc: dict[MGIAcessionID, set[str]],
+        mgi_accession_id_to_hgnc: dict[MGIAccessionID, set[str]],
         best_orthologs: dict[str, set[str]],
-    ) -> dict[MGIAcessionID, set[str]]:
+    ) -> dict[MGIAccessionID, set[str]]:
         """Reduce each mouse gene's human orthologs to at most one.
 
         Linking a mouse gene to every listed ortholog would turn one mouse
@@ -479,107 +425,43 @@ class CentralGeneTable:
 
         `self.unresolved_orthologs` records the candidates of case 3.
         """
-        log = logging.getLogger(__name__)
         symbol_by_hgnc = {
-            e.hgnc_id: e.human_symbol for e in self.entries if e.hgnc_id and e.human_symbol
+            e.hgnc_id: e.human_symbol
+            for e in self.entries
+            if e.hgnc_id and e.human_symbol
         }
-        self.unresolved_orthologs: dict[MGIAcessionID, set[str]] = {}
-        resolved: dict[MGIAcessionID, set[str]] = {}
-        counts = {"best": 0, "symbol": 0, "unresolved": 0}
-        for mgi, hgnc_ids in mgi_accession_id_to_hgnc.items():
-            if len(hgnc_ids) <= 1:
-                resolved[mgi] = hgnc_ids
-                continue
-            best = hgnc_ids & best_orthologs.get(str(mgi), set())
-            if len(best) == 1:
-                resolved[mgi] = best
-                counts["best"] += 1
-                continue
-            mouse_symbol = self._mouse_symbol_by_mgi.get(mgi, "")
-            pool = best or hgnc_ids
-            same = {h for h in pool if symbol_by_hgnc.get(h, "").upper() == mouse_symbol.upper()}
-            if mouse_symbol and len(same) == 1:
-                resolved[mgi] = same
-                counts["symbol"] += 1
-                continue
-            self.unresolved_orthologs[mgi] = hgnc_ids
-            resolved[mgi] = set()
-            counts["unresolved"] += 1
-        log.info(
-            "Mouse genes with several human orthologs: %d by Alliance best match, "
-            "%d by same symbol, %d left mouse-only",
-            counts["best"],
-            counts["symbol"],
-            counts["unresolved"],
+        resolved, self.unresolved_orthologs = _resolve_multi_orthologs(
+            symbol_by_hgnc=symbol_by_hgnc,
+            mouse_symbol_by_mgi=self._mouse_symbol_by_mgi,
+            mgi_accession_id_to_hgnc=mgi_accession_id_to_hgnc,
+            best_orthologs=best_orthologs,
         )
         return resolved
 
     def parse_mgi_homology(
         self,
         alliance_homology_fname: Path,
-    ) -> tuple[dict[MGIAcessionID, set[str]], dict[MGIAcessionID, set[EnsemblGene]]]:
-        mgi_accession_id_to_hgnc: dict[MGIAcessionID, set[str]] = defaultdict(set)
-        self._mouse_symbol_by_mgi: dict[MGIAcessionID, str] = {}
-        mgi_accession_id_to_ensembl: dict[MGIAcessionID, set[EnsemblGene]] = (
-            defaultdict(set)
+    ) -> tuple[dict[MGIAccessionID, set[str]], dict[MGIAccessionID, set[EnsemblGene]]]:
+        mgi_accession_id_to_hgnc, self._mouse_symbol_by_mgi, mgi_accession_id_to_ensembl = (
+            parse_mgi_homology_file(alliance_homology_fname)
         )
-        with open(alliance_homology_fname, encoding="utf-8") as f:
-            reader = csv.DictReader(f, delimiter="\t")
-            for row in reader:
-                mgi_accession_id = MGIAcessionID(row["MGI Accession ID"])
-                self._mouse_symbol_by_mgi[mgi_accession_id] = row["Marker Symbol"]
-                # One row per mouse gene; several human orthologs come
-                # pipe-separated in one field ("HGNC:9110|HGNC:9111|HGNC:9109").
-                for hgnc_id in row["HGNC ID"].split("|"):
-                    hgnc_id = hgnc_id.strip()
-                    if hgnc_id and hgnc_id != "null":
-                        mgi_accession_id_to_hgnc[mgi_accession_id].add(hgnc_id)
-                ensembl_id_str = row["Ensembl Gene ID"]
-                if not (ensembl_id_str == "" or ensembl_id_str == "null"):
-                    assert ensembl_id_str.startswith(
-                        "ENSMUSG"
-                    ), f"Invalid Ensembl ID: {ensembl_id_str} for MGI Accession ID {mgi_accession_id}"
-                    ensembl_id = EnsemblGene(ensembl_id_str)
-                    mgi_accession_id_to_ensembl[mgi_accession_id].add(ensembl_id)
-        # all_values: set[EnsemblGene] = set()
-        # entrez_of_interest: EntrezGene | None = None
-        # for entrez_gene, values in ensembl_rv.items():
-        #     all_values.update(values)
-        #     if EnsemblGene(_ENSMUS_STR_TO_CHECK) in values:
-        #         entrez_of_interest = entrez_gene
-        # assert EnsemblGene(_ENSMUS_STR_TO_CHECK) in all_values
-        # print(f"entrez_of_interest: {entrez_of_interest}")
         return mgi_accession_id_to_hgnc, mgi_accession_id_to_ensembl
 
     def parse_mgi(
         self,
         mgi_fname: Path,
         hgnc_to_human_entrez: dict[str, EntrezGene],
-        mgi_accession_id_to_hgnc: dict[MGIAcessionID, set[str]],
-        mgi_accession_id_to_ensembl: dict[MGIAcessionID, set[EnsemblGene]],
+        mgi_accession_id_to_hgnc: dict[MGIAccessionID, set[str]],
+        mgi_accession_id_to_ensembl: dict[MGIAccessionID, set[EnsemblGene]],
     ) -> None:
-        rows: list[dict[str, str]] = []
-        withdrawn_map: dict[str, set[str]] = defaultdict(set)
-
-        with open(mgi_fname, encoding="utf-8") as f:
-            reader = csv.DictReader(f, delimiter="\t", fieldnames=_mgi_entrez_header)
-            for row in reader:
-                status = row["Status"]
-                assert status in {"O", "W"}
-                if status == "W":
-                    marker_name = row["Marker Name"]
-                    if " = " in marker_name:
-                        symbol = marker_name.split("=")[1].strip()
-                        withdrawn_map[symbol].add(row["Marker Symbol"])
-                    continue
-                elem_type = row["Type"]
-                assert elem_type in _mgi_elem_types
-                rows.append(row)
+        parsed = parse_mgi_file(mgi_fname)
+        rows = parsed.rows
+        withdrawn_map = parsed.withdrawn_map
 
         def get_mgi_accession_and_human_entrez_ids(
             row: dict[str, str],
-        ) -> tuple[MGIAcessionID | None, set[EntrezGene] | None]:
-            mgi_accession_id = MGIAcessionID(row["MGI Marker Accession ID"])
+        ) -> tuple[MGIAccessionID | None, set[EntrezGene] | None]:
+            mgi_accession_id = MGIAccessionID(row["MGI Marker Accession ID"])
             hgnc_ids = mgi_accession_id_to_hgnc.get(mgi_accession_id, None)
             if hgnc_ids is None:
                 return mgi_accession_id, None
@@ -660,28 +542,13 @@ class CentralGeneTable:
 _CENTRAL_GENE_TABLE: CentralGeneTable | None = None
 
 
-def get_central_gene_table() -> CentralGeneTable:
+def get_central_gene_table(
+    central_gene_table: CentralGeneTable | None = None,
+) -> CentralGeneTable:
+    if central_gene_table is not None:
+        return central_gene_table
     global _CENTRAL_GENE_TABLE
     if _CENTRAL_GENE_TABLE is None:
         _CENTRAL_GENE_TABLE = CentralGeneTable()
         _CENTRAL_GENE_TABLE.construct()
     return _CENTRAL_GENE_TABLE
-
-
-def parse_alliance_best_orthologs(path: Path) -> dict[str, set[str]]:
-    """MGI id -> HGNC ids that are its Alliance best *and* best-reverse
-    human ortholog. Reads the mouse–human subset of the Alliance combined
-    orthology file (gzip or plain TSV, `#` comment lines allowed)."""
-    opener = gzip.open if path.suffix == ".gz" else open
-    best: dict[str, set[str]] = defaultdict(set)
-    with opener(path, "rt", encoding="utf-8") as f:
-        rows = csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t")
-        for row in rows:
-            if row.get("IsBestScore") != "Yes" or row.get("IsBestRevScore") != "Yes":
-                continue
-            g1, g2 = row["Gene1ID"], row["Gene2ID"]
-            if g1.startswith("MGI:") and g2.startswith("HGNC:"):
-                best[g1].add(g2)
-            elif g1.startswith("HGNC:") and g2.startswith("MGI:"):
-                best[g2].add(g1)
-    return best

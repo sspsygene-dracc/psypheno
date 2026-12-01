@@ -1,7 +1,6 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb, tableExists } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import type {
   CollatedCellResponse,
   CollatedContribution,
@@ -22,25 +21,19 @@ const querySchema = z.object({
   target: z.coerce.number().int(),
 });
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse<CollatedCellResponse | { error: string }>
-) {
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-  const parsed = querySchema.safeParse(req.query);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid query parameters" });
-  }
-  const { group, perturbed, target } = parsed.data;
-
-  try {
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "collated-cell",
+    invalidQueryMessage: "Invalid query parameters",
+  },
+  ({ query }): CollatedCellResponse => {
+    const { group, perturbed, target } = query;
     const db = getDb();
     if (!tableExists(db, "overview_matrix_collated_contrib", "overview")) {
-      setReadCacheHeaders(res);
-      return res.status(200).json({ contributions: [] });
+      return { contributions: [] };
     }
     const rows = db
       .prepare(
@@ -48,7 +41,7 @@ export default async function handler(
                 effect, significant, inferred_basis
            FROM overview.overview_matrix_collated_contrib
           WHERE collate_group = ? AND target_gene_id = ? AND central_gene_id = ?
-          ORDER BY significant DESC, study_label ASC`
+          ORDER BY significant DESC, study_label ASC`,
       )
       .all(group, target, perturbed) as Array<{
       study: string;
@@ -76,21 +69,18 @@ export default async function handler(
           : null,
     }));
     const tests =
-      group === "phenotype" && tableExists(db, "overview_matrix_phenotype_tests", "overview")
+      group === "phenotype" &&
+      tableExists(db, "overview_matrix_phenotype_tests", "overview")
         ? (db
             .prepare(
               `SELECT source_label AS source, source_table AS sourceTable,
                       column_value AS "column", p, fdr, effect
                  FROM overview.overview_matrix_phenotype_tests
                 WHERE target_gene_id = ? AND central_gene_id = ?
-                ORDER BY fdr ASC, p ASC, source_label ASC, column_value ASC`
+                ORDER BY fdr ASC, p ASC, source_label ASC, column_value ASC`,
             )
             .all(target, perturbed) as PhenotypeTest[])
         : undefined;
-    setReadCacheHeaders(res);
-    return res.status(200).json({ contributions, ...(tests ? { tests } : {}) });
-  } catch (err) {
-    console.error("collated-cell failed", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { contributions, ...(tests ? { tests } : {}) };
+  },
+);

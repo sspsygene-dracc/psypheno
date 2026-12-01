@@ -1,14 +1,17 @@
 import { test, expect } from "@playwright/test";
 
-// Coverage for the lazy-loaded volcano chart added in beb07c0:
-// EffectDistributionChart now ships in its own dynamic chunk so the
-// home / all-genes pages don't pull in recharts on first paint. We
-// verify both halves of the contract:
+// Coverage for the lazy-loaded volcano chart:
+// EffectDistributionChart ships in its own dynamic chunk AND starts collapsed
+// by default so neither the home page nor initial gene results trigger
+// /api/effect-distribution until the user expands a volcano plot.
 //
-// 1. Loading the home page with no gene selected does NOT request the
-//    /api/effect-distribution endpoint (the chart hasn't mounted).
-// 2. Selecting a gene that has volcano-eligible result rows DOES mount
-//    the chart, fetch its data, and render an SVG.
+// 1. Loading the home page with no gene selected does NOT request
+//    /api/effect-distribution.
+// 2. Loading /?target=FOXG1 renders collapsed Volcano plot (...) buttons with
+//    aria-expanded="false" and fires ZERO /api/effect-distribution requests
+//    until a button is clicked.
+// 3. Clicking the button expands it (aria-expanded="true"), triggers
+//    /api/effect-distribution, and renders an SVG.
 
 test("volcano: not requested on bare home page", async ({ page }) => {
   const distRequests: string[] = [];
@@ -19,8 +22,6 @@ test("volcano: not requested on bare home page", async ({ page }) => {
   });
   await page.goto("/");
   await expect(page.getByPlaceholder("Target gene")).toBeVisible();
-  // Give the page time to settle; with no gene selected, GeneResults
-  // never renders the chart wrapper.
   await page.waitForTimeout(500);
   expect(
     distRequests,
@@ -28,7 +29,7 @@ test("volcano: not requested on bare home page", async ({ page }) => {
   ).toEqual([]);
 });
 
-test("volcano: mounts and renders an SVG when a gene with effect data is loaded", async ({
+test("volcano: stays collapsed with zero requests until clicked, then mounts and renders SVG", async ({
   page,
 }) => {
   const distRequests: string[] = [];
@@ -39,26 +40,32 @@ test("volcano: mounts and renders an SVG when a gene with effect data is loaded"
   });
 
   await page.goto("/?target=FOXG1");
-  // Wait for the results region.
   const heading = page.getByRole("heading", { name: /^Results for/ });
   await expect(heading).toBeVisible();
 
-  // Volcano section has a button labeled "Volcano plot (...)" — wait
-  // for at least one to render (volcano plots are expanded by default
-  // for any table with an effect column).
   const volcanoBtn = page
     .getByRole("button", { name: /^Volcano plot \(/ })
     .first();
   await expect(volcanoBtn).toBeVisible({ timeout: 15_000 });
+  await expect(volcanoBtn).toHaveAttribute("aria-expanded", "false");
 
-  // Once mounted, EffectDistributionChart fires the POST to
-  // /api/effect-distribution and renders an SVG via recharts.
+  // Give the page time to settle; collapsed-by-default means zero requests.
+  await page.waitForTimeout(400);
+  expect(
+    distRequests,
+    "collapsed volcano plots must not request /api/effect-distribution before click",
+  ).toEqual([]);
+
+  // Expanding the volcano plot triggers the lazy chunk + API fetch + SVG render.
+  await volcanoBtn.click();
+  await expect(volcanoBtn).toHaveAttribute("aria-expanded", "true");
+
   await expect
     .poll(() => distRequests.length, { timeout: 10_000 })
     .toBeGreaterThanOrEqual(1);
 
-  // The recharts <ResponsiveContainer> emits an SVG element. Scope to
-  // the volcano region by walking up from the toggle button's parent.
-  const svg = page.locator(".recharts-wrapper svg, svg.recharts-surface").first();
+  const svg = page
+    .locator(".recharts-wrapper svg, svg.recharts-surface")
+    .first();
   await expect(svg).toBeVisible({ timeout: 15_000 });
 });

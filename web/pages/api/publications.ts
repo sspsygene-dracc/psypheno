@@ -1,6 +1,5 @@
-import { NextApiRequest, NextApiResponse } from "next";
+import { withApiHandler } from "@/lib/api-handler";
 import { columnExists, getDb, tableExists } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import type { Dataset } from "@/components/DatasetItem";
 import { parseDatasetLinks, type DatasetLink } from "@/lib/links";
 import { loadDestinations } from "@/lib/destinations";
@@ -11,6 +10,7 @@ import {
   type AnatomyTerm,
   type RawTagColumns,
 } from "@/lib/dataset-tags";
+import { parseJsonStringArray, splitCsv } from "@/lib/table-metadata";
 
 export type PublicationTableEntry = {
   tableName: string;
@@ -57,15 +57,13 @@ export type PublicationEntry = {
   restricted: boolean;
 };
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse,
-) {
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-  try {
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    errorLabel: "publications",
+  },
+  () => {
     const db = getDb();
     const destinations = loadDestinations(db);
 
@@ -93,33 +91,35 @@ export default async function handler(
          WHERE publication_doi IS NOT NULL
          ORDER BY publication_year DESC, publication_first_author ASC, table_name ASC`,
       )
-      .all() as Array<{
-      table_name: string;
-      short_label: string | null;
-      medium_label: string | null;
-      long_label: string | null;
-      description: string | null;
-      gene_columns: string;
-      gene_species: string;
-      display_columns: string;
-      scalar_columns: string;
-      link_tables: string | null;
-      links: string | null;
-      categories: string | null;
-      source: string | null;
-      assay: string | null;
-      organism: string | null;
-      publication_title: string | null;
-      publication_doi: string;
-      publication_pmid: string | null;
-      publication_year: number | null;
-      publication_journal: string | null;
-      publication_first_author: string | null;
-      publication_last_author: string | null;
-      publication_author_count: number | null;
-      publication_authors: string | null;
-      publication_sspsygene_grants: string | null;
-    } & RawTagColumns>;
+      .all() as Array<
+      {
+        table_name: string;
+        short_label: string | null;
+        medium_label: string | null;
+        long_label: string | null;
+        description: string | null;
+        gene_columns: string;
+        gene_species: string;
+        display_columns: string;
+        scalar_columns: string;
+        link_tables: string | null;
+        links: string | null;
+        categories: string | null;
+        source: string | null;
+        assay: string | null;
+        organism: string | null;
+        publication_title: string | null;
+        publication_doi: string;
+        publication_pmid: string | null;
+        publication_year: number | null;
+        publication_journal: string | null;
+        publication_first_author: string | null;
+        publication_last_author: string | null;
+        publication_author_count: number | null;
+        publication_authors: string | null;
+        publication_sspsygene_grants: string | null;
+      } & RawTagColumns
+    >;
 
     const byDoi = new Map<string, PublicationEntry>();
 
@@ -132,18 +132,6 @@ export default async function handler(
       }
       for (const t of tags.anatomy) {
         if (!entry.anatomy.some((a) => a.id === t.id)) entry.anatomy.push(t);
-      }
-    };
-
-    const parseStringArray = (raw: string | null): string[] => {
-      if (!raw) return [];
-      try {
-        const v = JSON.parse(raw);
-        return Array.isArray(v)
-          ? v.filter((x): x is string => typeof x === "string")
-          : [];
-      } catch {
-        return [];
       }
     };
 
@@ -160,10 +148,10 @@ export default async function handler(
           firstAuthor: r.publication_first_author,
           lastAuthor: r.publication_last_author,
           authorCount: r.publication_author_count,
-          authors: parseStringArray(r.publication_authors),
+          authors: parseJsonStringArray(r.publication_authors),
           organisms: [],
           assays: [],
-          sspsygeneGrants: parseStringArray(r.publication_sspsygene_grants),
+          sspsygeneGrants: parseJsonStringArray(r.publication_sspsygene_grants),
           modelSystems: [],
           anatomy: [],
           tables: [],
@@ -174,12 +162,7 @@ export default async function handler(
           restricted: true,
         };
       if (!existing) byDoi.set(r.publication_doi, entry);
-      // Merge per-table assays into the publication-level set.
-      const tableAssays = (r.assay || "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      for (const a of tableAssays) {
+      for (const a of splitCsv(r.assay)) {
         if (!entry.assays.includes(a)) entry.assays.push(a);
       }
       const tableLinks = parseDatasetLinks(r.links);
@@ -241,50 +224,58 @@ export default async function handler(
                   )}
              FROM link_only_publications`,
         )
-        .all() as Array<RawTagColumns & {
-        dataset: string;
-        deploy_to: string;
-        description: string | null;
-        links: string;
-        publication_title: string | null;
-        publication_first_author: string | null;
-        publication_last_author: string | null;
-        publication_author_count: number | null;
-        publication_authors: string | null;
-        publication_year: number | null;
-        publication_journal: string | null;
-        publication_doi: string;
-        publication_pmid: string | null;
-        publication_sspsygene_grants: string | null;
-      }>;
+        .all() as Array<
+        RawTagColumns & {
+          dataset: string;
+          deploy_to: string;
+          description: string | null;
+          links: string;
+          publication_title: string | null;
+          publication_first_author: string | null;
+          publication_last_author: string | null;
+          publication_author_count: number | null;
+          publication_authors: string | null;
+          publication_year: number | null;
+          publication_journal: string | null;
+          publication_doi: string;
+          publication_pmid: string | null;
+          publication_sspsygene_grants: string | null;
+        }
+      >;
       for (const r of linkOnly) {
         const existing = byDoi.get(r.publication_doi);
-        const entry: PublicationEntry = existing ?? {
-          doi: r.publication_doi,
-          pmid: r.publication_pmid,
-          title: r.publication_title,
-          year: r.publication_year,
-          journal: r.publication_journal,
-          firstAuthor: r.publication_first_author,
-          lastAuthor: r.publication_last_author,
-          authorCount: r.publication_author_count,
-          authors: parseStringArray(r.publication_authors),
-          organisms: [],
-          assays: [],
-          sspsygeneGrants: parseStringArray(r.publication_sspsygene_grants),
-          modelSystems: [],
-          anatomy: [],
-          tables: [],
-          links: [],
-          description: null,
-          linkOnlyDestinations: [],
-          restricted: true,
-        };
+        const entry: PublicationEntry =
+          existing ??
+          {
+            doi: r.publication_doi,
+            pmid: r.publication_pmid,
+            title: r.publication_title,
+            year: r.publication_year,
+            journal: r.publication_journal,
+            firstAuthor: r.publication_first_author,
+            lastAuthor: r.publication_last_author,
+            authorCount: r.publication_author_count,
+            authors: parseJsonStringArray(r.publication_authors),
+            organisms: [],
+            assays: [],
+            sspsygeneGrants: parseJsonStringArray(
+              r.publication_sspsygene_grants,
+            ),
+            modelSystems: [],
+            anatomy: [],
+            tables: [],
+            links: [],
+            description: null,
+            linkOnlyDestinations: [],
+            restricted: true,
+          };
         mergeTags(entry, parseTags(r));
         if (!existing) byDoi.set(r.publication_doi, entry);
-        const destinationsForRow = r.deploy_to.split(",").filter(Boolean);
+        const destinationsForRow = splitCsv(r.deploy_to);
         for (const link of parseDatasetLinks(r.links)) {
-          if (!entry.links.some((l) => l.url === link.url)) entry.links.push(link);
+          if (!entry.links.some((l) => l.url === link.url)) {
+            entry.links.push(link);
+          }
         }
         entry.description = entry.description ?? r.description;
         entry.linkOnlyDestinations = destinationsForRow;
@@ -307,10 +298,6 @@ export default async function handler(
       return fa < fb ? -1 : fa > fb ? 1 : 0;
     });
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({ publications });
-  } catch (err) {
-    console.error("publications handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { publications };
+  },
+);

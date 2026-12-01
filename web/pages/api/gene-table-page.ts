@@ -1,7 +1,6 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { HttpError, withApiHandler } from "@/lib/api-handler";
 import { getDb } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import {
   ALL_CONTROLS_SENTINEL_ID,
   sanitizeIdentifier,
@@ -12,74 +11,94 @@ import {
   buildOrderByClause,
   type ApiSortMode,
 } from "@/lib/gene-query";
+import { splitCsv } from "@/lib/table-metadata";
 
-const bodySchema = z.object({
+function requiredQueryInt(min: number, max = Number.MAX_SAFE_INTEGER) {
+  return z.preprocess(
+    (v) => {
+      if (typeof v !== "string" || !/^-?\d+$/.test(v)) return v;
+      const n = Number(v);
+      return Number.isSafeInteger(n) ? n : v;
+    },
+    z.number().int().min(min).max(max),
+  );
+}
+
+function optionalNullableQueryInt(min: number, max = Number.MAX_SAFE_INTEGER) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined || v === "") return null;
+      if (typeof v !== "string" || !/^-?\d+$/.test(v)) return v;
+      const n = Number(v);
+      return Number.isSafeInteger(n) ? n : v;
+    },
+    z.number().int().min(min).max(max).nullable(),
+  );
+}
+
+const querySchema = z.object({
   tableName: z.string().min(1).max(128).regex(/^[A-Za-z0-9_]+$/),
-  page: z.number().int().min(1).max(1_000_000),
-  perturbedCentralGeneId: z
-    .number()
-    .int()
-    .min(ALL_CONTROLS_SENTINEL_ID)
-    .max(Number.MAX_SAFE_INTEGER)
-    .nullable()
-    .optional(),
-  targetCentralGeneId: z
-    .number()
-    .int()
-    .min(ALL_CONTROLS_SENTINEL_ID)
-    .max(Number.MAX_SAFE_INTEGER)
-    .nullable()
-    .optional(),
-  sortBy: z.string().max(128).optional(),
-  sortMode: z.enum(["asc", "desc", "asc_abs", "desc_abs"]).optional(),
+  page: requiredQueryInt(1, 1_000_000),
+  perturbedCentralGeneId: optionalNullableQueryInt(ALL_CONTROLS_SENTINEL_ID),
+  targetCentralGeneId: optionalNullableQueryInt(ALL_CONTROLS_SENTINEL_ID),
+  sortBy: z.preprocess(
+    (v) => (v === undefined || v === "" ? undefined : v),
+    z.string().max(128).optional(),
+  ),
+  sortMode: z.preprocess(
+    (v) => (v === undefined || v === "" ? undefined : v),
+    z.enum(["asc", "desc", "asc_abs", "desc_abs"]).optional(),
+  ),
 });
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "gene-table-page",
+  },
+  ({ query }) => {
+    const {
+      tableName,
+      page,
+      perturbedCentralGeneId,
+      targetCentralGeneId,
+      sortBy,
+      sortMode,
+    } = query;
 
-  const parse = bodySchema.safeParse(req.body);
-  if (!parse.success) {
-    return res.status(400).json({ error: "Invalid request body" });
-  }
+    if (perturbedCentralGeneId == null && targetCentralGeneId == null) {
+      throw new HttpError(400, "At least one gene ID is required");
+    }
 
-  const { tableName, page, perturbedCentralGeneId, targetCentralGeneId } = parse.data;
-
-  if (perturbedCentralGeneId == null && targetCentralGeneId == null) {
-    return res.status(400).json({ error: "At least one gene ID is required" });
-  }
-
-  try {
     const db = getDb();
 
     const t = db
       .prepare(
-        `SELECT table_name, display_columns, scalar_columns, link_tables FROM data_tables WHERE table_name = ?`
+        `SELECT table_name, display_columns, scalar_columns, link_tables FROM data_tables WHERE table_name = ?`,
       )
-      .get(tableName) as {
-        table_name: string;
-        display_columns: string;
-        scalar_columns: string | null;
-        link_tables: string | null;
-      } | undefined;
+      .get(tableName) as
+      | {
+          table_name: string;
+          display_columns: string;
+          scalar_columns: string | null;
+          link_tables: string | null;
+        }
+      | undefined;
 
     if (!t) {
-      return res.status(400).json({ error: `Table not found: ${tableName}` });
+      throw new HttpError(400, `Table not found: ${tableName}`);
     }
 
     const baseTable = sanitizeIdentifier(t.table_name);
     const displayCols = parseDisplayColumns(t.display_columns);
 
     if (displayCols.length === 0) {
-      return res.status(400).json({ error: "Table has no display columns" });
+      throw new HttpError(400, "Table has no display columns");
     }
 
-    const query = buildGeneQuery({
+    const built = buildGeneQuery({
       baseTable,
       displayCols,
       linkTablesRaw: t.link_tables || "",
@@ -87,19 +106,17 @@ export default async function handler(
       targetCentralGeneId,
     });
 
-    if (!query) {
-      return res.status(400).json({ error: "Cannot query this table with the given parameters" });
+    if (!built) {
+      throw new HttpError(400, "Cannot query this table with the given parameters");
     }
 
     // Build ORDER BY clause if sort params provided
     let orderBy: string | undefined;
-    if (parse.data.sortBy && parse.data.sortMode) {
-      const validCol = validateSortColumn(parse.data.sortBy, displayCols);
+    if (sortBy && sortMode) {
+      const validCol = validateSortColumn(sortBy, displayCols);
       if (validCol) {
-        const scalarCols = new Set(
-          (t.scalar_columns || "").split(",").map((s) => s.trim()).filter(Boolean)
-        );
-        let mode = parse.data.sortMode as ApiSortMode;
+        const scalarCols = new Set(splitCsv(t.scalar_columns));
+        let mode = sortMode as ApiSortMode;
         // Only allow abs sort on scalar columns
         const isAbsMode = mode === "asc_abs" || mode === "desc_abs";
         if (isAbsMode && !scalarCols.has(validCol)) {
@@ -109,12 +126,15 @@ export default async function handler(
       }
     }
 
-    const result = queryPage(db, query.selectCols, query.fromAndWhere, query.params, page, orderBy);
+    const result = queryPage(
+      db,
+      built.selectCols,
+      built.fromAndWhere,
+      built.params,
+      page,
+      orderBy,
+    );
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({ tableName, ...result });
-  } catch (err) {
-    console.error("gene-table-page handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { tableName, ...result };
+  },
+);

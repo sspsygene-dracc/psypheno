@@ -187,28 +187,27 @@ test("api: GET /api/dataset-data with column filter narrows totalRows", async ({
   expect(filtered.totalRows).toBeLessThan(baseline.totalRows);
 });
 
-test("api: POST /api/combined-pvalues-table returns ranked rows", async ({
+test("api: GET /api/combined-pvalues-table returns ranked rows", async ({
   request,
 }) => {
-  const res = await request.post("/api/combined-pvalues-table", {
-    data: {
-      page: 1,
-      pageSize: 10,
-      method: "hmp",
-      direction: "target",
-      regulation: "any",
-    },
-  });
-  expect(res.status()).toBe(200);
-  const data = await res.json();
+  const data = await getJson(
+    request,
+    "/api/combined-pvalues-table?page=1&pageSize=10&method=hmp&direction=target&regulation=any",
+  );
   expect(Array.isArray(data.rows)).toBe(true);
 });
 
-test("api: POST /api/gene-pair-data with no genes returns no results", async ({
+test("api: POST /api/combined-pvalues-table rejects with 405 and Allow: GET", async ({
   request,
 }) => {
-  const res = await request.post("/api/gene-pair-data", {
-    data: { perturbedCentralGeneId: null, targetCentralGeneId: null },
-  });
-  expect(res.status()).toBeGreaterThanOrEqual(200);
+  const res = await request.post("/api/combined-pvalues-table", { data: {} });
+  expect(res.status()).toBe(405);
+  expect(res.headers()["allow"]).toBe("GET");
+});
+
+test("api: GET /api/gene-pair-data with no genes returns no results", async ({
+  request,
+}) => {
+  const data = await getJson(request, "/api/gene-pair-data");
+  expect(data.results).toEqual([]);
 });

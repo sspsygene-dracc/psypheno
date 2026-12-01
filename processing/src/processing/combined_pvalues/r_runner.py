@@ -30,7 +30,6 @@ from processing.file_perms import (
 from . import r_cache
 from .data import CollectedPvalues, GeneCombinedPvalues
 
-
 # Path to the R script that computes combined p-values
 _R_SCRIPT = Path(__file__).parent.parent / "r" / "compute_combined.R"
 

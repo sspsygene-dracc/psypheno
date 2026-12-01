@@ -12,36 +12,16 @@ import time
 import click
 
 from processing.sql_utils import quote_identifier, sanitize_identifier
+from processing.types.link_spec import parse_link_tables_for_direction
 
 from .data import CollectedPvalues, Regulation, SourceTableQuad
 
-
-def parse_link_tables_for_direction(link_tables_raw: str, direction: str) -> list[str]:
-    """Extract link tables matching a specific search direction.
-
-    direction must be "target" or "perturbed".
-
-    Format: "col_name:link_table_name:direction" (direction is the literal
-    string "perturbed" or "target"). Each link-table entry has exactly one
-    direction; we keep only the entries whose direction matches the request.
-    """
-    if direction not in ("target", "perturbed"):
-        raise ValueError(
-            f"direction must be 'target' or 'perturbed', got {direction!r}"
-        )
-    out: list[str] = []
-    for entry in link_tables_raw.split(","):
-        entry = entry.strip()
-        if not entry:
-            continue
-        parts = entry.split(":")
-        if len(parts) < 3:
-            continue
-        link_table_name = parts[1]
-        entry_direction = parts[2]
-        if entry_direction == direction:
-            out.append(sanitize_identifier(link_table_name))
-    return out
+__all__ = [
+    "collect_pvalues_for_tables",
+    "filter_collected",
+    "parse_link_tables_for_direction",
+    "precollapse",
+]
 
 
 def precollapse(pvalues: list[float]) -> float:

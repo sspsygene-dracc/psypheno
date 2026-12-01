@@ -51,29 +51,51 @@ function matchesIfNoneMatch(
   return false;
 }
 
+function isClientAbortError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  const name = (err as { name?: string } | undefined)?.name;
+  return (
+    code === "ERR_STREAM_PREMATURE_CLOSE" ||
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    code === "ABORT_ERR" ||
+    name === "AbortError"
+  );
+}
+
 async function streamFileHandle(
   fh: fs.promises.FileHandle,
+  req: NextApiRequest,
   res: NextApiResponse,
 ): Promise<void> {
+  if (req.destroyed || res.destroyed || res.writableEnded) {
+    if (!res.destroyed && !res.writableEnded) {
+      res.destroy();
+    }
+    return;
+  }
   const stream = fh.createReadStream({ autoClose: false });
+  let streamErrored = false;
+  stream.once("error", () => {
+    streamErrored = true;
+  });
   try {
     await pipeline(stream, res);
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException | undefined)?.code;
     const isClientAbort =
-      code === "ERR_STREAM_PREMATURE_CLOSE" ||
-      code === "ECONNRESET" ||
-      code === "EPIPE" ||
-      res.destroyed;
-    if (!res.headersSent) {
-      res.status(500).json({ error: "Download failed" });
-    } else {
-      if (!isClientAbort) {
-        console.error("download stream error", err);
-      }
-      if (!res.destroyed) {
+      isClientAbortError(err) ||
+      (!streamErrored && (req.destroyed || res.destroyed));
+    if (isClientAbort) {
+      if (!res.destroyed && !res.writableEnded) {
         res.destroy();
       }
+      return;
+    }
+    console.error("download stream error", err);
+    if (!res.headersSent && !res.destroyed && !res.writableEnded) {
+      res.status(500).json({ error: "Download failed" });
+    } else if (!res.destroyed) {
+      res.destroy();
     }
   }
 }
@@ -102,7 +124,6 @@ export default async function handler(
       seg === ".." ||
       seg.includes("/") ||
       seg.includes("\\") ||
-      // eslint-disable-next-line no-control-regex
       /[\x00-\x1f\x7f]/.test(seg)
     ) {
       res.status(400).json({ error: "Invalid path" });
@@ -210,7 +231,7 @@ export default async function handler(
       return;
     }
 
-    await streamFileHandle(fh, res);
+    await streamFileHandle(fh, req, res);
   } finally {
     await fh?.close();
   }
@@ -260,7 +281,7 @@ async function streamDatabaseFile(
       return;
     }
 
-    await streamFileHandle(fh, res);
+    await streamFileHandle(fh, req, res);
   } finally {
     await fh?.close();
   }

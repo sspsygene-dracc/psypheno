@@ -41,12 +41,12 @@ from dataclasses import dataclass
 
 import click
 
-from processing.combined_pvalues.collection import parse_link_tables_for_direction
+from processing.overview.inference import infer_measured_readout_counts
 from processing.sql_utils import (
     finite_numeric_sql,
     quote_identifier,
-    sanitize_identifier,
 )
+from processing.types.link_spec import target_link_for as target_link_for
 
 # Modality key → collate group. Modalities not listed aren't collated.
 COLLATE_GROUPS = {
@@ -161,6 +161,10 @@ def _create_temp_tables(conn: sqlite3.Connection) -> None:
         n_rows INTEGER NOT NULL, n_ctx INTEGER NOT NULL,
         min_fdr REAL, best_p REAL, effect REAL, inferred_basis TEXT)"""
     )
+    conn.execute(
+        "CREATE INDEX temp.collate_pairs_src_gene_target_idx "
+        "ON collate_pairs (source_table, gene, target)"
+    )
 
 
 def _load_source_tests(
@@ -244,87 +248,60 @@ def _write_source_pairs(conn: sqlite3.Connection, source: CollateSource) -> None
 
     # Significant-only: a pair is measured in every context where the gene was
     # tested (has a reported row there, or is a library-only gene → every
-    # context) and the readout was reported for someone. Mirrors
-    # overview_matrix.infer_measured_readouts, at central-gene level.
-    conn.execute("DROP TABLE IF EXISTS temp.collate_gene_ctx")
-    conn.execute(
-        """CREATE TEMP TABLE collate_gene_ctx AS
-           SELECT DISTINCT gene, ctx, 'screen' AS basis
-             FROM temp.collate_tests WHERE source_table = ?""",
+    # context) and the readout was reported for someone. Uses the shared
+    # inference helper in overview/inference.py at central-gene level.
+    test_rows: list[tuple[int, str, int]] = conn.execute(
+        "SELECT DISTINCT gene, ctx, target FROM temp.collate_tests "
+        "WHERE source_table = ?",
         (source.table_name,),
+    ).fetchall()
+    reported_pairs = {(gene, target) for gene, _ctx, target in test_rows}
+    identity_groups = {gene: (gene,) for gene, _ctx, _target in test_rows}
+    measured, library_only = infer_measured_readout_counts(
+        test_rows, identity_groups, source.library_gene_ids
     )
-    reported_genes = {
-        row[0]
-        for row in conn.execute(
-            "SELECT DISTINCT gene FROM temp.collate_gene_ctx"
+
+    update_rows: list[tuple[int, str, int, int]] = []
+    insert_rows: list[
+        tuple[str, str, str, str, int, int, int, int, None, None, None, str]
+    ] = []
+    for gene, target_counts in measured.items():
+        basis = "library" if gene in library_only else "screen"
+        for target, n_ctx in target_counts.items():
+            if (gene, target) in reported_pairs:
+                update_rows.append((n_ctx, source.table_name, gene, target))
+            else:
+                insert_rows.append(
+                    (
+                        source.collate_group,
+                        source.study,
+                        source.study_label,
+                        source.table_name,
+                        gene,
+                        target,
+                        0,
+                        n_ctx,
+                        None,
+                        None,
+                        None,
+                        basis,
+                    )
+                )
+    if update_rows:
+        conn.executemany(
+            "UPDATE temp.collate_pairs SET n_ctx = MAX(n_ctx, ?) "
+            "WHERE source_table = ? AND gene = ? AND target = ?",
+            update_rows,
         )
-    }
-    contexts = [
-        row[0]
-        for row in conn.execute(
-            "SELECT DISTINCT ctx FROM temp.collate_tests WHERE source_table = ?",
-            (source.table_name,),
+    if insert_rows:
+        conn.executemany(
+            """INSERT INTO temp.collate_pairs
+                   (collate_group, study, study_label, source_table, gene,
+                    target, n_rows, n_ctx, min_fdr, best_p, effect,
+                    inferred_basis)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            insert_rows,
         )
-    ]
-    conn.executemany(
-        "INSERT INTO temp.collate_gene_ctx (gene, ctx, basis) VALUES (?, ?, 'library')",
-        [
-            (gene, ctx)
-            for gene in sorted(source.library_gene_ids - reported_genes)
-            for ctx in contexts
-        ],
-    )
-    conn.execute(
-        """CREATE INDEX temp.collate_gene_ctx_idx ON collate_gene_ctx (ctx)"""
-    )
-    conn.execute("DROP TABLE IF EXISTS temp.collate_measured")
-    conn.execute(
-        """CREATE TEMP TABLE collate_measured AS
-           SELECT gc.gene, ctt.target, COUNT(*) AS n_ctx, MIN(gc.basis) AS basis
-             FROM temp.collate_gene_ctx gc
-             JOIN (SELECT DISTINCT ctx, target FROM temp.collate_tests
-                    WHERE source_table = ?) ctt ON ctt.ctx = gc.ctx
-            GROUP BY gc.gene, ctt.target""",
-        (source.table_name,),
-    )
-    conn.execute(
-        "CREATE INDEX temp.collate_measured_idx ON collate_measured (gene, target)"
-    )
-    # Reported pairs: n_ctx becomes the contexts the pair was *measured* in.
-    conn.execute(
-        """UPDATE temp.collate_pairs
-              SET n_ctx = MAX(n_ctx, (SELECT m.n_ctx FROM temp.collate_measured m
-                                       WHERE m.gene = collate_pairs.gene
-                                         AND m.target = collate_pairs.target))
-            WHERE source_table = ?
-              AND EXISTS (SELECT 1 FROM temp.collate_measured m
-                           WHERE m.gene = collate_pairs.gene
-                             AND m.target = collate_pairs.target)""",
-        (source.table_name,),
-    )
-    # Inferred pairs: measured, never reported.
-    conn.execute(
-        """INSERT INTO temp.collate_pairs
-               (collate_group, study, study_label, source_table, gene, target,
-                n_rows, n_ctx, min_fdr, best_p, effect, inferred_basis)
-           SELECT ?, ?, ?, ?, m.gene, m.target, 0, m.n_ctx, NULL, NULL, NULL,
-                  -- 'library' < 'screen', so MIN() above means "any library
-                  -- context"; a gene is either all-library or all-screen anyway.
-                  m.basis
-             FROM temp.collate_measured m
-            WHERE NOT EXISTS (SELECT 1 FROM temp.collate_tests t
-                               WHERE t.source_table = ?
-                                 AND t.gene = m.gene AND t.target = m.target)""",
-        (
-            source.collate_group,
-            source.study,
-            source.study_label,
-            source.table_name,
-            source.table_name,
-        ),
-    )
-    for name in ("collate_gene_ctx", "collate_measured"):
-        conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
 
 
 def materialize_collated(
@@ -509,13 +486,3 @@ def materialize_collated(
         "collate_cells",
     ):
         conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
-
-
-def target_link_for(link_tables_raw: str | None) -> str | None:
-    links = parse_link_tables_for_direction(link_tables_raw or "", "target")
-    if not links:
-        return None
-    try:
-        return sanitize_identifier(links[0])
-    except ValueError:
-        return None

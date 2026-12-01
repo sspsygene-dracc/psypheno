@@ -20,7 +20,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-
 # Valid operation modes
 VALID_MODES = ("new", "verify", "update", "verify_update")
 

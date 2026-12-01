@@ -12,14 +12,11 @@ both are exercised by their own targeted tests.
 
 from __future__ import annotations
 
-import io
 import json
 import math
 import sqlite3
 import zipfile
 from pathlib import Path
-
-import pytest
 
 from processing.config import get_sspsygene_config
 from processing.sq_load import load_db, run_overview_matrix

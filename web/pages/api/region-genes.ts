@@ -1,8 +1,8 @@
-import { REGIONS_ENABLED } from "@/lib/features";
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { withApiHandler } from "@/lib/api-handler";
+import { REGIONS_ENABLED } from "@/lib/features";
 import { getDb, tableExists } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
+import { splitCsv } from "@/lib/table-metadata";
 
 /**
  * GET /api/region-genes?tables=a,b,c — the perturbed genes of the given
@@ -22,9 +22,7 @@ const querySchema = z.object({
   tables: z
     .string()
     .max(10_000)
-    .transform((s) =>
-      Array.from(new Set(s.split(",").map((t) => t.trim()).filter(Boolean))),
-    )
+    .transform((s) => Array.from(new Set(splitCsv(s))))
     .refine((a) => a.length <= MAX_TABLES)
     .refine((a) => a.every((t) => /^[A-Za-z0-9_]+$/.test(t))),
 });
@@ -54,31 +52,27 @@ export type RegionGenesResponse = {
   notInMatrix: string[];
 };
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse<RegionGenesResponse | { error: string }>,
-) {
-  if (!REGIONS_ENABLED) return res.status(404).json({ error: "Not found" });
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-  const parsed = querySchema.safeParse(req.query);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid query parameters" });
-  }
-  const requested = parsed.data.tables;
-
-  try {
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    enabled: REGIONS_ENABLED,
+    querySchema,
+    errorLabel: "region-genes",
+    invalidQueryMessage: "Invalid query parameters",
+  },
+  ({ query }): RegionGenesResponse => {
+    const requested = query.tables;
     const db = getDb();
     const available =
       tableExists(db, "overview_matrix_summary_columns", "overview") &&
       tableExists(db, "overview_matrix_summary_cells", "overview");
     if (!available || requested.length === 0) {
-      setReadCacheHeaders(res);
-      return res
-        .status(200)
-        .json({ available, tables: [], notInMatrix: available ? [] : requested });
+      return {
+        available,
+        tables: [],
+        notInMatrix: available ? [] : requested,
+      };
     }
 
     const placeholders = requested.map(() => "?").join(",");
@@ -126,22 +120,21 @@ export default async function handler(
           genes: rows.slice(0, MAX_GENES_PER_TABLE).map((r) => ({
             centralGeneId: r.id,
             // mouse_symbols can be a comma list; the first is the display name.
-            symbol: r.symbol ? r.symbol.split(",")[0].trim() : null,
+            symbol: r.symbol ? (splitCsv(r.symbol)[0] ?? null) : null,
             nSig: r.nSig,
             nMeasured: r.nMeasured,
           })),
         };
       })
-      .sort((a, b) => requested.indexOf(a.sourceTable) - requested.indexOf(b.sourceTable));
+      .sort(
+        (a, b) =>
+          requested.indexOf(a.sourceTable) - requested.indexOf(b.sourceTable),
+      );
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({
+    return {
       available: true,
       tables,
       notInMatrix: requested.filter((t) => !inMatrix.has(t)),
-    });
-  } catch (err) {
-    console.error("region-genes handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    };
+  },
+);

@@ -2,10 +2,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Literal
 
-import pandas as pd
-
 from processing.sql_utils import sanitize_identifier
-
 
 PerturbedOrTarget = Literal["perturbed", "target"]
 
@@ -16,12 +13,6 @@ class LinkTable:
     gene_column_name: str
     link_table_name: str
     perturbed_or_target: PerturbedOrTarget
-
-    def get_df(self) -> pd.DataFrame:
-        return pd.DataFrame(
-            self.central_gene_table_links,
-            columns=pd.Index(["id", "central_gene_id"]),
-        )
 
     def write_to_sqlite(self, conn: sqlite3.Connection) -> None:
         name = sanitize_identifier(self.link_table_name)

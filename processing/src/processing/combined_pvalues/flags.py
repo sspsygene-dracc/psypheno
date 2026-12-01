@@ -12,7 +12,6 @@ from pathlib import Path
 
 import click
 
-
 # HGNC gene_group names mapped to filter flag categories.
 # These represent broadly-responsive gene families whose high significance
 # in combined p-values typically reflects general perturbation response

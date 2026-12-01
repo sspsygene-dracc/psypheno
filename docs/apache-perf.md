@@ -60,18 +60,19 @@ LoadModule brotli_module modules/mod_brotli.so
 
 ## How to verify after restart
 
-Run these from outside UCSC (e.g. a laptop on a home network):
+Run these from outside UCSC (e.g. a laptop on a home network; `psypheno-dev`
+is behind Apache HTTP basic auth, so `-n` reads credentials from `~/.netrc`):
 
 ```bash
 # Should report HTTP/2 (look for "ALPN: server accepted h2")
-curl -sI --http2 -v https://psypheno-dev.gi.ucsc.edu/api/full-datasets 2>&1 \
+curl -n -sI --http2 -v https://psypheno-dev.gi.ucsc.edu/api/full-datasets 2>&1 \
   | grep -E "ALPN|HTTP/"
 
 # Should report content-encoding: br and a smaller body
-curl -sI -H 'Accept-Encoding: br' \
+curl -n -sI -H 'Accept-Encoding: br' \
   https://psypheno-dev.gi.ucsc.edu/api/full-datasets \
   | grep -i content-encoding
-curl -s  -H 'Accept-Encoding: br' \
+curl -n -s  -H 'Accept-Encoding: br' \
   https://psypheno-dev.gi.ucsc.edu/api/full-datasets | wc -c
 ```
 

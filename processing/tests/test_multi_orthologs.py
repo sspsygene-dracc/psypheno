@@ -10,7 +10,7 @@ from processing.central_gene_table import (
     CentralGeneTableEntry,
     parse_alliance_best_orthologs,
 )
-from processing.types.mgi_accession_id import MGIAcessionID
+from processing.types.mgi_accession_id import MGIAccessionID
 
 
 def _human(row_id: int, symbol: str, hgnc: str) -> CentralGeneTableEntry:
@@ -43,51 +43,51 @@ def _table(mouse: dict[str, str]) -> CentralGeneTable:
         ]
     ):
         table.entries.append(_human(i, symbol, hgnc))
-    table._mouse_symbol_by_mgi = {MGIAcessionID(k): v for k, v in mouse.items()}
+    table._mouse_symbol_by_mgi = {MGIAccessionID(k): v for k, v in mouse.items()}
     return table
 
 
 def test_best_match_wins_over_pseudogenes() -> None:
     table = _table({"MGI:1": "Pmch"})
     out = table.resolve_multi_orthologs(
-        {MGIAcessionID("MGI:1"): {"HGNC:9109", "HGNC:9110"}},
+        {MGIAccessionID("MGI:1"): {"HGNC:9109", "HGNC:9110"}},
         {"MGI:1": {"HGNC:9109"}},
     )
-    assert out[MGIAcessionID("MGI:1")] == {"HGNC:9109"}
+    assert out[MGIAccessionID("MGI:1")] == {"HGNC:9109"}
 
 
 def test_a_tie_is_broken_by_the_same_symbol() -> None:
     table = _table({"MGI:2": "Nomo1"})
     out = table.resolve_multi_orthologs(
-        {MGIAcessionID("MGI:2"): {"HGNC:30060", "HGNC:22652"}},
+        {MGIAccessionID("MGI:2"): {"HGNC:30060", "HGNC:22652"}},
         {"MGI:2": {"HGNC:30060", "HGNC:22652"}},
     )
-    assert out[MGIAcessionID("MGI:2")] == {"HGNC:30060"}
+    assert out[MGIAccessionID("MGI:2")] == {"HGNC:30060"}
 
 
 def test_the_documented_best_match_is_used_even_with_another_name() -> None:
     # Alliance's best match for mouse Amy1 is AMY2B, not AMY1A.
     table = _table({"MGI:3": "Amy1"})
     out = table.resolve_multi_orthologs(
-        {MGIAcessionID("MGI:3"): {"HGNC:474", "HGNC:478"}},
+        {MGIAccessionID("MGI:3"): {"HGNC:474", "HGNC:478"}},
         {"MGI:3": {"HGNC:478"}},
     )
-    assert out[MGIAcessionID("MGI:3")] == {"HGNC:478"}
+    assert out[MGIAccessionID("MGI:3")] == {"HGNC:478"}
 
 
 def test_without_a_best_or_same_symbol_match_the_gene_stays_mouse_only() -> None:
     table = _table({"MGI:4": "Bar"})
     out = table.resolve_multi_orthologs(
-        {MGIAcessionID("MGI:4"): {"HGNC:1", "HGNC:2"}}, {}
+        {MGIAccessionID("MGI:4"): {"HGNC:1", "HGNC:2"}}, {}
     )
-    assert out[MGIAcessionID("MGI:4")] == set()
-    assert table.unresolved_orthologs[MGIAcessionID("MGI:4")] == {"HGNC:1", "HGNC:2"}
+    assert out[MGIAccessionID("MGI:4")] == set()
+    assert table.unresolved_orthologs[MGIAccessionID("MGI:4")] == {"HGNC:1", "HGNC:2"}
 
 
 def test_one_to_one_pairs_are_untouched() -> None:
     table = _table({"MGI:5": "Pmch"})
-    out = table.resolve_multi_orthologs({MGIAcessionID("MGI:5"): {"HGNC:9110"}}, {})
-    assert out[MGIAcessionID("MGI:5")] == {"HGNC:9110"}
+    out = table.resolve_multi_orthologs({MGIAccessionID("MGI:5"): {"HGNC:9110"}}, {})
+    assert out[MGIAccessionID("MGI:5")] == {"HGNC:9110"}
 
 
 def test_parse_reads_both_orientations_and_needs_both_flags(tmp_path: Path) -> None:
@@ -117,7 +117,7 @@ def _mouse_only(row_id: int, symbol: str, mgi: str) -> CentralGeneTableEntry:
         human_ensembl_gene=None,
         hgnc_id=None,
         mouse_symbols={symbol},
-        mouse_mgi_accession_ids={MGIAcessionID(mgi)},
+        mouse_mgi_accession_ids={MGIAccessionID(mgi)},
         mouse_ensembl_genes=set(),
         human_synonyms=set(),
         mouse_synonyms=set(),
@@ -134,8 +134,8 @@ def test_unresolved_candidates_are_attached_to_the_mouse_only_entry() -> None:
     table = _table({"MGI:4": "Bar", "MGI:5": "Baz"})
     table.resolve_multi_orthologs(
         {
-            MGIAcessionID("MGI:4"): {"HGNC:2", "HGNC:1", "HGNC:999"},
-            MGIAcessionID("MGI:5"): {"HGNC:9110"},
+            MGIAccessionID("MGI:4"): {"HGNC:2", "HGNC:1", "HGNC:999"},
+            MGIAccessionID("MGI:5"): {"HGNC:9110"},
         },
         {},
     )
@@ -154,7 +154,7 @@ def test_load_gene_tables_stores_candidates_as_json(monkeypatch) -> None:
 
     table = _table({"MGI:4": "Bar"})
     table.resolve_multi_orthologs(
-        {MGIAcessionID("MGI:4"): {"HGNC:1", "HGNC:2"}}, {}
+        {MGIAccessionID("MGI:4"): {"HGNC:1", "HGNC:2"}}, {}
     )
     bar = _mouse_only(100, "Bar", "MGI:4")
     table.entries.append(bar)

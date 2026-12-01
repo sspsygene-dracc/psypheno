@@ -122,6 +122,7 @@ tables:
       cohorts. Aggregates transcriptomic signatures across age-related comparisons.
     source: "Emani 2024 (PsychENCODE2 brainSCOPE) DEG analysis, downloaded via PsychSCREEN (Pratt 2024, psychscreen.org)"
     assay: expression
+    study_kind: age_association
     condition: []
     links:
       - url: https://downloads.wenglab.org/Age_DEGcombined.csv

@@ -1,7 +1,6 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb, getMetaStatus, tableExists } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { escapeLike, sanitizeIdentifier } from "@/lib/gene-query";
 
 const VALID_METHODS = ["fisher", "cauchy", "hmp"] as const;
@@ -37,44 +36,91 @@ const SHOW_FLAGS = [
  */
 const VALID_BIOTYPES = ["any", "protein_coding", "non_coding", "lncrna"] as const;
 
-const bodySchema = z.object({
-  page: z.number().int().min(1).max(1_000_000).default(1),
-  pageSize: z.number().int().min(1).max(100).default(25),
+function defaultedQueryInt(min: number, max: number, defaultVal: number) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined) return defaultVal;
+      if (typeof v !== "string" || !/^-?\d+$/.test(v)) return v;
+      const n = Number(v);
+      return Number.isSafeInteger(n) ? n : v;
+    },
+    z.number().int().min(min).max(max),
+  );
+}
+
+function queryBool(defaultVal: boolean) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined) return defaultVal;
+      if (v === "true") return true;
+      if (v === "false") return false;
+      return v;
+    },
+    z.boolean(),
+  );
+}
+
+function queryFlagList(defaultFlags: readonly (typeof VALID_FLAGS)[number][]) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined) return [...defaultFlags];
+      const rawList = Array.isArray(v) ? v : [v];
+      if (!rawList.every((item) => typeof item === "string")) return v;
+      return rawList
+        .flatMap((s) => s.split(","))
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+    },
+    z.array(z.enum(VALID_FLAGS)).max(VALID_FLAGS.length),
+  );
+}
+
+const optionalFacet = z.preprocess(
+  (v) => (v === undefined || v === "" ? null : v),
+  z.string().max(64).regex(/^[a-z0-9_]+$/).nullable(),
+);
+
+const querySchema = z.object({
+  page: defaultedQueryInt(1, 1_000_000, 1),
+  pageSize: defaultedQueryInt(1, 100, 25),
   method: z.enum(VALID_METHODS).default("hmp"),
   biotype: z.enum(VALID_BIOTYPES).default("any"),
-  hideFlags: z.array(z.enum(VALID_FLAGS)).max(VALID_FLAGS.length).default([]),
-  showFlags: z
-    .array(z.enum(VALID_FLAGS))
-    .max(VALID_FLAGS.length)
-    .default([...SHOW_FLAGS, "__other__" as any]),
-  showOther: z.boolean().default(true),
-  assayFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().default(null),
-  conditionFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().default(null),
-  organismFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().default(null),
+  hideFlags: queryFlagList([]),
+  showFlags: queryFlagList(SHOW_FLAGS),
+  showOther: queryBool(true),
+  assayFilter: optionalFacet,
+  conditionFilter: optionalFacet,
+  organismFilter: optionalFacet,
   geneSearch: z.string().max(50).regex(/^[A-Za-z0-9._-]*$/).default(""),
   direction: z.enum(["target", "perturbed"]).default("target"),
   regulation: z.enum(["any", "up", "down"]).default("any"),
 });
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "combined-pvalues-table",
+  },
+  ({ query }) => {
+    const {
+      page,
+      pageSize,
+      method,
+      biotype,
+      hideFlags,
+      showFlags,
+      showOther,
+      assayFilter,
+      conditionFilter,
+      organismFilter,
+      geneSearch,
+      direction,
+      regulation,
+    } = query;
+    const methodCol = METHOD_COLUMNS[method];
 
-  const parse = bodySchema.safeParse(req.body);
-  if (!parse.success) {
-    return res.status(400).json({ error: "Invalid request body" });
-  }
-
-  const { page, pageSize, method, biotype, hideFlags, showFlags, showOther, assayFilter, conditionFilter, organismFilter, geneSearch, direction, regulation } =
-    parse.data;
-  const methodCol = METHOD_COLUMNS[method];
-
-  try {
     const db = getDb();
 
     // Combined-p-value tables live in the separate, ATTACHed meta DB (#176).
@@ -82,8 +128,7 @@ export default async function handler(
     // there's nothing to rank — return a clear "not computed" signal rather
     // than 500ing on a missing table.
     if (!getMetaStatus().attached) {
-      setReadCacheHeaders(res);
-      return res.status(200).json({
+      return {
         rows: [],
         totalRows: 0,
         page,
@@ -93,7 +138,7 @@ export default async function handler(
         message:
           "The cross-study meta-analysis has not been computed for this " +
           "instance yet.",
-      });
+      };
     }
 
     const offset = (page - 1) * pageSize;
@@ -117,7 +162,7 @@ export default async function handler(
           .prepare(
             `SELECT table_name, num_source_tables FROM meta.combined_pvalue_groups
              WHERE assay_filter IS ? AND condition_filter IS ? AND organism_filter IS ?
-             AND direction = ? AND regulation = ?`
+             AND direction = ? AND regulation = ?`,
           )
           .get(
             assayFilter ?? null,
@@ -144,8 +189,7 @@ export default async function handler(
     }
 
     if (noTable) {
-      setReadCacheHeaders(res);
-      return res.status(200).json({
+      return {
         rows: [],
         totalRows: 0,
         page,
@@ -157,7 +201,7 @@ export default async function handler(
           numSourceTables === 1
             ? "Only one dataset matches this combination — no meta-analysis needed. Browse individual dataset results on the significant rows page."
             : "No datasets match this combination.",
-      });
+      };
     }
 
     // Build WHERE conditions
@@ -168,9 +212,12 @@ export default async function handler(
     // `non_coding`, so "non_coding" matches lncRNAs too.
     if (biotype === "protein_coding") {
       conditions.push(
-        "(cp.gene_flags IS NULL OR (cp.gene_flags NOT LIKE ? ESCAPE '\\' AND cp.gene_flags NOT LIKE ? ESCAPE '\\'))"
+        "(cp.gene_flags IS NULL OR (cp.gene_flags NOT LIKE ? ESCAPE '\\' AND cp.gene_flags NOT LIKE ? ESCAPE '\\'))",
       );
-      flagParams.push(`%${escapeLike("non_coding")}%`, `%${escapeLike("lncrna")}%`);
+      flagParams.push(
+        `%${escapeLike("non_coding")}%`,
+        `%${escapeLike("lncrna")}%`,
+      );
     } else if (biotype === "non_coding") {
       conditions.push("cp.gene_flags LIKE ? ESCAPE '\\'");
       flagParams.push(`%${escapeLike("non_coding")}%`);
@@ -183,7 +230,7 @@ export default async function handler(
     if (hideFlags.length > 0) {
       const hideConds = hideFlags.map(() => "cp.gene_flags LIKE ? ESCAPE '\\'");
       conditions.push(
-        `(cp.gene_flags IS NULL OR NOT (${hideConds.join(" OR ")}))`
+        `(cp.gene_flags IS NULL OR NOT (${hideConds.join(" OR ")}))`,
       );
       for (const flag of hideFlags) {
         flagParams.push(`%${escapeLike(flag)}%`);
@@ -193,7 +240,7 @@ export default async function handler(
     // 2. Show-flag inclusion filter (union logic)
     // Only active show flags from SHOW_FLAGS are considered.
     const activeShowFlags = showFlags.filter((f) =>
-      (SHOW_FLAGS as readonly string[]).includes(f)
+      (SHOW_FLAGS as readonly string[]).includes(f),
     );
     const allShowFlagsActive =
       activeShowFlags.length === SHOW_FLAGS.length && showOther;
@@ -209,7 +256,8 @@ export default async function handler(
       if (showOther) {
         // Gene has none of the show-category flags
         const noneConditions = SHOW_FLAGS.map(
-          () => "(cp.gene_flags IS NULL OR cp.gene_flags NOT LIKE ? ESCAPE '\\')"
+          () =>
+            "(cp.gene_flags IS NULL OR cp.gene_flags NOT LIKE ? ESCAPE '\\')",
         );
         parts.push(`(${noneConditions.join(" AND ")})`);
         for (const flag of SHOW_FLAGS) {
@@ -274,12 +322,14 @@ export default async function handler(
          ${hasDesc ? "LEFT JOIN gene_descriptions gd ON gd.central_gene_id = r.central_gene_id" : ""}
          ${geneSearchWhere}
          ORDER BY r.method_pvalue ASC NULLS LAST
-         LIMIT ? OFFSET ?`
+         LIMIT ? OFFSET ?`,
       )
-      .all(...flagParams, ...geneSearchParams, pageSize, offset) as Array<Record<string, unknown>>;
+      .all(...flagParams, ...geneSearchParams, pageSize, offset) as Array<
+      Record<string, unknown>
+    >;
 
     const countResult = geneSearchLike
-      ? db
+      ? (db
           .prepare(
             `WITH filtered AS (
                SELECT cp.central_gene_id
@@ -289,25 +339,19 @@ export default async function handler(
              SELECT COUNT(*) as cnt
              FROM filtered f
              JOIN central_gene cg ON cg.id = f.central_gene_id
-             WHERE cg.human_symbol LIKE ? ESCAPE '\\'`
+             WHERE cg.human_symbol LIKE ? ESCAPE '\\'`,
           )
-          .get(...flagParams, geneSearchLike) as { cnt: number }
-      : db
-          .prepare(
-            `SELECT COUNT(*) as cnt FROM ${cpTable} cp ${flagWhere}`
-          )
-          .get(...flagParams) as { cnt: number };
+          .get(...flagParams, geneSearchLike) as { cnt: number })
+      : (db
+          .prepare(`SELECT COUNT(*) as cnt FROM ${cpTable} cp ${flagWhere}`)
+          .get(...flagParams) as { cnt: number });
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({
+    return {
       rows,
       totalRows: countResult.cnt,
       page,
       pageSize,
       method,
-    });
-  } catch (err) {
-    console.error("combined-pvalues-table handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    };
+  },
+);

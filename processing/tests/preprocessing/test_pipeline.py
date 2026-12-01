@@ -9,9 +9,9 @@ import pytest
 import yaml
 
 from processing.preprocessing import (
+    MANUAL_ALIASES_HUMAN,
     EnsemblToSymbolMapper,
     GeneSymbolNormalizer,
-    MANUAL_ALIASES_HUMAN,
     Pipeline,
     Tracker,
     copy_file,
@@ -520,3 +520,144 @@ def test_pipeline_outputs_and_dirs_are_group_writable_under_umask_022(
         ) == 0o664
     finally:
         os.umask(old_umask)
+
+
+def test_write_concat_with_sub_table_prefix_preserves_sub_actions(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "combined.tsv"
+    out.write_text("col\nval\n")
+    tracker = Tracker()
+    tracker.note_input("other_workbook.xlsx")
+    tracker.record("clean_gene_column", table="other.tsv:Sheet1", column="gene")
+    tracker.record("dropna", table="combined.tsv:SheetA", columns=["gene"], rows_before=10, rows_after=8, dropped=2)
+    tracker.record(
+        "clean_gene_column",
+        table="combined.tsv:SheetA",
+        column="gene",
+        species="human",
+        counts={"passed_through": 8},
+    )
+
+    sidecar = tracker.write_concat(
+        out,
+        inputs=["book.xlsx"],
+        sub_table_prefix="combined.tsv:",
+        sheets=["SheetA"],
+        rows=8,
+    )
+
+    loaded = yaml.safe_load(sidecar.read_text())
+    assert loaded["output"] == "combined.tsv"
+    assert loaded["inputs"] == ["book.xlsx"]
+    actions = loaded["actions"]
+    assert [a["step"] for a in actions] == [
+        "dropna",
+        "clean_gene_column",
+        "concat_and_write",
+    ]
+    assert actions[0]["sheet"] == "SheetA"
+    assert actions[1]["sheet"] == "SheetA"
+    assert actions[1]["counts"] == {"passed_through": 8}
+    assert actions[2]["sheets"] == ["SheetA"]
+    assert actions[2]["rows"] == 8
+
+
+def test_pipeline_concat_sheets_without_post_concat(
+    normalizer: GeneSymbolNormalizer, tmp_path: Path
+) -> None:
+    import os
+    import stat
+
+    old_umask = os.umask(0o022)
+    try:
+        out = tmp_path / "out_dir" / "merged.tsv"
+        tracker = Tracker()
+        tracker.note_input("unrelated.xlsx")
+        sheets = {
+            "S1": pd.DataFrame({"gene": ["BRCA1", "9-Sep"], "val": ["1", "2"]}),
+            "S2": pd.DataFrame({"gene": ["MARCH1"], "val": ["3"]}),
+        }
+
+        combined = Pipeline.concat_sheets(
+            out,
+            tracker=tracker,
+            sheets=sheets,
+            build=lambda p, sheet_key: (
+                p.clean_gene("gene", species="human")
+                .insert_column("sheet_name", sheet_key)
+            ),
+            inputs=["source.xlsx"],
+            normalizer=normalizer,
+        )
+
+        assert out.exists()
+        assert stat.S_IMODE(out.parent.stat().st_mode) == 0o2775
+        assert stat.S_IMODE(out.stat().st_mode) == 0o664
+        sidecar = out.parent / "merged.tsv.preprocessing.yaml"
+        assert sidecar.exists()
+        assert stat.S_IMODE(sidecar.stat().st_mode) == 0o664
+
+        written = pd.read_csv(out, sep="\t", dtype=str)
+        assert len(combined) == 3
+        assert written["gene"].tolist() == ["BRCA1", "SEPTIN9", "MARCHF1"]
+        assert written["sheet_name"].tolist() == ["S1", "S1", "S2"]
+
+        loaded = yaml.safe_load(sidecar.read_text())
+        assert loaded["output"] == "merged.tsv"
+        assert loaded["inputs"] == ["source.xlsx"]
+        steps = [a["step"] for a in loaded["actions"]]
+        assert "clean_gene_column" in steps
+        assert "insert_column" in steps
+        assert steps[-1] == "concat_and_write"
+        sub_cleans = [a for a in loaded["actions"] if a["step"] == "clean_gene_column"]
+        assert [a["sheet"] for a in sub_cleans] == ["S1", "S2"]
+        assert sub_cleans[0]["counts"]["rescued_excel"] == 1
+    finally:
+        os.umask(old_umask)
+
+
+def test_pipeline_concat_sheets_with_post_concat(
+    normalizer: GeneSymbolNormalizer, tmp_path: Path
+) -> None:
+    out = tmp_path / "merged_post.tsv"
+    tracker = Tracker()
+    sheets = [
+        ("A", pd.DataFrame({"raw_g": ["BRCA1", "DROP_ME"], "score": ["1.0", "2.0"]})),
+        ("B", pd.DataFrame({"raw_g": ["9-Sep"], "score": ["3.0"]})),
+    ]
+
+    result = Pipeline.concat_sheets(
+        out,
+        tracker=tracker,
+        sheets=sheets,
+        build=lambda p, k: p.rename({"raw_g": "gene"}).insert_column("batch", k),
+        inputs=["raw_book.xlsx"],
+        normalizer=normalizer,
+        post_concat=lambda p: (
+            p.filter_rows(lambda d: d["gene"] != "DROP_ME", description="drop test row")
+            .clean_gene("gene", species="human")
+            .reorder(["batch", "gene", "score", "gene_raw", "_gene_resolution"])
+        ),
+    )
+
+    assert len(result) == 2
+    written = pd.read_csv(out, sep="\t", dtype=str)
+    assert written.columns.tolist() == [
+        "batch",
+        "gene",
+        "score",
+        "gene_raw",
+        "_gene_resolution",
+    ]
+    assert written["gene"].tolist() == ["BRCA1", "SEPTIN9"]
+
+    loaded = yaml.safe_load((tmp_path / "merged_post.tsv.preprocessing.yaml").read_text())
+    assert loaded["inputs"] == ["raw_book.xlsx"]
+    steps = [a["step"] for a in loaded["actions"]]
+    assert "rename" in steps
+    assert "insert_column" in steps
+    assert "filter_rows" in steps
+    assert "clean_gene_column" in steps
+    assert "reorder" in steps
+    assert steps[-1] == "write_csv"

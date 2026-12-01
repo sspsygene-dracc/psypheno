@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import InfoTooltip from "@/components/InfoTooltip";
 import { type DatasetLink, linkDisplayText } from "@/lib/links";
+import { LINK } from "@/lib/palette";
 
 type Props = {
   link: DatasetLink;
@@ -20,7 +21,7 @@ export default function DatasetLinkAnchor({
         target="_blank"
         rel="noopener noreferrer"
         style={{
-          color: "#2563eb",
+          color: LINK.color,
           textDecoration: "underline",
           ...anchorStyle,
         }}

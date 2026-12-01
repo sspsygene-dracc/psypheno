@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import Head from "next/head";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import Header from "@/components/Header";
-import Footer from "@/components/Footer";
-import { ERROR_TEXT, STATUS } from "@/lib/palette";
+import PageLayout from "@/components/PageLayout";
+import { datasetHref, datasetLabel } from "@/lib/dataset-format";
+import { formatAuthors } from "@/lib/format-authors";
+import { ERROR_TEXT, PRIMARY_BUTTON, STATUS } from "@/lib/palette";
+import styles from "./dataset-changelog.module.css";
 
 type ChangelogEntry = {
   date: string | null;
@@ -37,23 +38,6 @@ function formatDate(dateStr: string | null): string {
     month: "short",
     day: "numeric",
   });
-}
-
-function formatAuthor(entry: ChangelogEntry): string {
-  const first = entry.publication_first_author;
-  const last = entry.publication_last_author;
-  if (!first && !last) return "";
-  const count = entry.publication_author_count;
-  if (first && last) {
-    if (first === last) return first;
-    return count != null && count > 2 ? `${first}, ..., ${last}` : `${first} & ${last}`;
-  }
-  if (first) return `${first} et al.`;
-  return last ?? "";
-}
-
-function slugFromLabel(label: string): string {
-  return label.replace(/\s+/g, "_");
 }
 
 type View = "all" | "new" | "updates";
@@ -106,12 +90,13 @@ export default function DatasetChangelog() {
     router.replace(
       { pathname: router.pathname, query: next === "all" ? {} : { view: next } },
       undefined,
-      { shallow: true }
+      { shallow: true },
     );
   };
   const [entries, setEntries] = useState<ChangelogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     const fetchEntries = async () => {
@@ -120,8 +105,8 @@ export default function DatasetChangelog() {
         if (!res.ok) throw new Error(`Failed: ${res.status}`);
         const data = await res.json();
         setEntries(data.entries);
-      } catch (e: any) {
-        setError(e?.message || "Failed to load changelog");
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Failed to load changelog");
       } finally {
         setLoading(false);
       }
@@ -132,251 +117,176 @@ export default function DatasetChangelog() {
   const shownEntries = useMemo(
     () =>
       view === "updates" ? entries.filter((e) => !e.is_initial) : entries,
-    [entries, view]
+    [entries, view],
   );
   const additions = useMemo(() => groupAdditions(entries), [entries]);
 
-  const thStyle: React.CSSProperties = {
-    padding: "10px 14px",
-    textAlign: "left",
-    fontWeight: 600,
-    fontSize: 14,
-    color: "#6b7280",
-    background: "#f9fafb",
-    borderBottom: "2px solid #e5e7eb",
-    whiteSpace: "nowrap",
-  };
-
-  const tdStyle: React.CSSProperties = {
-    padding: "10px 14px",
-    fontSize: 14,
-    color: "#1f2937",
-    borderBottom: "1px solid #e5e7eb",
-    verticalAlign: "top",
-  };
-
   return (
-    <>
-      <Head>
-        <title>Dataset Changelog &mdash; SSPsyGene</title>
-      </Head>
+    <PageLayout
+      title="Dataset Changelog — SSPsyGene"
+      mainStyle={{ padding: "32px 16px" }}
+    >
+      <h1 className={styles.title}>Dataset Changelog</h1>
+      <p className={styles.subtitle}>{DESCRIPTIONS[view]}</p>
       <div
-        style={{
-          minHeight: "100vh",
-          background: "#ffffff",
-          display: "flex",
-          flexDirection: "column",
-        }}
+        role="tablist"
+        aria-label="Changelog view"
+        className={styles.tablist}
       >
-        <Header />
-        <main
-          style={{
-            maxWidth: "1200px",
-            width: "100%",
-            margin: "0 auto",
-            padding: "32px 16px",
-            flex: 1,
-          }}
-        >
-          <h1
-            style={{
-              color: "#1f2937",
-              fontSize: 32,
-              fontWeight: 700,
-              marginBottom: 8,
-            }}
-          >
-            Dataset Changelog
-          </h1>
-          <p style={{ color: "#6b7280", marginBottom: 16 }}>
-            {DESCRIPTIONS[view]}
-          </p>
-          <div
-            role="tablist"
-            aria-label="Changelog view"
-            style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20 }}
-          >
-            {VIEWS.map((v) => {
-              const active = v.key === view;
-              return (
-                <button
-                  key={v.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setView(v.key)}
-                  style={{
-                    padding: "6px 14px",
-                    borderRadius: 9999,
-                    border: `1px solid ${active ? "#2563eb" : "#d1d5db"}`,
-                    background: active ? "#2563eb" : "#ffffff",
-                    color: active ? "#ffffff" : "#374151",
-                    fontSize: 14,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
-                >
-                  {v.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {loading && (
-            <div
-              style={{ color: "#6b7280", textAlign: "center", marginTop: 32 }}
-            >
-              Loading changelog...
-            </div>
-          )}
-
-          {error && (
-            <div
-              style={{ color: ERROR_TEXT, textAlign: "center", marginTop: 32 }}
-            >
-              {error}
-            </div>
-          )}
-
-          {!loading && !error && view === "new" && (
-            <AdditionsTable
-              additions={additions}
-              thStyle={thStyle}
-              tdStyle={tdStyle}
-            />
-          )}
-
-          {!loading && !error && view !== "new" && (
-            <div
-              style={{
-                background: "#ffffff",
-                border: "1px solid #e5e7eb",
-                borderRadius: 12,
-                overflowX: "auto",
-                overflowY: "hidden",
+        {VIEWS.map((v, idx) => {
+          const active = v.key === view;
+          return (
+            <button
+              key={v.key}
+              id={`changelog-tab-${v.key}`}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
               }}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls="changelog-tabpanel"
+              tabIndex={active ? 0 : -1}
+              onClick={() => setView(v.key)}
+              onKeyDown={(e) => {
+                let nextIdx: number | null = null;
+                if (e.key === "ArrowRight") {
+                  nextIdx = (idx + 1) % VIEWS.length;
+                } else if (e.key === "ArrowLeft") {
+                  nextIdx = (idx - 1 + VIEWS.length) % VIEWS.length;
+                } else if (e.key === "Home") {
+                  nextIdx = 0;
+                } else if (e.key === "End") {
+                  nextIdx = VIEWS.length - 1;
+                }
+                if (nextIdx !== null) {
+                  e.preventDefault();
+                  setView(VIEWS[nextIdx].key);
+                  tabRefs.current[nextIdx]?.focus();
+                }
+              }}
+              className={styles.tabBtn}
+              style={
+                active
+                  ? {
+                      borderColor: PRIMARY_BUTTON.border,
+                      background: PRIMARY_BUTTON.background,
+                      color: PRIMARY_BUTTON.color,
+                    }
+                  : undefined
+              }
             >
-              <table
-                style={{
-                  width: "100%",
-                  borderCollapse: "collapse",
-                }}
-              >
-                <thead>
-                  <tr>
-                    <th style={thStyle}>Date</th>
-                    <th style={thStyle}>Table</th>
-                    <th style={thStyle}>Change</th>
-                    <th style={thStyle}>Organism</th>
-                    <th style={thStyle}>Publication</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shownEntries.map((entry, idx) => {
-                    return (
-                      <tr
-                        key={`${entry.table_name}-${entry.date}-${idx}`}
-                        style={{ transition: "background 0.15s ease" }}
-                        onMouseEnter={(e) => {
-                          (e.currentTarget as HTMLTableRowElement).style.background =
-                            "#f3f4f6";
-                        }}
-                        onMouseLeave={(e) => {
-                          (e.currentTarget as HTMLTableRowElement).style.background =
-                            "transparent";
+              {v.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        id="changelog-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`changelog-tab-${view}`}
+      >
+        {loading && (
+          <div className={styles.statusMsg}>Loading changelog...</div>
+        )}
+
+        {error && (
+          <div
+            style={{ color: ERROR_TEXT, textAlign: "center", marginTop: 32 }}
+          >
+            {error}
+          </div>
+        )}
+
+        {!loading && !error && view === "new" && (
+          <AdditionsTable additions={additions} />
+        )}
+
+        {!loading && !error && view !== "new" && (
+          <div className={styles.tableCard}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th className={styles.th}>Date</th>
+                  <th className={styles.th}>Table</th>
+                  <th className={styles.th}>Change</th>
+                  <th className={styles.th}>Organism</th>
+                  <th className={styles.th}>Publication</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shownEntries.map((entry, idx) => {
+                  return (
+                    <tr
+                      key={`${entry.table_name}-${entry.date}-${idx}`}
+                      className={styles.tableRow}
+                    >
+                      <td className={`${styles.td} ${styles.dateCell}`}>
+                        {formatDate(entry.date)}
+                      </td>
+                      <td className={styles.td}>
+                        <Link
+                          href={datasetHref(entry)}
+                          className={styles.datasetLink}
+                        >
+                          {datasetLabel(entry)}
+                        </Link>
+                        {entry.long_label && (
+                          <div className={styles.longLabel}>
+                            {entry.long_label}
+                          </div>
+                        )}
+                      </td>
+                      <td
+                        className={styles.td}
+                        style={{ fontSize: 13, color: "#4b5563" }}
+                      >
+                        {view === "all" && entry.is_initial ? (
+                          <span
+                            className={styles.newChip}
+                            style={STATUS.isNew}
+                            title="Status: new dataset"
+                          >
+                            New
+                          </span>
+                        ) : null}
+                        {entry.message ?? "—"}
+                      </td>
+                      <td
+                        className={styles.td}
+                        style={{
+                          fontSize: 13,
+                          color: "#4b5563",
+                          whiteSpace: "nowrap",
                         }}
                       >
-                        <td
-                          style={{
-                            ...tdStyle,
-                            whiteSpace: "nowrap",
-                            fontVariantNumeric: "tabular-nums",
-                          }}
-                        >
-                          {formatDate(entry.date)}
-                        </td>
-                        <td style={tdStyle}>
-                          <Link
-                            href={datasetHref(entry)}
-                            style={{
-                              color: "#2563eb",
-                              textDecoration: "none",
-                              fontWeight: 500,
-                            }}
-                          >
-                            {entry.medium_label ?? entry.short_label ?? entry.table_name}
-                          </Link>
-                          {entry.long_label && (
-                            <div
-                              style={{
-                                fontSize: 13,
-                                color: "#6b7280",
-                                marginTop: 2,
-                              }}
-                            >
-                              {entry.long_label}
-                            </div>
-                          )}
-                        </td>
-                        <td
-                          style={{
-                            ...tdStyle,
-                            fontSize: 13,
-                            color: "#4b5563",
-                          }}
-                        >
-                          {view === "all" && entry.is_initial ? (
-                            <span style={newChipStyle} title="Status: new dataset">New</span>
-                          ) : null}
-                          {entry.message ?? "—"}
-                        </td>
-                        <td
-                          style={{
-                            ...tdStyle,
-                            fontSize: 13,
-                            color: "#4b5563",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {entry.organism ?? "—"}
-                        </td>
-                        <td style={{ ...tdStyle, fontSize: 13, color: "#4b5563" }}>
-                          <PublicationCell entry={entry} />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </main>
-        <Footer />
+                        {entry.organism ?? "—"}
+                      </td>
+                      <td
+                        className={styles.td}
+                        style={{ fontSize: 13, color: "#4b5563" }}
+                      >
+                        <PublicationCell entry={entry} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
-    </>
+    </PageLayout>
   );
 }
 
-const newChipStyle: React.CSSProperties = {
-  display: "inline-block",
-  marginRight: 6,
-  padding: "1px 7px",
-  borderRadius: 9999,
-  ...STATUS.isNew,
-  fontSize: 11,
-  fontWeight: 600,
-  verticalAlign: "1px",
-};
-
-function datasetHref(entry: ChangelogEntry): string {
-  const slug = entry.short_label
-    ? slugFromLabel(entry.short_label)
-    : entry.table_name;
-  return `/full-datasets?select=${encodeURIComponent(slug)}`;
-}
-
 function PublicationCell({ entry }: { entry: ChangelogEntry }) {
-  const authorText = formatAuthor(entry);
+  const authorText = formatAuthors(
+    entry.publication_first_author,
+    entry.publication_last_author,
+    entry.publication_author_count,
+  );
   const citation = (
     <>
       {authorText}
@@ -391,7 +301,7 @@ function PublicationCell({ entry }: { entry: ChangelogEntry }) {
           href={`https://doi.org/${entry.publication_doi}`}
           target="_blank"
           rel="noopener noreferrer"
-          style={{ color: "#2563eb", textDecoration: "none" }}
+          className={styles.doiLink}
         >
           {citation}
         </a>
@@ -407,62 +317,55 @@ function PublicationCell({ entry }: { entry: ChangelogEntry }) {
   );
 }
 
-function AdditionsTable({
-  additions,
-  thStyle,
-  tdStyle,
-}: {
-  additions: Addition[];
-  thStyle: React.CSSProperties;
-  tdStyle: React.CSSProperties;
-}) {
+function AdditionsTable({ additions }: { additions: Addition[] }) {
   if (additions.length === 0) {
     return (
-      <div style={{ color: "#6b7280", textAlign: "center", marginTop: 32 }}>
+      <div className={styles.statusMsg}>
         No datasets have a changelog entry yet.
       </div>
     );
   }
   return (
-    <div
-      style={{
-        background: "#ffffff",
-        border: "1px solid #e5e7eb",
-        borderRadius: 12,
-        overflowX: "auto",
-        overflowY: "hidden",
-      }}
-    >
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+    <div className={styles.tableCard}>
+      <table className={styles.table}>
         <thead>
           <tr>
-            <th style={thStyle}>Added</th>
-            <th style={{ ...thStyle, width: "40%" }}>Paper</th>
-            <th style={{ ...thStyle, width: "36%" }}>Tables</th>
-            <th style={thStyle}>Organism</th>
+            <th className={styles.th}>Added</th>
+            <th className={styles.th} style={{ width: "40%" }}>
+              Paper
+            </th>
+            <th className={styles.th} style={{ width: "36%" }}>
+              Tables
+            </th>
+            <th className={styles.th}>Organism</th>
           </tr>
         </thead>
         <tbody>
           {additions.map((a) => (
-            <tr key={`${a.paper.publication_doi ?? a.paper.table_name}-${a.date}`}>
-              <td
-                style={{
-                  ...tdStyle,
-                  whiteSpace: "nowrap",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
+            <tr
+              key={`${a.paper.publication_doi ?? a.paper.table_name}-${a.date}`}
+            >
+              <td className={`${styles.td} ${styles.dateCell}`}>
                 {formatDate(a.date)}
               </td>
-              <td style={{ ...tdStyle, fontSize: 13, color: "#4b5563" }}>
+              <td
+                className={styles.td}
+                style={{ fontSize: 13, color: "#4b5563" }}
+              >
                 {a.paper.publication_title && (
-                  <div style={{ color: "#1f2937", fontWeight: 500, marginBottom: 2 }}>
+                  <div
+                    style={{
+                      color: "#1f2937",
+                      fontWeight: 500,
+                      marginBottom: 2,
+                    }}
+                  >
                     {a.paper.publication_doi ? (
                       <Link
                         href={`/publications#pub-${encodeURIComponent(
-                          a.paper.publication_doi
+                          a.paper.publication_doi,
                         )}`}
-                        style={{ color: "#1f2937", textDecoration: "none" }}
+                        className={styles.pubLink}
                       >
                         {a.paper.publication_title}
                       </Link>
@@ -473,25 +376,21 @@ function AdditionsTable({
                 )}
                 <PublicationCell entry={a.paper} />
               </td>
-              <td style={tdStyle}>
+              <td className={styles.td}>
                 {a.tables.map((t) => (
                   <div key={t.table_name} style={{ marginBottom: 4 }}>
                     <Link
                       href={datasetHref(t)}
-                      style={{
-                        color: "#2563eb",
-                        textDecoration: "none",
-                        fontWeight: 500,
-                      }}
+                      className={styles.datasetLink}
                     >
-                      {t.medium_label ?? t.short_label ?? t.table_name}
+                      {datasetLabel(t)}
                     </Link>
                   </div>
                 ))}
               </td>
               <td
+                className={styles.td}
                 style={{
-                  ...tdStyle,
                   fontSize: 13,
                   color: "#4b5563",
                 }}

@@ -1,7 +1,16 @@
-import Head from "next/head";
 import Link from "next/link";
-import Header from "@/components/Header";
-import Footer from "@/components/Footer";
+import DocLayout, { type DocTocItem } from "@/components/DocLayout";
+import { LINK } from "@/lib/palette";
+
+const TOC_ITEMS: readonly DocTocItem[] = [
+  { id: "why", label: "Why this is hard" },
+  { id: "pipeline", label: "What we run, in order" },
+  { id: "columns", label: "The _raw and _resolution columns" },
+  { id: "preference", label: "Resolution preference order" },
+  { id: "species", label: "Species-specific notes" },
+  { id: "slip", label: "What still slips through" },
+  { id: "history", label: "Implementation history" },
+];
 
 /* Reusable inline styles — same look as /methods. */
 const sectionStyle: React.CSSProperties = {
@@ -66,78 +75,18 @@ const tdStyle: React.CSSProperties = {
 
 export default function GeneParserPage() {
   return (
-    <>
-      <Head>
-        <title>Gene-symbol parser — SSPsyGene</title>
-      </Head>
-      <Header />
-      <main
-        style={{
-          maxWidth: 800,
-          margin: "0 auto",
-          padding: "24px 16px",
-          color: "#1f2937",
-          fontSize: 15,
-          lineHeight: 1.7,
-        }}
-      >
-        <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>
-          How the Gene-Symbol Parser Works
-        </h1>
-        <p style={{ color: "#6b7280", fontSize: 14, marginBottom: 24 }}>
+    <DocLayout
+      title="Gene-symbol parser — SSPsyGene"
+      heading="How the Gene-Symbol Parser Works"
+      subtitle={
+        <>
           What the SSPsyGene loader does to the gene-name column of every
           published table — and what the <code style={codeStyle}>_raw</code> and{" "}
           <code style={codeStyle}>_resolution</code> columns next to it mean.
-        </p>
-
-        {/* Table of Contents */}
-        <nav
-          style={{
-            background: "#f9fafb",
-            border: "1px solid #e5e7eb",
-            borderRadius: 8,
-            padding: "14px 20px",
-            marginBottom: 32,
-          }}
-        >
-          <div
-            style={{
-              fontWeight: 600,
-              fontSize: 13,
-              color: "#6b7280",
-              textTransform: "uppercase",
-              marginBottom: 8,
-            }}
-          >
-            Contents
-          </div>
-          <ol style={{ paddingLeft: 20, margin: 0, fontSize: 14 }}>
-            {[
-              ["why", "Why this is hard"],
-              ["pipeline", "What we run, in order"],
-              ["columns", "The _raw and _resolution columns"],
-              ["preference", "Resolution preference order"],
-              ["species", "Species-specific notes"],
-              ["slip", "What still slips through"],
-              ["history", "Implementation history"],
-            ].map(([id, label]) => (
-              <li key={id} style={{ marginBottom: 2 }}>
-                <a
-                  href={`#sec-${id}`}
-                  style={{ color: "#2563eb", textDecoration: "none" }}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    document
-                      .getElementById(`sec-${id}`)
-                      ?.scrollIntoView({ behavior: "smooth" });
-                  }}
-                >
-                  {label}
-                </a>
-              </li>
-            ))}
-          </ol>
-        </nav>
+        </>
+      }
+      toc={TOC_ITEMS}
+    >
 
         {/* 1. Why this is hard */}
         <section
@@ -601,12 +550,16 @@ NOTAGENE     NOTAGENE          unresolved`}</code>
             in the database.
           </p>
           <p>
-            <strong>Zebrafish.</strong> Only one dataset (<em>zebra-autism</em>)
-            uses zebrafish. There&apos;s no full ZFIN normalizer; the
-            wrangler&apos;s preprocessing script up-cases the gene token and
-            applies a manual paralog mapping
-            (<code style={codeStyle}>SCN1LAB → SCN1A</code>) before the
-            symbol reaches the central gene table.
+            <strong>Zebrafish.</strong> Three datasets (<em>zebra-autism</em>,{" "}
+            <em>dynamic_convergence</em>, and <em>pruitt_2026</em>) include
+            zebrafish data. There is no full ZFIN normalizer; instead, their
+            preprocessing scripts map zebrafish genes and paralogs to human HGNC
+            ortholog symbols (including{" "}
+            <code style={codeStyle}>SCN1LAB → SCN1A</code> in{" "}
+            <em>zebra-autism</em> and <em>pruitt_2026</em>, full mutant-to-human
+            mappings in <em>pruitt_2026</em>, and pre-mapped human ortholog
+            symbols in <em>dynamic_convergence</em>) before the symbols reach
+            the central gene table.
           </p>
         </section>
 
@@ -618,19 +571,21 @@ NOTAGENE     NOTAGENE          unresolved`}</code>
           <h2 style={h2Style}>What still slips through</h2>
           <p>
             Rows tagged <code style={codeStyle}>unresolved</code>{" "}
-            are rare but not zero — the most recent full rebuild left ~75
-            across the entire database. They&apos;re kept in the table as
-            raw text; the parser doesn&apos;t guess.
+            are rare — typically a small set of dataset-specific tokens or
+            retired symbols without an automatic alias. They&apos;re kept in
+            the table as raw text; the parser doesn&apos;t guess.
           </p>
           <p>
-            If you want to look at them, every dataset&apos;s <em>
+            If you want to inspect them for any dataset, its <em>
               Preprocessing (YAML)
             </em>{" "}
             file (downloadable from the{" "}
-            <Link href="/download" style={{ color: "#2563eb" }}>
+            <Link href="/download" style={{ color: LINK.color }}>
               Downloads page
             </Link>
-            ) lists the first ~10 unresolved values per gene column under{" "}
+            ) records the per-table{" "}
+            <code style={codeStyle}>counts.unresolved</code> total and the first
+            ~10 unresolved values per gene column under{" "}
             <code style={codeStyle}>sample_unresolved</code>, alongside the
             counts of every rescue rule that fired. That&apos;s the place to
             start when you suspect a particular paper&apos;s gene column
@@ -654,7 +609,7 @@ NOTAGENE     NOTAGENE          unresolved`}</code>
                 href="https://github.com/sspsygene-dracc/psypheno/issues/119"
                 target="_blank"
                 rel="noopener noreferrer"
-                style={{ color: "#2563eb" }}
+                style={{ color: LINK.color }}
               >
                 psypheno #119
               </a>{" "}
@@ -667,7 +622,7 @@ NOTAGENE     NOTAGENE          unresolved`}</code>
                 href="https://github.com/sspsygene-dracc/psypheno/issues/139"
                 target="_blank"
                 rel="noopener noreferrer"
-                style={{ color: "#2563eb" }}
+                style={{ color: LINK.color }}
               >
                 psypheno #139
               </a>{" "}
@@ -678,14 +633,12 @@ NOTAGENE     NOTAGENE          unresolved`}</code>
           <p>
             For statistical methods used elsewhere on the site (Fisher,
             Cauchy, harmonic-mean p-value combination), see{" "}
-            <Link href="/methods" style={{ color: "#2563eb" }}>
+            <Link href="/methods" style={{ color: LINK.color }}>
               Meta-analysis methods
             </Link>
             .
           </p>
         </section>
-      </main>
-      <Footer />
-    </>
+    </DocLayout>
   );
 }

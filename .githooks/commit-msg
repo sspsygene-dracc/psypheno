@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run git-secrets commit-msg check when git-secrets is installed on this host.
+if command -v git-secrets >/dev/null 2>&1 || git secrets --help >/dev/null 2>&1; then
+    exec git secrets --commit_msg_hook -- "$1"
+fi
+exit 0

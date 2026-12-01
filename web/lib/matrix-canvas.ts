@@ -1,4 +1,4 @@
-import { AGREEMENT } from "@/lib/palette";
+import { AGREEMENT, LINK } from "@/lib/palette";
 /**
  * Canvas cell rendering for the cross-modality matrix (#213).
  *
@@ -192,13 +192,15 @@ export interface DrawParams {
   dpr: number;
   /** Currently click-selected cell (drawn with an outline), or null. */
   selected: { row: number; col: number } | null;
+  /** Currently keyboard-focused cell (drawn with a 2px focus ring), or null. */
+  focused?: { row: number; col: number } | null;
   /** Column pitch; defaults to COL_W (the expanded view's square tiles). */
   colW?: number;
 }
 
 /** Repaint the visible cell window onto `ctx`. */
 export function drawCells(ctx: CanvasRenderingContext2D, p: DrawParams): void {
-  const { grid, scrollLeft, scrollTop, viewW, viewH, dpr, selected } = p;
+  const { grid, scrollLeft, scrollTop, viewW, viewH, dpr, selected, focused } = p;
   const colW = p.colW ?? COL_W;
   const { nRows, nCols, packed, packed2, state } = grid;
   const rgb = (c: number) => `rgb(${(c >> 16) & 255}, ${(c >> 8) & 255}, ${c & 255})`;
@@ -308,6 +310,20 @@ export function drawCells(ctx: CanvasRenderingContext2D, p: DrawParams): void {
     ctx.strokeStyle = SELECT_OUTLINE;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(x + 0.5, y + 0.5, colW - 1, ROW_H - 1);
+  }
+
+  if (
+    focused &&
+    focused.row >= firstRow &&
+    focused.row <= lastRow &&
+    focused.col >= firstCol &&
+    focused.col <= lastCol
+  ) {
+    const x = focused.col * colW - scrollLeft;
+    const y = focused.row * ROW_H - scrollTop;
+    ctx.strokeStyle = LINK.color;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, colW - 2, ROW_H - 2);
   }
 }
 

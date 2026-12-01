@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import type { Dataset } from "@/components/DatasetItem";
+import { datasetHref } from "@/lib/dataset-format";
 import { modelSystemLabel, stageLabel } from "@/lib/dataset-tags";
 import {
   IN_VITRO_STROKE,
@@ -41,10 +42,7 @@ export function geneSearchHref(perturbed: GeneRef | null, target: GeneRef | null
 }
 
 /** /full-datasets?select=<short label>, the same slug that page writes. */
-export function datasetHref(d: Dataset): string {
-  const slug = d.short_label ? d.short_label.replace(/\s+/g, "_") : d.table_name;
-  return `/full-datasets?select=${encodeURIComponent(slug)}`;
-}
+export { datasetHref };
 
 export function datasetTitle(d: Dataset): string {
   return d.medium_label ?? d.short_label ?? d.table_name;
@@ -115,10 +113,10 @@ function GeneRoleLine({ d, gene }: { d: Dataset; gene: GeneInPanel }) {
   let href: string;
   let text: string;
   let title: string;
-  if (role.role === "pair") {
+  if (role.role === "pair" && gene.perturbed && gene.target) {
     href = geneSearchHref(gene.perturbed, gene.target);
-    text = `${gene.perturbed!.symbol} → ${gene.target!.symbol}`;
-    title = `A row of this dataset has ${gene.perturbed!.symbol} as the perturbed gene and ${gene.target!.symbol} as the measured gene`;
+    text = `${gene.perturbed.symbol} → ${gene.target.symbol}`;
+    title = `A row of this dataset has ${gene.perturbed.symbol} as the perturbed gene and ${gene.target.symbol} as the measured gene`;
   } else if (role.role === "perturbed") {
     href = geneSearchHref(g, null);
     text = `${g.symbol} perturbed`;
@@ -301,27 +299,40 @@ function GeneBlock({ t, d }: { t: RegionGenesTable; d: Dataset | undefined }) {
         significant ({sigRuleText(t.sigRule)}) / measured
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-        {shown.map((g) => (
-          <Link
-            key={g.centralGeneId}
-            href={g.symbol ? `/?perturbed=${encodeURIComponent(g.symbol)}` : "#"}
-            title={`${g.symbol ?? "?"}: ${g.nSig.toLocaleString()} of ${g.nMeasured.toLocaleString()} readouts significant`}
-            style={{
-              fontSize: 12,
-              padding: "1px 7px",
-              border: "1px solid #e5e7eb",
-              borderRadius: 6,
-              color: "#111827",
-              textDecoration: "none",
-              background: g.nSig > 0 ? "#ffffff" : "#f9fafb",
-            }}
-          >
-            <span style={{ fontWeight: 600 }}>{g.symbol ?? "?"}</span>{" "}
-            <span style={{ color: "#6b7280" }}>
-              {g.nSig.toLocaleString()} / {g.nMeasured.toLocaleString()}
+        {shown.map((g) => {
+          const chipStyle: CSSProperties = {
+            fontSize: 12,
+            padding: "1px 7px",
+            border: "1px solid #e5e7eb",
+            borderRadius: 6,
+            color: "#111827",
+            textDecoration: "none",
+            background: g.nSig > 0 ? "#ffffff" : "#f9fafb",
+          };
+          const chipTitle = `${g.symbol ?? "?"}: ${g.nSig.toLocaleString()} of ${g.nMeasured.toLocaleString()} readouts significant`;
+          const content = (
+            <>
+              <span style={{ fontWeight: 600 }}>{g.symbol ?? "?"}</span>{" "}
+              <span style={{ color: "#6b7280" }}>
+                {g.nSig.toLocaleString()} / {g.nMeasured.toLocaleString()}
+              </span>
+            </>
+          );
+          return g.symbol ? (
+            <Link
+              key={g.centralGeneId}
+              href={`/?perturbed=${encodeURIComponent(g.symbol)}`}
+              title={chipTitle}
+              style={chipStyle}
+            >
+              {content}
+            </Link>
+          ) : (
+            <span key={g.centralGeneId} title={chipTitle} style={chipStyle}>
+              {content}
             </span>
-          </Link>
-        ))}
+          );
+        })}
         {t.genes.length > GENES_SHOWN && (
           <button
             type="button"

@@ -1,27 +1,28 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { HttpError, withApiHandler } from "@/lib/api-handler";
 import { getDb } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { buildGeneQuery, ALL_CONTROLS_SENTINEL_ID } from "@/lib/gene-query";
 import { effectCapFor, getVolcanoBackground } from "@/lib/volcano-background";
+
+function optionalQueryInt(min: number, max = Number.MAX_SAFE_INTEGER) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined || v === "") return undefined;
+      if (typeof v !== "string" || !/^-?\d+$/.test(v)) return v;
+      const n = Number(v);
+      return Number.isSafeInteger(n) ? n : v;
+    },
+    z.number().int().min(min).max(max).optional(),
+  );
+}
 
 // IDs are non-negative auto-increment ints in central_gene, plus the
 // reserved sentinel for "all controls" — accept either, reject anything
 // else by lower-bounding at the sentinel.
-const bodySchema = z.object({
+const querySchema = z.object({
   tableName: z.string().min(1).max(128).regex(/^[A-Za-z0-9_]+$/),
-  perturbedCentralGeneId: z
-    .number()
-    .int()
-    .min(ALL_CONTROLS_SENTINEL_ID)
-    .max(Number.MAX_SAFE_INTEGER)
-    .optional(),
-  targetCentralGeneId: z
-    .number()
-    .int()
-    .min(ALL_CONTROLS_SENTINEL_ID)
-    .max(Number.MAX_SAFE_INTEGER)
-    .optional(),
+  perturbedCentralGeneId: optionalQueryInt(ALL_CONTROLS_SENTINEL_ID),
+  targetCentralGeneId: optionalQueryInt(ALL_CONTROLS_SENTINEL_ID),
 });
 
 type GeneRow = {
@@ -32,28 +33,22 @@ type GeneRow = {
   effectCapped?: true;
 };
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse,
-) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-  const parse = bodySchema.safeParse(req.body);
-  if (!parse.success) {
-    return res.status(400).json({ error: "Invalid request body" });
-  }
-  const { tableName, perturbedCentralGeneId, targetCentralGeneId } = parse.data;
-
-  try {
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "effect-distribution",
+  },
+  ({ query }) => {
+    const { tableName, perturbedCentralGeneId, targetCentralGeneId } = query;
     const db = getDb();
 
     // Everything except the orange-dot gene rows is independent of the
     // target gene and cached per table (lib/volcano-background.ts).
     const result = getVolcanoBackground(db, tableName, perturbedCentralGeneId);
     if (!result.ok) {
-      return res.status(404).json({ error: result.error });
+      throw new HttpError(404, result.error);
     }
     const bg = result.background;
     const { baseTable, displayCols, linkTablesRaw, effectCol, pvalueCol, fdrCol } = bg;
@@ -71,17 +66,17 @@ export default async function handler(
       perturbedCentralGeneId >= 0;
     const geneRows: GeneRow[] = [];
     if (targetCentralGeneId != null || highlightPerturbed) {
-      const query = buildGeneQuery({
+      const geneQuery = buildGeneQuery({
         baseTable,
         displayCols,
         linkTablesRaw,
         perturbedCentralGeneId,
         targetCentralGeneId: highlightPerturbed ? undefined : targetCentralGeneId,
       });
-      if (query) {
+      if (geneQuery) {
         const fdrSelectGene = fdrCol ? `, b.${fdrCol} AS fdr` : `, NULL AS fdr`;
-        const sql = `SELECT DISTINCT b.id, b.${effectCol} AS effect, b.${pvalueCol} AS pvalue${fdrSelectGene} ${query.fromAndWhere}`;
-        const rows = db.prepare(sql).all(...query.params) as Array<{
+        const sql = `SELECT DISTINCT b.id, b.${effectCol} AS effect, b.${pvalueCol} AS pvalue${fdrSelectGene} ${geneQuery.fromAndWhere}`;
+        const rows = db.prepare(sql).all(...geneQuery.params) as Array<{
           id: number;
           effect: number | null;
           pvalue: number | null;
@@ -104,8 +99,7 @@ export default async function handler(
       }
     }
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({
+    return {
       effectColumn: bg.effectColumn,
       // pvalueColumn names the y-axis source — when the table only ships
       // FDR, that's `qval`/etc., and the frontend renders `-log10(qval)`.
@@ -121,10 +115,6 @@ export default async function handler(
       volcanoPoints: bg.volcanoPoints,
       geneRows,
       fieldLabels: bg.fieldLabels,
-    });
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error("effect-distribution handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    };
+  },
+);

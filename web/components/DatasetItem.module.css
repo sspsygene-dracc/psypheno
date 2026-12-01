@@ -1,0 +1,76 @@
+.root {
+  scroll-margin-top: 16px;
+  width: 100%;
+  padding: 16px 20px;
+  border-top: 1px solid #e5e7eb;
+  background: transparent;
+  color: #1f2937;
+  transition: background 0.15s ease;
+  font-size: 15px;
+  user-select: text;
+  -webkit-user-select: text;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.root:hover {
+  background: #f3f4f6;
+}
+
+.showDataBtn {
+  background: #ffffff;
+  color: #1f2937;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding: 9px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.showDataBtn:hover {
+  background: #f9fafb;
+  border-color: #9ca3af;
+}
+
+.showDataBtn:focus-visible,
+.toggleColsBtn:focus-visible,
+.moreColsBtn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.toggleColsBtn {
+  margin-left: auto;
+  background: transparent;
+  border: none;
+  color: #2563eb;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0;
+  font-weight: 500;
+}
+
+.toggleColsBtn:hover {
+  color: #1e40af;
+  text-decoration: underline;
+}
+
+.moreColsBtn {
+  font-size: 12px;
+  font-family: inherit;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: transparent;
+  color: #6b7280;
+  border: 1px dashed #d1d5db;
+  cursor: pointer;
+}
+
+.moreColsBtn:hover {
+  background: #f3f4f6;
+  color: #374151;
+}

@@ -109,8 +109,7 @@ guessing.
   > AC accession > everything else. If a column has both ENSG and a
   symbol, surface the symbol; preserve the original in `<col>_raw`.
 - **Species:** human / mouse / zebrafish, set explicitly in
-  `gene_mappings`. Mouse symbols starting lowercase need `to_upper:
-  true`.
+  `gene_mappings`. Lowercase mouse symbols resolve case-insensitively.
 - **Perturbation datasets get two `gene_mappings`** — one
   `perturbed_or_target: perturbed`, one `perturbed_or_target: target`.
 - **If anything is ambiguous, leave the file as `config_DRAFT.yaml`** and
@@ -719,11 +718,11 @@ dev SQLite DB gets rebuilt. Both are quick to do from your laptop.
 > tries to update that file. Fix by adding `umask 0002` to your
 > `~/.bashrc` on psygene. The pre-meeting setup doc walks through this.
 >
-> Also: your miniconda on psygene needs to live at one of the four
-> paths `sspsygene deploy` searches (`$HOME/opt_rocky9/miniconda3/`,
-> `$HOME/miniconda3/`, `$HOME/anaconda3/`, or `/opt/conda/`) — see the
+> Also: your miniconda on psygene needs to live at one of the standard
+> paths `sspsygene deploy` searches (`$HOME/miniconda3/`,
+> `$HOME/anaconda3/`, or `/opt/conda/`) — see the
 > pre-meeting setup doc. If yours is elsewhere, a one-time `ln -s` into
-> one of those paths is enough.
+> `$HOME/miniconda3` is enough.
 
 **Step 1 — push the gitignored data files with `sspsygene push-data`.**
 Configs and `preprocess.py` reach the dev server through `git pull` in
@@ -768,7 +767,8 @@ deliberately skipped.
 
 **Step 3 — inspect the dataset on the dev site.** This is a required
 verification step, not a glance — broken data slips through here if you
-skip it. Open https://psypheno-dev.gi.ucsc.edu and check:
+skip it. Open https://psypheno-dev.gi.ucsc.edu (behind Apache HTTP basic
+auth — sign in with your dev/int credentials) and check:
 
 - Your dataset shows up where it should — gene pages, the full-dataset
   table view, the dataset list.
@@ -830,11 +830,11 @@ sspsygene promote-dev-to-int
 sspsygene promote-dev-to-prod
 ```
 
-> **What travels with the copy?** Everything the site serves. The
-> per-table download files and metadata (the tooltips, the field
-> descriptions, the downloadable tables) are stored *inside* the SQLite
-> file as BLOBs, so the promoted DB carries them along — there's no
-> separate metadata directory to promote. The combined-p-value and
+> **What travels with the copy?** Everything the site serves. Per-table
+> metadata (the tooltips, the field descriptions) lives in the DB and static
+> downloadable tables are pre-extracted into the sibling `exports/` directory
+> (with metadata in `export_files`), both of which are carried along during
+> promotion. The combined-p-value and
 > overview-matrix DBs are copied too. The promote also makes the target's
 > copy group-writable, so the next wrangler can overwrite it. (The raw
 > `data/datasets/` inputs are deliberately *not* copied: only dev needs
@@ -863,7 +863,7 @@ Useful `sspsygene deploy` flags:
 - `--preprocess` — re-run each dataset's `preprocess.py` on the
   server before `load-db`. Use this when a `preprocess.py` change
   has landed and the server's cleaned data files are now stale.
-- `--build` — `npm install` + `npm run build` on the server, then
+- `--build` — `npm ci` + `npm run build` on the server, then
   restart the Next.js web service. **You generally don't need this**
   — it's for JS / web code changes, and the restart step only works
   for the user who owns the systemd unit (currently Johannes). If a
@@ -914,7 +914,7 @@ We'll do 4.10–4.13 (rebase, merge, push, comment) **once everyone is at
 several branches need to land.
 
 Once everyone's pushed to `main`, we'll also walk through Section 5
-together — rsync, dev deploy, inspect on the dev site. Section 6
+together — `sspsygene push-data`, dev deploy, inspect on the dev site. Section 6
 (publish to int and/or prod) you can do at your desk afterward, or
 now if we still have time and you're confident about where the
 dataset belongs.
@@ -928,12 +928,13 @@ the website** locally — gene pages, dataset table view, full-dataset
 filtering — before anything ships to the dev server.
 
 You'll need a recent local DB. If you just ran `load-db`, you already have
-one — at `$SSPSYGENE_DATA_DB`. If you don't have one, the easiest path is
-to copy the dev DB from the server into that same path:
+one — at `$SSPSYGENE_DATA_DB` (plus its `exports/` sibling). If you don't
+have one yet, pull the inputs with `sspsygene pull-data` and run
+`sspsygene load-db` (or `sspsygene load-db --test` for a fast ~30s DB):
 
 ```bash
-rsync -av hgwdev:/hive/groups/SSPsyGene/sspsygene_website_dev/data/db/sspsygene.db \
-    "$SSPSYGENE_DATA_DB"
+sspsygene pull-data
+sspsygene load-db
 ```
 
 Then start the web server (in a new terminal). The web app reads the DB
@@ -942,7 +943,7 @@ there's no second path to line up. Confirm it's set, then run:
 
 ```bash
 cd ~/code/psypheno/web
-npm install                # one-time
+npm ci                     # one-time
 echo "$SSPSYGENE_DATA_DB"   # sanity-check: this is the DB the site will serve
 npm run dev
 ```

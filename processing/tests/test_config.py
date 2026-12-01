@@ -419,3 +419,18 @@ def test_config_exports_dir_respects_env_override(
         assert cfg.exports_dir == custom
     finally:
         get_sspsygene_config.cache_clear()
+
+
+def test_gene_map_config_tolerates_optional_zfin_key(tmp_path: Path) -> None:
+    base_map = {
+        "hgnc": "homology/hgnc.txt",
+        "mgi": "homology/mgi.rpt",
+        "alliance_homology_file": "homology/alliance.rpt",
+    }
+    without_zfin = GeneMapConfig(tmp_path, base_map)
+    with_zfin = GeneMapConfig(
+        tmp_path, {**base_map, "zfin": "homology/human_orthos.txt"}
+    )
+    assert not hasattr(without_zfin, "zfin_file")
+    assert not hasattr(with_zfin, "zfin_file")
+    assert without_zfin.hgnc_file == with_zfin.hgnc_file

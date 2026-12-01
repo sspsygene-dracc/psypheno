@@ -13,13 +13,24 @@ Output:
     cui_2026_deg.tsv
 """
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 
+from processing.preprocessing import (
+    EnsemblToSymbolMapper,
+    GencodeCloneIndex,
+    GeneSymbolNormalizer,
+    Pipeline,
+    Tracker,
+)
+
 DIR = Path(__file__).resolve().parent
-ENSEMBL_TO_SYMBOL = DIR / "ensembl_to_symbol.tsv"
 SOURCE_FILE = DIR / "cui_suppl_table_1.xlsx"
+OUT_FILE = DIR / "cui_2026_deg.tsv"
 SHEET = "Fig3D_deseq__XPO7LoF"
 
 # wk4 = day 28, wk6 = day 42, wk8 = day 56 post-neuronal induction
@@ -33,21 +44,41 @@ GENOTYPES = {
     "ko": "XPO7-/-",
 }
 
+OUTPUT_COLS = [
+    "perturbed_gene",
+    "gene",
+    "gene_ensembl",
+    "genotype",
+    "time_point",
+    "padj",
+    "log2FC_shrink",
+    "stat",
+    "perturbed_gene_raw",
+    "_perturbed_gene_resolution",
+    "gene_raw",
+    "_gene_resolution",
+]
 
-def main() -> None:
-    df = pd.read_excel(SOURCE_FILE, sheet_name=SHEET)
+
+def process_cui(
+    *,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+    in_path: Path = SOURCE_FILE,
+    out_path: Path = OUT_FILE,
+) -> pd.DataFrame:
+    df = pd.read_excel(in_path, sheet_name=SHEET, dtype={"Ensembl ID": str})
     df = df.rename(columns={"Ensembl ID": "gene_ensembl"})
-
-    # Build Ensembl → symbol map; strip version suffix (e.g. ENSG00000000003.15 → ENSG00000000003)
-    ens_df = pd.read_csv(ENSEMBL_TO_SYMBOL, sep="\t")
-    ens_df["ensembl"] = ens_df["gene_id"].str.split(".").str[0]
-    ens_map = ens_df.set_index("ensembl")["gene_name"].to_dict()
+    tracker.note_input(in_path.name)
 
     rows = []
     for wk, day in TIMEPOINTS.items():
         for geno_short, geno_label in GENOTYPES.items():
             sub = df[["gene_ensembl"]].copy()
             sub["perturbed_gene"] = "XPO7"
+            sub["gene"] = df["gene_ensembl"].values
             sub["genotype"] = geno_label
             sub["time_point"] = day
             sub["log2FC_shrink"] = df[f"{wk}_{geno_short}_Log2FC_shrink"].values
@@ -55,22 +86,56 @@ def main() -> None:
             sub["padj"] = df[f"{wk}_{geno_short}_P_adj"].values
             rows.append(sub)
 
-    out = pd.concat(rows, ignore_index=True)
+    melted = cast(
+        pd.DataFrame,
+        pd.concat(rows, ignore_index=True)[
+            [
+                "perturbed_gene",
+                "gene",
+                "gene_ensembl",
+                "genotype",
+                "time_point",
+                "padj",
+                "log2FC_shrink",
+                "stat",
+            ]
+        ],
+    )
+    melted = melted.sort_values(["genotype", "time_point", "padj"]).reset_index(
+        drop=True
+    )
 
-    out["gene"] = out["gene_ensembl"].map(ens_map)
-    missing = out["gene"].isna().sum()
-
-    out = out.dropna(subset=["gene"])
-    out = out[["perturbed_gene", "gene", "gene_ensembl",
-               "genotype", "time_point", "padj", "log2FC_shrink", "stat"]]
-    out = out.sort_values(["genotype", "time_point", "padj"]).reset_index(drop=True)
-
-    out_path = DIR / "cui_2026_deg.tsv"
-    out.to_csv(out_path, sep="\t", index=False)
+    out = (
+        Pipeline(
+            out_path.name,
+            tracker=tracker,
+            normalizer=normalizer,
+            ensembl_mapper=ensembl_mapper,
+            gencode_clone_index=gencode_clone_index,
+        )
+        .from_dataframe(melted, label=f"{in_path.name}:{SHEET}")
+        .clean_gene("perturbed_gene", species="human")
+        .clean_gene(
+            "gene",
+            species="human",
+            resolve_via_ensembl_map=True,
+            resolve_gencode_clone=True,
+            drop_non_symbols=False,
+        )
+        .reorder(OUTPUT_COLS)
+        .write_tsv(out_path)
+        .run()
+    )
     print(f"Wrote {len(out)} rows to {out_path.name}")
     print(f"  Genotypes: {sorted(out['genotype'].unique())}")
     print(f"  Time points: {sorted(out['time_point'].unique())}")
-    print(f"  Dropped {missing} rows with no HGNC symbol")
+    return out
+
+
+def main() -> None:
+    tracker = Tracker()
+    normalizer = GeneSymbolNormalizer.from_env()
+    process_cui(tracker=tracker, normalizer=normalizer)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,349 @@
+.heading {
+  font-size: 24px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.intro {
+  color: #4b5563;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.introLast {
+  color: #4b5563;
+  font-size: 15px;
+  line-height: 1.7;
+  margin-bottom: 20px;
+}
+
+.link {
+  color: #2563eb;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.link:hover {
+  color: #1e40af;
+}
+
+.browseLinkWrap {
+  margin-bottom: 20px;
+}
+
+.metaBanner {
+  margin-bottom: 20px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.controlsCard {
+  margin-bottom: 12px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.filterRowSpaced {
+  margin-bottom: 8px;
+}
+
+.filterLabel {
+  font-weight: 600;
+  color: #374151;
+  white-space: nowrap;
+}
+
+.radioLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: #4b5563;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.methodsLink {
+  color: #2563eb;
+  text-decoration: none;
+  font-size: 12px;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.methodsLink:hover {
+  color: #1e40af;
+}
+
+.datasetsDetails {
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.datasetsSummary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #374151;
+  list-style: revert;
+  width: fit-content;
+}
+
+.datasetsList {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.datasetChip {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.geneFilters {
+  margin-bottom: 16px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 13px;
+}
+
+.geneFiltersHeader {
+  padding: 8px 14px;
+  font-weight: 600;
+  font-size: 14px;
+  color: #374151;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.geneFilterRow {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.biotypeRow {
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.checkLabel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: #4b5563;
+  white-space: nowrap;
+}
+
+.flagLink {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.flagLink:hover {
+  color: #1e40af;
+}
+
+.smallBtn {
+  padding: 2px 8px;
+  font-size: 12px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #6b7280;
+}
+
+.noTableBanner {
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.noTableLink {
+  font-weight: 600;
+}
+
+.tableCard {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 24px;
+  position: relative;
+}
+
+.loadingPill {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 2;
+  background: #1f2937;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid #9ca3af;
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  display: inline-block;
+  animation: mostsigSpin 0.8s linear infinite;
+}
+
+@keyframes mostsigSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  -webkit-text-size-adjust: 100%;
+  transition: opacity 0.15s;
+}
+
+.tableDimmed {
+  opacity: 0.5;
+}
+
+.theadRow {
+  background: #f9fafb;
+}
+
+.th {
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: 600;
+  color: #6b7280;
+  white-space: nowrap;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.thRight {
+  text-align: right;
+}
+
+.thCenter {
+  text-align: center;
+}
+
+.geneHeaderWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.geneFilterInput {
+  font-size: 12px;
+  font-weight: 400;
+  padding: 2px 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  width: 100px;
+}
+
+.emptyCell {
+  padding: 24px;
+  text-align: center;
+  color: #6b7280;
+}
+
+.row {
+  border-top: 1px solid #e5e7eb;
+}
+
+.td {
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.tdRank {
+  padding: 8px 12px;
+  text-align: right;
+  white-space: nowrap;
+  color: #6b7280;
+}
+
+.tdRight {
+  text-align: right;
+}
+
+.tdCenter {
+  padding: 8px 12px;
+  text-align: center;
+}
+
+.geneLink {
+  color: #2563eb;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.geneLink:hover {
+  color: #1e40af;
+}
+
+.expandBtn {
+  padding: 2px 8px;
+  font-size: 12px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #4b5563;
+}
+
+.expandBtnActive {
+  background: #e5e7eb;
+}
+
+.expandedRow {
+  background: #f9fafb;
+  border-top: 1px solid #e5e7eb;
+}
+
+.geneInfoCell {
+  padding: 10px 14px;
+}
+
+@media (max-width: 700px) {
+  .geneInfoCell p,
+  .geneInfoCell div,
+  .geneInfoCell span {
+    font-size: 13px !important;
+    line-height: 1.5 !important;
+    -webkit-text-size-adjust: 100% !important;
+  }
+}

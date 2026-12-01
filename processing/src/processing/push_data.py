@@ -5,56 +5,47 @@ Where ``pull-data`` pulls missing data files *down* from a reference instance,
 ``push-data`` pushes the gitignored data files of explicitly-named datasets
 *up* to a server instance's ``/hive`` tree.
 
-Why a dedicated command instead of the old manual ``rsync -av
-data/datasets/<name>/ …``:
-
-- **Only the gitignored payloads travel.** The file list comes from
-  ``git ls-files --others --ignored --exclude-standard`` run inside the dataset
-  dir, so tracked files (``config.yaml``, ``preprocess.py``, ``makeDoc.txt``,
-  ``.gitignore``) are *never* pushed — they reach the
-  server through ``git pull``. The old ``-av`` copied everything, dirtying the
-  server's git tree and breaking the next ``git pull`` (§1.2a).
-- **Group-write is preserved.** The remote dataset dir is created (if missing)
-  with ``mkdir -p`` and ``chmod 2775`` gated on ``[ -O ... ]`` (so a second
-  wrangler never fails on a directory owned by someone else), rsync runs with
-  ``--perms --chmod=Dg+rws,Fg+rw,Fo+r`` (preserving nested subdirectories via
-  default ``--relative`` with ``--files-from``), and a post-transfer
-  ``-user "$(id -un)"`` repair sweep fixes any files/dirs when a client rsync
-  such as macOS openrsync ignores ``--chmod``.
-
-Reuses ``pull_data``'s rsync transport/streaming helpers — this is the same
-``/hive``-over-``hgwdev`` plumbing, just running in the opposite direction.
+Reuses ``processing.ops`` helpers for SSH transport, rsync execution/progress,
+and dataset directory / config inspection.
 """
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 import tempfile
 from pathlib import Path
 
 import click
-import yaml
 
-from processing.deploy import INSTANCE_PATHS
-from processing.pull_data import (
-    EXCLUDES,
-    _local_datasets_dir,
-    _rsync_one,
-    _rsync_transport,
-    _ssh_prefix,
-    _transfer_bar,
+from processing.instances import INSTANCE_PATHS
+from processing.ops.dataset_paths import (
+    config_deploy_to as _config_deploy_to,
 )
+from processing.ops.dataset_paths import (  # noqa: F401  (re-exported for tests)
+    config_in_paths as _config_in_paths,
+)
+from processing.ops.dataset_paths import local_datasets_dir
+from processing.ops.rsync import (
+    EXCLUDES,
+    build_rsync_cmd,
+)
+from processing.ops.rsync import rsync_one as _rsync_one
+from processing.ops.rsync import (
+    rsync_supports_progress as _rsync_supports_progress,
+)
+from processing.ops.rsync import rsync_transport as _rsync_transport
+from processing.ops.rsync import transfer_bar as _transfer_bar
+from processing.ops.ssh import ssh_command
+
+
+def _ssh_prefix(host: str) -> list[str]:
+    return ssh_command(host, forward_agent=False, accept_new_host_key=True)
 
 
 def _gitignored_files(dataset_dir: Path) -> list[str]:
-    """Return the gitignored files under *dataset_dir*, relative to it.
-
-    ``git ls-files`` run with cwd inside the dataset dir scopes to that dir and
-    emits dir-relative paths, so the result feeds straight into rsync
-    ``--files-from`` against a source of ``dataset_dir/``. Tracked files
-    (config.yaml, preprocess.py, …) are excluded by construction.
-    """
+    """Return the gitignored files under *dataset_dir*, relative to it."""
     result = subprocess.run(
         ["git", "ls-files", "--others", "--ignored", "--exclude-standard"],
         cwd=str(dataset_dir),
@@ -69,34 +60,8 @@ def _gitignored_files(dataset_dir: Path) -> list[str]:
     return [line for line in result.stdout.splitlines() if line.strip()]
 
 
-def _config_deploy_to(dataset_dir: Path) -> list[str] | None:
-    """The dataset's declared `deployTo` list, or None if unreadable (#225).
-
-    Read straight from the config.yaml rather than through processing.config so
-    push-data keeps working without SSPSYGENE_* env vars set — it is a plain
-    rsync wrapper, not a DB command.
-    """
-    cfg = dataset_dir / "config.yaml"
-    if not cfg.is_file():
-        return None
-    try:
-        with open(cfg) as f:
-            loaded = yaml.safe_load(f)
-    except (yaml.YAMLError, OSError):
-        return None
-    if not isinstance(loaded, dict):
-        return None
-    deploy_to = loaded.get("deployTo")
-    return deploy_to if isinstance(deploy_to, list) else None
-
-
 def _assert_dataset_allowed(dataset_dir: Path, name: str, instance: str) -> None:
-    """Refuse to push a dataset's inputs to an instance it isn't cleared for.
-
-    Cheap and high-value: it catches an operator shipping embargoed *inputs*
-    into prod's tree, which is a disclosure even if `load-db` on that tree
-    would never pick them up.
-    """
+    """Refuse to push a dataset's inputs to an instance it isn't cleared for."""
     deploy_to = _config_deploy_to(dataset_dir)
     if deploy_to is None:
         raise click.ClickException(
@@ -115,38 +80,8 @@ def _assert_dataset_allowed(dataset_dir: Path, name: str, instance: str) -> None
         )
 
 
-def _config_in_paths(dataset_dir: Path) -> list[str]:
-    """Return every ``in_path`` declared in the dataset's config.yaml.
-
-    ``in_path`` is interpreted relative to the dir containing config.yaml (see
-    config.py), so the returned values are dataset-dir-relative. Returns an
-    empty list when there's no config.yaml or it can't be parsed — this is only
-    used to *warn*, never to fail the push.
-    """
-    cfg = dataset_dir / "config.yaml"
-    if not cfg.is_file():
-        return []
-    try:
-        with open(cfg) as f:
-            loaded = yaml.safe_load(f)
-    except (yaml.YAMLError, OSError):
-        return []
-    if not isinstance(loaded, dict):
-        return []
-    in_paths: list[str] = []
-    for table in loaded.get("tables", []) or []:
-        if isinstance(table, dict) and table.get("in_path"):
-            in_paths.append(str(table["in_path"]))
-    return in_paths
-
-
 def _remote_files(host: str, remote_dataset_dir: str) -> set[str]:
-    """List files present under *remote_dataset_dir*, relative to it.
-
-    Returns an empty set if the dir doesn't exist yet (fresh dataset). Used only
-    to decide whether to warn about a missing ``in_path`` file, so a failure
-    here is non-fatal.
-    """
+    """List files present under *remote_dataset_dir*, relative to it."""
     cmd = [
         *_ssh_prefix(host),
         f"find {shlex.quote(remote_dataset_dir)} -type f -printf '%P\\n' 2>/dev/null || true",
@@ -209,7 +144,8 @@ def run_push_data(
             f"--instance must be one of {', '.join(INSTANCE_PATHS)}; got '{instance}'."
         )
     remote_root = INSTANCE_PATHS[instance]
-    local_datasets, root = _local_datasets_dir()
+    local_datasets = local_datasets_dir()
+    root = local_datasets.relative_to(Path(os.environ["SSPSYGENE_DATA_DIR"])).as_posix()
     if not local_datasets.is_dir():
         raise click.ClickException(f"Local datasets dir not found: {local_datasets}")
     remote_datasets = f"{remote_root}/data/{root}"
@@ -224,9 +160,6 @@ def run_push_data(
 
     n = len(datasets)
 
-    # Validate + list every dataset's files up front (#225 checks fail loudly
-    # before anything transfers), so the sizing pass below — and the one bar
-    # for the whole push — can see the complete picture across all of them.
     batch: list[tuple[str, Path, list[str], str]] = []
     for name in datasets:
         dataset_dir = local_datasets / name
@@ -239,10 +172,6 @@ def run_push_data(
         remote_dataset_dir = f"{remote_datasets}/{name}"
         batch.append((name, dataset_dir, files, remote_dataset_dir))
 
-    # Sizes are free on this side — we already hold the file list. rsync skips
-    # files the server already has, so this is an upper bound and the bar can
-    # finish short; it's `leave=False`, so it disappears rather than lingering
-    # as a wrong number.
     sizes: dict[str, int] = {}
     if not dry_run:
         for _, dataset_dir, files, remote_dataset_dir in batch:
@@ -259,6 +188,7 @@ def run_push_data(
         sizes,
         list(sizes),
         desc=f"        push to {instance}",
+        supports_progress=_rsync_supports_progress,
     ) as bar:
         for i, (name, dataset_dir, files, remote_dataset_dir) in enumerate(batch, 1):
             if not files:
@@ -275,35 +205,20 @@ def run_push_data(
 
             _ensure_remote_dir(host, remote_dataset_dir, dry_run)
 
-            # Feed the explicit file list through --files-from against
-            # ``dataset_dir/``. Without --no-relative, rsync preserves nested
-            # subdirectories under dataset_dir/ (e.g. behavior/*.csv) without
-            # touching shared parent directories outside it. --chmod sets
-            # group-write on GNU rsync, and _repair_remote_perms fixes up
-            # anything left non-group-writable (e.g. from macOS openrsync).
             with tempfile.NamedTemporaryFile(
                 "w", suffix=".files-from", delete=True
             ) as tf:
                 tf.write("\n".join(files) + "\n")
                 tf.flush()
-                cmd = [
-                    "rsync",
-                    "-a",
-                    "--out-format=%n",
-                    "--perms",
-                    "--chmod=Dg+rws,Fg+rw,Fo+r",
-                    f"--files-from={tf.name}",
-                    "-e",
+                cmd = build_rsync_cmd(
                     transport,
-                ]
-                for pat in EXCLUDES:
-                    cmd += ["--exclude", pat]
-                if dry_run:
-                    cmd.append("-n")
-                cmd += [
                     f"{dataset_dir}/",
                     f"{rsync_host}:{remote_dataset_dir}/",
-                ]
+                    chmod="Dg+rws,Fg+rw,Fo+r",
+                    excludes=EXCLUDES,
+                    dry_run=dry_run,
+                    files_from=tf.name,
+                )
                 count = _rsync_one(cmd, name, bar=bar)
 
             _repair_remote_perms(host, remote_dataset_dir, dry_run)
@@ -325,13 +240,7 @@ def _warn_missing_in_paths(
     host: str,
     remote_dataset_dir: str,
 ) -> None:
-    """Warn about any config.yaml ``in_path`` absent both locally and remotely.
-
-    A missing in_path means ``load-db`` on the server will fail on that file, so
-    surfacing it at push time (rather than at deploy time) saves a round trip.
-    The remote listing is fetched lazily — only when an in_path is missing
-    locally — so the common (everything-present) case costs no extra SSH.
-    """
+    """Warn about any config.yaml ``in_path`` absent both locally and remotely."""
     missing_local = [
         rel for rel in _config_in_paths(dataset_dir) if not (dataset_dir / rel).exists()
     ]
@@ -339,8 +248,6 @@ def _warn_missing_in_paths(
         return
     remote_files = _remote_files(host, remote_dataset_dir)
     for rel in missing_local:
-        # remote_files is relative to the remote dataset dir; in_path may
-        # include subdirs, compare as-is.
         if rel in remote_files:
             continue
         click.secho(

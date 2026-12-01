@@ -34,10 +34,11 @@ the concat and emit the sidecar in one call. See
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pandas as pd
 import yaml
@@ -91,14 +92,26 @@ class Tracker:
         if path not in self.inputs:
             self.inputs.append(path)
 
-    def _actions_for(self, table_key: str) -> list[dict[str, Any]]:
+    def _actions_for(
+        self,
+        table_key: str,
+        *,
+        sub_table_prefix: str | None = None,
+    ) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for rec in self.actions:
-            if rec.table != table_key:
-                continue
-            entry: dict[str, Any] = {"step": rec.step}
-            entry.update(rec.summary)
-            out.append(entry)
+            if rec.table == table_key:
+                entry: dict[str, Any] = {"step": rec.step}
+                entry.update(rec.summary)
+                out.append(entry)
+            elif (
+                sub_table_prefix is not None
+                and rec.table is not None
+                and rec.table.startswith(sub_table_prefix)
+            ):
+                entry = {"step": rec.step, "sheet": rec.table[len(sub_table_prefix) :]}
+                entry.update(rec.summary)
+                out.append(entry)
         return out
 
     def _derive_inputs(self, action_entries: list[dict[str, Any]]) -> list[str]:
@@ -117,21 +130,24 @@ class Tracker:
 
     def write_sidecar(
         self,
-        output_path: Path,
+        output_path: str | Path,
         *,
         table_key: str | None = None,
         inputs: list[str] | None = None,
+        sub_table_prefix: str | None = None,
     ) -> Path:
         """Emit `<output_path>.preprocessing.yaml` next to the data file.
 
         `table_key` defaults to `output_path.name` — the convention used
         by both `Pipeline` (where `Pipeline.name` matches the output
-        basename) and the wrangler-facing `write_concat` helper.
-        Returns the sidecar path.
+        basename) and the wrangler-facing `write_concat` helper. When
+        `sub_table_prefix` is given, sub-pipeline actions whose `table`
+        starts with that prefix are included alongside `table_key`'s own
+        actions. Returns the sidecar path.
         """
         output_path = Path(output_path)
         key = table_key if table_key is not None else output_path.name
-        action_entries = self._actions_for(key)
+        action_entries = self._actions_for(key, sub_table_prefix=sub_table_prefix)
         resolved_inputs = inputs if inputs is not None else self._derive_inputs(action_entries)
         payload: dict[str, Any] = {
             "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -154,9 +170,10 @@ class Tracker:
 
     def write_concat(
         self,
-        output_path: Path,
+        output_path: str | Path,
         *,
         inputs: list[str] | None = None,
+        sub_table_prefix: str | None = None,
         **summary: Any,
     ) -> Path:
         """Record a `concat_and_write` action and emit a sidecar.
@@ -166,6 +183,10 @@ class Tracker:
         their outputs into one combined file. The wrangler calls this
         once after the manual `to_csv`; it tags the action with
         `output_path.name` and writes the sidecar in one shot.
+
+        Passing `sub_table_prefix` (e.g. `f"{output_path.name}:"`) preserves
+        all matching sub-pipeline actions in the emitted sidecar alongside
+        `concat_and_write`.
         """
         output_path = Path(output_path)
         self.record(
@@ -174,7 +195,11 @@ class Tracker:
             destination=output_path.name,
             **summary,
         )
-        return self.write_sidecar(output_path, inputs=inputs)
+        return self.write_sidecar(
+            output_path,
+            inputs=inputs,
+            sub_table_prefix=sub_table_prefix,
+        )
 
 
 @dataclass
@@ -449,6 +474,87 @@ class Pipeline:
                 self.tracker.write_sidecar(step.path, table_key=self.name)
                 break
         return df
+
+    @classmethod
+    def concat_sheets(
+        cls,
+        output_path: str | Path,
+        *,
+        tracker: Tracker,
+        sheets: Iterable[tuple[str, pd.DataFrame]] | Mapping[str, pd.DataFrame],
+        build: Callable[[Pipeline, str], Pipeline],
+        inputs: list[str] | None = None,
+        normalizer: GeneSymbolNormalizer | None = None,
+        ensembl_mapper: EnsemblToSymbolMapper | None = None,
+        gencode_clone_index: GencodeCloneIndex | None = None,
+        sep: str = "\t",
+        post_concat: Callable[[Pipeline], Pipeline] | None = None,
+    ) -> pd.DataFrame:
+        """Run one sub-pipeline per sheet, concatenate, and write output + sidecar."""
+        from processing.preprocessing.steps import WriteCsv
+
+        out_path = Path(output_path)
+        sub_prefix = f"{out_path.name}:"
+        if isinstance(sheets, Mapping):
+            sheet_items = list(cast(Mapping[str, pd.DataFrame], sheets).items())
+        else:
+            sheet_items = list(cast(Iterable[tuple[str, pd.DataFrame]], sheets))
+        if not sheet_items:
+            raise ValueError(
+                f"Pipeline.concat_sheets({out_path.name!r}): sheets must not be empty"
+            )
+
+        if inputs is not None:
+            for inp in inputs:
+                tracker.note_input(inp)
+
+        frames: list[pd.DataFrame] = []
+        sheet_keys: list[str] = []
+        for sheet_key, sheet_df in sheet_items:
+            sub_pipe = cls(
+                f"{sub_prefix}{sheet_key}",
+                tracker=tracker,
+                normalizer=normalizer,
+                ensembl_mapper=ensembl_mapper,
+                gencode_clone_index=gencode_clone_index,
+            ).from_dataframe(sheet_df, label=f"sheet={sheet_key}")
+            sub_pipe = build(sub_pipe, sheet_key)
+            frames.append(sub_pipe.run())
+            sheet_keys.append(sheet_key)
+
+        combined = pd.concat(frames, ignore_index=True)
+
+        if post_concat is not None:
+            post_pipe = cls(
+                out_path.name,
+                tracker=tracker,
+                normalizer=normalizer,
+                ensembl_mapper=ensembl_mapper,
+                gencode_clone_index=gencode_clone_index,
+            ).from_dataframe(combined, label=f"concat({len(frames)} sheets)")
+            post_pipe = post_concat(post_pipe)
+            if not any(isinstance(step, WriteCsv) for step in post_pipe.steps):
+                post_pipe = post_pipe.write_csv(out_path, sep=sep)
+            result = post_pipe.run()
+            tracker.write_sidecar(
+                out_path,
+                table_key=out_path.name,
+                inputs=inputs,
+                sub_table_prefix=sub_prefix,
+            )
+            return result
+
+        mkdir_group_writable(out_path.parent)
+        combined.to_csv(out_path, sep=sep, index=False)
+        chmod_if_owned(out_path, 0o664)
+        tracker.write_concat(
+            out_path,
+            inputs=inputs,
+            sub_table_prefix=sub_prefix,
+            sheets=sheet_keys,
+            rows=len(combined),
+        )
+        return combined
 
 
 def copy_file(src: str | Path, dst: str | Path, *, tracker: Tracker) -> None:

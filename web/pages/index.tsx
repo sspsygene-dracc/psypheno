@@ -1,10 +1,9 @@
 import { useEffect, useState, useRef } from "react";
-import Head from "next/head";
+import Link from "next/link";
 import { useRouter } from "next/router";
 import SearchBar from "@/components/SearchBar";
 import GeneResults from "@/components/GeneResults";
-import Header from "@/components/Header";
-import Footer from "@/components/Footer";
+import PageLayout from "@/components/PageLayout";
 import InfoTooltip from "@/components/InfoTooltip";
 import DatasetRestrictor, {
   type DatasetRestriction,
@@ -17,6 +16,7 @@ import {
   urlSymbol,
 } from "@/state/SearchSuggestion";
 import { BOX, ERROR_TEXT } from "@/lib/palette";
+import styles from "./index.module.css";
 
 // Homepage "What's new" box. Every href must exist on prod (the box is
 // shared across instances), so dev-only pages don't belong here yet.
@@ -46,15 +46,14 @@ const NEWS_ITEMS: NewsItem[] = [
       "click a dot to see its gene and values; tables without an FDR are coloured by p-value.",
   },
 ];
-const NEWS_MORE = {
-  label: "17 datasets added since May: see the dataset changelog →",
-  href: "/dataset-changelog",
+const NEWS_CHANGELOG_CUTOFF = "2026-06-01";
+const NEWS_CHANGELOG_HREF = "/dataset-changelog";
+
+type ChangelogSummaryEntry = {
+  date?: string | null;
+  table_name?: string;
+  is_initial?: number;
 };
-const NEWS_LINK_STYLE = {
-  color: "#2563eb",
-  textDecoration: "underline",
-  fontWeight: 600,
-} as const;
 
 export default function Home() {
   const router = useRouter();
@@ -66,6 +65,9 @@ export default function Home() {
   const [assayTypeLabels, setAssayTypeLabels] = useState<
     Record<string, string>
   >({});
+  const [addedSinceMayCount, setAddedSinceMayCount] = useState<number | null>(
+    null,
+  );
   const hydratedFromQuery = useRef<boolean>(false);
 
   // Dataset restrictor (#191): assay / condition / organism filter shared with
@@ -94,12 +96,34 @@ export default function Home() {
     availableOrganisms.length > 0;
 
   useEffect(() => {
+    let cancelled = false;
     fetch("/api/assay-types")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.assayTypes) setAssayTypeLabels(data.assayTypes);
+        if (!cancelled && data?.assayTypes) setAssayTypeLabels(data.assayTypes);
       })
       .catch(() => {});
+    fetch("/api/dataset-changelog")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data?.entries)) return;
+        const addedTables = new Set<string>();
+        for (const entry of data.entries as ChangelogSummaryEntry[]) {
+          if (
+            entry.is_initial === 1 &&
+            entry.date != null &&
+            entry.date >= NEWS_CHANGELOG_CUTOFF &&
+            entry.table_name
+          ) {
+            addedTables.add(entry.table_name);
+          }
+        }
+        setAddedSinceMayCount(addedTables.size);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Resolve a gene symbol to a SearchSuggestion via the search API
@@ -212,7 +236,7 @@ export default function Home() {
     if (restriction.condition) nextQuery.condition = restriction.condition;
     if (restriction.organism) nextQuery.organism = restriction.organism;
 
-    const curr = router.query as Record<string, any>;
+    const curr: Record<string, string | string[] | undefined> = router.query;
     const keys = new Set([...Object.keys(curr), ...Object.keys(nextQuery)]);
     let changed = false;
     for (const k of keys) {
@@ -250,18 +274,26 @@ export default function Home() {
       setError(null);
       setPairData([]);
       try {
-        const res = await fetch("/api/gene-pair-data", {
-          method: "POST",
-          signal: controller.signal,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            perturbedCentralGeneId: perturbed?.centralGeneId || null,
-            targetCentralGeneId: target?.centralGeneId || null,
-            assay: restriction.assay,
-            condition: restriction.condition,
-            organism: restriction.organism,
-          }),
-        });
+        const params = new URLSearchParams();
+        if (perturbed?.centralGeneId != null) {
+          params.set(
+            "perturbedCentralGeneId",
+            String(perturbed.centralGeneId),
+          );
+        }
+        if (target?.centralGeneId != null) {
+          params.set("targetCentralGeneId", String(target.centralGeneId));
+        }
+        if (restriction.assay) params.set("assay", restriction.assay);
+        if (restriction.condition) {
+          params.set("condition", restriction.condition);
+        }
+        if (restriction.organism) params.set("organism", restriction.organism);
+        const qs = params.toString();
+        const res = await fetch(
+          qs ? `/api/gene-pair-data?${qs}` : "/api/gene-pair-data",
+          { signal: controller.signal },
+        );
         if (!res.ok) throw new Error(`Failed: ${res.status}`);
         const payload = await res.json();
         if (cancelled) return;
@@ -284,9 +316,9 @@ export default function Home() {
           setConditionTypeLabels(payload.conditionTypeLabels);
         if (payload.organismTypeLabels)
           setOrganismTypeLabels(payload.organismTypeLabels);
-      } catch (e: any) {
+      } catch (e: unknown) {
         if (cancelled) return;
-        setError(e?.message || "Failed to load data");
+        setError(e instanceof Error ? e.message : "Failed to load data");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -347,346 +379,222 @@ export default function Home() {
     </>
   );
 
+  const newsMoreLabel =
+    addedSinceMayCount != null && addedSinceMayCount > 0
+      ? `${addedSinceMayCount} ${addedSinceMayCount === 1 ? "dataset" : "datasets"} added since May: see the dataset changelog →`
+      : "See the dataset changelog →";
+
   return (
-    <>
-      <Head>
-        <title>SSPsyGene Datasets</title>
-      </Head>
-      <style>{`
-        @media (max-width: 640px) {
-          .home-pair-grid { grid-template-columns: 1fr !important; }
-          .home-news { display: none !important; }
-        }
-      `}</style>
+    <PageLayout
+      title="SSPsyGene Datasets"
+      maxWidth="none"
+      mainStyle={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        padding: "32px 16px",
+      }}
+    >
+      <div className={styles.hero}>
+        <div className={styles.logoWrap}>
+          <img
+            src="/1763-ssPsyGeneLogo_v2_A.png"
+            alt="SSPsyGene Logo"
+            className={styles.logoImg}
+          />
+        </div>
+        <p className={styles.tagline}>
+          Explore cross-species datasets from the SSPsyGene project
+        </p>
+      </div>
+      {/* News */}
       <div
+        className={`home-news ${styles.homeNews}`}
         style={{
-          minHeight: "100vh",
-          background: "#ffffff",
-          display: "flex",
-          flexDirection: "column",
+          ...BOX.info,
         }}
       >
-        <Header />
-        <main
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            padding: "32px 16px",
-            flex: 1,
-          }}
-        >
-          <div
-            style={{
-              textAlign: "center",
-              color: "#1f2937",
-              marginBottom: 32,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "center",
-                marginBottom: 16,
-              }}
-            >
-              <img
-                src="/1763-ssPsyGeneLogo_v2_A.png"
-                alt="SSPsyGene Logo"
-                style={{
-                  width: "min(240px, 60%)",
-                  height: "auto",
-                  filter: "drop-shadow(0 4px 10px rgba(0,0,0,0.35))",
-                  borderRadius: 12,
-                }}
-              />
-            </div>
-            <p style={{ opacity: 0.85, marginTop: 8 }}>
-              Explore cross-species datasets from the SSPsyGene project
-            </p>
-          </div>
-          {/* News */}
-          <div
-            className="home-news"
-            style={{
-              width: "min(720px, 92%)",
-              boxSizing: "border-box",
-              marginBottom: 16,
-              background: "#eff6ff",
-              border: "1px solid #bfdbfe",
-              borderRadius: 8,
-              padding: "8px 14px",
-              fontSize: 13,
-              color: "#1e40af",
-            }}
-          >
-            <div>
-              <span style={{ fontWeight: 600 }}>New</span>{" "}
-              <span style={{ color: "#6b7280", fontSize: 12 }}>
-                ({NEWS_DATE})
-              </span>
-            </div>
-            <ul style={{ margin: "6px 0 0", paddingLeft: 20 }}>
-              {NEWS_ITEMS.map((item) => (
-                <li key={item.title}>
-                  {item.href ? (
-                    <a href={item.href} style={NEWS_LINK_STYLE}>
-                      {item.title}
-                    </a>
-                  ) : (
-                    <strong>{item.title}</strong>
-                  )}{" "}
-                  — {item.blurb}
-                </li>
-              ))}
-            </ul>
-            <div style={{ marginTop: 6 }}>
-              <a href={NEWS_MORE.href} style={NEWS_LINK_STYLE}>
-                {NEWS_MORE.label}
-              </a>
-            </div>
-          </div>
+        <div>
+          <span style={{ fontWeight: 600 }}>New</span>{" "}
+          <span style={{ color: "#6b7280", fontSize: 12 }}>
+            ({NEWS_DATE})
+          </span>
+        </div>
+        <ul className={styles.newsList}>
+          {NEWS_ITEMS.map((item) => (
+            <li key={item.title}>
+              {item.href ? (
+                <Link href={item.href} className={styles.newsLink}>
+                  {item.title}
+                </Link>
+              ) : (
+                <strong>{item.title}</strong>
+              )}{" "}
+              — {item.blurb}
+            </li>
+          ))}
+        </ul>
+        <div className={styles.newsMore}>
+          <Link href={NEWS_CHANGELOG_HREF} className={styles.newsLink}>
+            {newsMoreLabel}
+          </Link>
+        </div>
+      </div>
 
-          <div
-            className="home-pair-grid"
-            style={{
-              width: "min(720px, 92%)",
-              boxSizing: "border-box",
-              marginTop: 16,
-              background: "#f9fafb",
-              border: "1px solid #e5e7eb",
-              borderRadius: 12,
-              padding: 8,
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: 12,
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  color: "#374151",
-                  padding: "4px 6px 6px",
-                }}
-              >
-                <span>Perturbed gene</span>
-                <InfoTooltip
-                  size={13}
-                  text="The gene that was experimentally manipulated in this dataset's experiment — knocked down (CRISPRi, RNAi/shRNA), upregulated (CRISPRa, overexpression), knocked out (CRISPR-KO), or carried as a mutant allele. Leave blank to skip the perturbation filter. Type CONTROL to match all control genes (e.g. NonTarget1, SafeTarget) across all datasets."
-                />
-              </div>
-              <SearchBar
-                placeholder="Perturbed gene"
-                onSelect={(s) => setPerturbed(s)}
-                value={perturbed}
-                extraBody={{ direction: "perturbed" }}
-              />
-              <ClearButton
-                visible={perturbed != null}
-                onClick={() => setPerturbed(null)}
-                label="Clear perturbed gene"
-              />
-            </div>
-            <div>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  color: "#374151",
-                  padding: "4px 6px 6px",
-                }}
-              >
-                <span>Target gene</span>
-                <InfoTooltip
-                  size={13}
-                  text="The gene whose expression or activity was measured as a readout — i.e. how the genome responded. Leave blank to skip the readout filter. Type CONTROL to match all control genes (e.g. NonTarget1, SafeTarget) across all datasets."
-                />
-              </div>
-              <SearchBar
-                placeholder="Target gene"
-                onSelect={(s) => setTarget(s)}
-                value={target}
-                extraBody={{ direction: "target" }}
-              />
-              <ClearButton
-                visible={target != null}
-                onClick={() => setTarget(null)}
-                label="Clear target gene"
-              />
-            </div>
+      <div className={styles.pairGrid}>
+        <div>
+          <div className={styles.fieldHeader}>
+            <span>Perturbed gene</span>
+            <InfoTooltip
+              size={13}
+              text="The gene that was experimentally manipulated in this dataset's experiment — knocked down (CRISPRi, RNAi/shRNA), upregulated (CRISPRa, overexpression), knocked out (CRISPR-KO), or carried as a mutant allele. Leave blank to skip the perturbation filter. Type CONTROL to match all control genes (e.g. NonTarget1, SafeTarget) across all datasets."
+            />
           </div>
+          <SearchBar
+            placeholder="Perturbed gene"
+            ariaLabel="Perturbed gene"
+            onSelect={(s) => setPerturbed(s)}
+            value={perturbed}
+            extraBody={{ direction: "perturbed" }}
+          />
+          <ClearButton
+            visible={perturbed != null}
+            onClick={() => setPerturbed(null)}
+            label="Clear perturbed gene"
+          />
+        </div>
+        <div>
+          <div className={styles.fieldHeader}>
+            <span>Target gene</span>
+            <InfoTooltip
+              size={13}
+              text="The gene whose expression or activity was measured as a readout — i.e. how the genome responded. Leave blank to skip the readout filter. Type CONTROL to match all control genes (e.g. NonTarget1, SafeTarget) across all datasets."
+            />
+          </div>
+          <SearchBar
+            placeholder="Target gene"
+            ariaLabel="Target gene"
+            onSelect={(s) => setTarget(s)}
+            value={target}
+            extraBody={{ direction: "target" }}
+          />
+          <ClearButton
+            visible={target != null}
+            onClick={() => setTarget(null)}
+            label="Clear target gene"
+          />
+        </div>
+      </div>
 
-          {!showResults && (
-            <div
-              style={{
-                width: "min(720px, 92%)",
-                boxSizing: "border-box",
-                marginTop: 24,
-                color: "#4b5563",
-                fontSize: 15,
-                lineHeight: 1.6,
-              }}
+      {!showResults && (
+        <div className={styles.intro}>
+          <p style={{ margin: 0 }}>
+            <strong>The SSPsyGene knowledge base</strong> brings together
+            neuropsychiatric-genetics data generated by the{" "}
+            <a
+              href="https://sspsygene.ucsc.edu/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.introLink}
             >
-              <p style={{ margin: 0 }}>
-                <strong>The SSPsyGene knowledge base</strong> brings together
-                neuropsychiatric-genetics data generated by the{" "}
-                <a
-                  href="https://sspsygene.ucsc.edu/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: "#2563eb", textDecoration: "none" }}
-                >
-                  SSPsyGene consortium
-                </a>{" "}
-                — differential-expression studies, perturbation screens (CRISPR
-                knockouts, knockdowns, overexpression), and phenotype
-                annotations from human, mouse, and zebrafish models of
-                psychiatric conditions.
-              </p>
-              <p style={{ marginTop: 12, marginBottom: 0 }}>
-                Search for a gene as <strong>perturbed</strong> (the gene that
-                was experimentally manipulated — CRISPRi/CRISPRa, RNAi,
-                knockout, mutant line) or as <strong>target</strong>&nbsp;(the
-                readout whose expression or activity was measured), or fill in
-                both fields to find consortium data on a specific
-                perturbation→readout pair — e.g. &ldquo;what happens to{" "}
-                <em>CNR1</em> when <em>FOXG1</em>{" "}
-                is knocked down?&rdquo;. You can also{" "}
-                <a
-                  href="/full-datasets"
-                  style={{ color: "#2563eb", textDecoration: "none" }}
-                >
-                  view full datasets
-                </a>{" "}
-                or{" "}
-                <a
-                  href="/publications"
-                  style={{ color: "#2563eb", textDecoration: "none" }}
-                >
-                  look through the contributing publications
-                </a>
-                .
-              </p>
-              <p style={{ marginTop: 12, marginBottom: 0 }}>
-                Each dataset&apos;s table shows both nominal p-values from the
-                source paper&apos;s analysis and a multiple-testing-corrected
-                significance column (typically Benjamini–Hochberg FDR-adjusted)
-                — hover any column header to see the exact statistical method
-                and correction used.
-              </p>
-            </div>
-          )}
-          <div style={{ width: "100%" }}>
-            {showResults && (
-              <div style={{ width: "100%" }}>
-                {maybeLoading}
-                {!loading && !error && (
-                  <>
-                    {hasRestrictorOptions && (
-                      <div
-                        style={{
-                          width: "min(1100px, 96%)",
-                          margin: "24px auto 0",
-                          boxSizing: "border-box",
-                          background: "#f9fafb",
-                          border: "1px solid #e5e7eb",
-                          borderRadius: 12,
-                          padding: "10px 14px",
-                          fontSize: 13,
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 8,
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                          }}
-                        >
-                          <span
-                            style={{ fontWeight: 600, color: "#374151" }}
-                          >
-                            Restrict to datasets
-                          </span>
-                          <InfoTooltip
-                            size={13}
-                            text="Limit the results below to datasets matching the selected assay, condition, and/or organism. Options reflect what this gene actually has data for."
-                          />
-                          {hasActiveRestriction && (
-                            <button
-                              type="button"
-                              onClick={() => setRestriction(EMPTY_RESTRICTION)}
-                              style={{
-                                marginLeft: "auto",
-                                padding: "2px 8px",
-                                fontSize: 12,
-                                background: "#fff",
-                                border: "1px solid #d1d5db",
-                                borderRadius: 4,
-                                cursor: "pointer",
-                                color: "#6b7280",
-                              }}
-                            >
-                              Clear restrictions
-                            </button>
-                          )}
-                        </div>
-                        <DatasetRestrictor
-                          availableAssays={availableAssays}
-                          availableConditions={availableConditions}
-                          availableOrganisms={availableOrganisms}
-                          assayTypeLabels={assayTypeLabels}
-                          conditionTypeLabels={conditionTypeLabels}
-                          organismTypeLabels={organismTypeLabels}
-                          value={restriction}
-                          onChange={setRestriction}
-                          idPrefix="home-restrictor"
-                        />
-                      </div>
-                    )}
-                    {hasActiveRestriction && pairData.length === 0 ? (
-                      <div
-                        style={{
-                          width: "min(1100px, 96%)",
-                          margin: "20px auto 0",
-                          boxSizing: "border-box",
-                          padding: "16px 20px",
-                          background: BOX.warning.background,
-                          border: BOX.warning.border,
-                          borderRadius: 8,
-                          color: "#92400e",
-                          fontSize: 14,
-                        }}
-                      >
-                        No datasets match these filters — try expanding.
-                      </div>
-                    ) : (
-                      <GeneResults
-                        geneDisplayName={displayGeneString()}
-                        data={pairData}
-                        assayTypeLabels={assayTypeLabels}
-                        perturbedGene={perturbed}
-                        targetGene={target}
-                        restriction={restriction}
+              SSPsyGene consortium
+            </a>{" "}
+            — differential-expression studies, perturbation screens (CRISPR
+            knockouts, knockdowns, overexpression), and phenotype annotations
+            from human, mouse, and zebrafish models of psychiatric conditions.
+          </p>
+          <p style={{ marginTop: 12, marginBottom: 0 }}>
+            Search for a gene as <strong>perturbed</strong> (the gene that was
+            experimentally manipulated — CRISPRi/CRISPRa, RNAi, knockout, mutant
+            line) or as <strong>target</strong>&nbsp;(the readout whose
+            expression or activity was measured), or fill in both fields to find
+            consortium data on a specific perturbation→readout pair — e.g.
+            &ldquo;what happens to <em>CNR1</em> when <em>FOXG1</em> is knocked
+            down?&rdquo;. You can also{" "}
+            <Link href="/full-datasets" className={styles.introLink}>
+              view full datasets
+            </Link>{" "}
+            or{" "}
+            <Link href="/publications" className={styles.introLink}>
+              look through the contributing publications
+            </Link>
+            .
+          </p>
+          <p style={{ marginTop: 12, marginBottom: 0 }}>
+            Each dataset&apos;s table shows both nominal p-values from the
+            source paper&apos;s analysis and a multiple-testing-corrected
+            significance column (typically Benjamini–Hochberg FDR-adjusted) —
+            hover any column header to see the exact statistical method and
+            correction used.
+          </p>
+        </div>
+      )}
+      <div className={styles.resultsWrap}>
+        {showResults && (
+          <div className={styles.resultsWrap}>
+            {maybeLoading}
+            {!loading && !error && (
+              <>
+                {hasRestrictorOptions && (
+                  <div className={styles.restrictorCard}>
+                    <div className={styles.restrictorHeader}>
+                      <span style={{ fontWeight: 600, color: "#374151" }}>
+                        Restrict to datasets
+                      </span>
+                      <InfoTooltip
+                        size={13}
+                        text="Limit the results below to datasets matching the selected assay, condition, and/or organism. Options reflect what this gene actually has data for."
                       />
-                    )}
-                  </>
+                      {hasActiveRestriction && (
+                        <button
+                          type="button"
+                          onClick={() => setRestriction(EMPTY_RESTRICTION)}
+                          className={styles.clearRestrictionBtn}
+                        >
+                          Clear restrictions
+                        </button>
+                      )}
+                    </div>
+                    <DatasetRestrictor
+                      availableAssays={availableAssays}
+                      availableConditions={availableConditions}
+                      availableOrganisms={availableOrganisms}
+                      assayTypeLabels={assayTypeLabels}
+                      conditionTypeLabels={conditionTypeLabels}
+                      organismTypeLabels={organismTypeLabels}
+                      value={restriction}
+                      onChange={setRestriction}
+                      idPrefix="home-restrictor"
+                    />
+                  </div>
                 )}
-              </div>
+                {hasActiveRestriction && pairData.length === 0 ? (
+                  <div
+                    className={styles.emptyFilterBox}
+                    style={{
+                      background: BOX.warning.background,
+                      border: BOX.warning.border,
+                      color: BOX.warning.color,
+                    }}
+                  >
+                    No datasets match these filters — try expanding.
+                  </div>
+                ) : (
+                  <GeneResults
+                    geneDisplayName={displayGeneString()}
+                    data={pairData}
+                    assayTypeLabels={assayTypeLabels}
+                    perturbedGene={perturbed}
+                    targetGene={target}
+                    restriction={restriction}
+                  />
+                )}
+              </>
             )}
           </div>
-        </main>
-        <Footer />
+        )}
       </div>
-    </>
+    </PageLayout>
   );
 }
 
@@ -700,21 +608,13 @@ function ClearButton({
   label: string;
 }) {
   return (
-    <div style={{ minHeight: 22, padding: "4px 6px 0", textAlign: "right" }}>
+    <div className={styles.clearBtnWrap}>
       {visible && (
         <button
           type="button"
           onClick={onClick}
           aria-label={label}
-          style={{
-            background: "none",
-            border: "none",
-            color: "#2563eb",
-            fontSize: 12,
-            padding: "2px 4px",
-            cursor: "pointer",
-            textDecoration: "underline",
-          }}
+          className={styles.clearBtn}
         >
           Clear
         </button>

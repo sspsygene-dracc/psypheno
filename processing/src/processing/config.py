@@ -1,9 +1,10 @@
-from functools import lru_cache
 import json
 import logging
 import os
+from collections.abc import Mapping
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, TypedDict, List, TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, List, TypedDict, cast
 
 import yaml
 
@@ -37,7 +38,6 @@ class GeneMapConfig:
         self.super_base_dir = super_base_dir
         self.hgnc_file = self.super_base_dir / gene_map_config["hgnc"]
         self.mgi_file = self.super_base_dir / gene_map_config["mgi"]
-        self.zfin_file = self.super_base_dir / gene_map_config["zfin"]
         self.alliance_homology_file = (
             self.super_base_dir / gene_map_config["alliance_homology_file"]
         )
@@ -118,7 +118,7 @@ _KNOWN_DATASET_KEYS = frozenset(
 )
 
 
-def _parse_deploy_to(loaded: dict[str, Any], yaml_path: Path) -> list[str]:
+def _parse_deploy_to(loaded: Mapping[str, Any], yaml_path: Path) -> list[str]:
     """Validate and normalize a dataset's `deployTo` list (#225).
 
     `deployTo` declares which site instances a dataset may appear on. It is

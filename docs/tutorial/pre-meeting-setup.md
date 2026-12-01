@@ -253,7 +253,7 @@ conda install -y -c conda-forge r-base r-poolr r-harmonicmeanp
 ```
 
 (A third package, ACAT, isn't on conda-forge and gets installed from
-GitHub automatically the first time you run `sspsygene load-db` — you
+GitHub automatically the first time you run `sspsygene meta-analysis` — you
 don't need to do anything for that one.)
 
 ### Export the `SSPSYGENE_*` environment variables
@@ -338,18 +338,14 @@ While you're SSH'd in, two more one-time checks on the psygene side.
 
 **a) miniconda location.** `sspsygene deploy` runs `load-db` and
 `preprocess.py` inside a conda env on psygene, and it looks for your
-miniconda install at one of these paths (in order):
-
-1. `$HOME/opt_rocky9/miniconda3/`
-2. `$HOME/miniconda3/`           (the default for the Linux installer)
-3. `$HOME/anaconda3/`
-4. `/opt/conda/`
+miniconda install at standard locations (such as `$HOME/miniconda3/`,
+`$HOME/anaconda3/`, `/opt/conda/`).
 
 Check whether you already have one — the shared `/opt/conda/` may be
 enough, or you may have installed your own previously:
 
 ```bash
-ssh psygene "ls -d ~/miniconda3 ~/anaconda3 ~/opt_rocky9/miniconda3 /opt/conda 2>/dev/null"
+ssh psygene "ls -d ~/miniconda3 ~/anaconda3 /opt/conda 2>/dev/null"
 ```
 
 If that prints one of the paths, you're set (skip to **b**). If it prints

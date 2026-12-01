@@ -1,0 +1,36 @@
+#!/bin/sh
+# Block pushing the local-only stan-graphical-model branch to any remote,
+# then forward buffered stdin to git-secrets when installed.
+
+stdin_data=$(cat)
+
+if [ -z "$stdin_data" ]; then
+    head_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    if [ "$head_branch" = "stan-graphical-model" ]; then
+        echo "ERROR: refusing to push local-only branch 'stan-graphical-model' to any remote." >&2
+        exit 1
+    fi
+else
+    if ! printf '%s\n' "$stdin_data" | while IFS=' ' read -r local_ref _local_sha remote_ref _remote_sha; do
+        [ -z "$local_ref" ] && [ -z "$remote_ref" ] && continue
+        if [ "$local_ref" = "refs/heads/stan-graphical-model" ] || [ "$remote_ref" = "refs/heads/stan-graphical-model" ]; then
+            echo "ERROR: refusing to push local-only branch 'stan-graphical-model' to any remote." >&2
+            exit 1
+        fi
+        if [ "$local_ref" = "HEAD" ]; then
+            head_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+            if [ "$head_branch" = "stan-graphical-model" ]; then
+                echo "ERROR: refusing to push local-only branch 'stan-graphical-model' (via HEAD) to any remote." >&2
+                exit 1
+            fi
+        fi
+    done; then
+        exit 1
+    fi
+
+    if command -v git-secrets >/dev/null 2>&1 || git secrets --help >/dev/null 2>&1; then
+        printf '%s\n' "$stdin_data" | git secrets --pre_push_hook "$@" || exit $?
+    fi
+fi
+
+exit 0

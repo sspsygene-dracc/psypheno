@@ -1,4 +1,5 @@
 import { FEEDBACK_EMAIL, FEEDBACK_MAILTO } from "@/lib/contact";
+import { LINK, TEXT } from "@/lib/palette";
 
 export default function Footer() {
   return (
@@ -9,12 +10,12 @@ export default function Footer() {
         padding: "24px 16px",
         marginTop: "auto",
         textAlign: "center",
-        color: "#6b7280",
+        color: TEXT.muted,
       }}
     >
       <p style={{ margin: 0, fontSize: 14 }}>
         Questions, corrections or feedback:{" "}
-        <a href={FEEDBACK_MAILTO} style={{ color: "#2563eb" }}>
+        <a href={FEEDBACK_MAILTO} style={{ color: LINK.color }}>
           {FEEDBACK_EMAIL}
         </a>
       </p>

@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from processing.shared_inputs import require_shared_input
 from processing.pull_data import _shared_input_relpaths
+from processing.shared_inputs import require_shared_input
 
 
 def test_require_shared_input_passes_through_existing(tmp_path: Path) -> None:

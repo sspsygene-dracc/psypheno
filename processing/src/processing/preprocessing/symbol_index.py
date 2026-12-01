@@ -16,7 +16,6 @@ from typing import Literal
 
 from processing.shared_inputs import require_shared_input
 
-
 Species = Literal["human", "mouse"]
 
 # Stable gene identifiers a source table may carry next to its symbol column.

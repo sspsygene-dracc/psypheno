@@ -48,7 +48,6 @@ STABLE_ID_SPACE = 2**45
 
 _GENE_ID_RE = re.compile(r'gene_id "([^".]+)')
 _GENE_NAME_RE = re.compile(r'gene_name "([^"]+)"')
-_GENE_TYPE_RE = re.compile(r'gene_type "([^"]+)"')
 
 
 def stable_row_id(key: str) -> int:

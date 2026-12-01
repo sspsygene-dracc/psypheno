@@ -1,7 +1,7 @@
 import { SearchSuggestion } from "@/state/SearchSuggestion";
 import { ALL_CONTROLS_SENTINEL_ID } from "@/lib/gene-query";
-import { useEffect, useRef, useState } from "react";
-import { STATUS } from "@/lib/palette";
+import { useEffect, useId, useRef, useState } from "react";
+import { STATUS, TEXT } from "@/lib/palette";
 
 // Module-level LRU keyed by the full request URL. Populated on every
 // successful fetch so that backspaces / re-typing a previously-seen prefix
@@ -34,29 +34,44 @@ export default function SearchBar({
   value,
   apiPath = "/api/search-text",
   extraBody,
+  id,
+  ariaLabel,
+  ariaLabelledBy,
 }: {
   placeholder?: string;
   onSelect: (s: SearchSuggestion | null) => void;
   value?: SearchSuggestion | null;
   apiPath?: string;
   extraBody?: Record<string, unknown> | (() => Record<string, unknown>);
+  id?: string;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
 }) {
-  const [query, setQuery] = useState<string>("");
+  const [prevValue, setPrevValue] = useState(value);
+  const [query, setQuery] = useState<string>(() =>
+    value ? (value.displayLabel ?? value.searchQuery) : "",
+  );
+  const [suppress, setSuppress] = useState<boolean>(() => Boolean(value));
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
   const [open, setOpen] = useState<boolean>(false);
   const [highlightIndex, setHighlightIndex] = useState<number>(-1);
-  const [suppress, setSuppress] = useState<boolean>(false);
+  if (!Object.is(prevValue, value)) {
+    setPrevValue(value);
+    setQuery(value ? (value.displayLabel ?? value.searchQuery) : "");
+    setSuppress(Boolean(value));
+    setOpen(false);
+  }
   const containerRef = useRef<HTMLDivElement | null>(null);
-
-  // Sync internal query with external value prop
+  const extraBodyRef = useRef(extraBody);
   useEffect(() => {
-    if (value) {
-      setSuppress(true);
-      setQuery(value.displayLabel ?? value.searchQuery);
-    } else {
-      setQuery("");
-    }
-  }, [value]);
+    extraBodyRef.current = extraBody;
+  }, [extraBody]);
+  const generatedId = useId();
+  const inputId = id ?? generatedId;
+  const listboxId = `${inputId}-listbox`;
+  const optionId = (idx: number) => `${inputId}-option-${idx}`;
+  const extraKey =
+    typeof extraBody === "function" ? "" : JSON.stringify(extraBody ?? {});
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -73,14 +88,20 @@ export default function SearchBar({
   useEffect(() => {
     if (suppress) return;
     const controller = new AbortController();
+    const applySuggestions = (next: SearchSuggestion[], nextOpen?: boolean) => {
+      setSuggestions(next);
+      setHighlightIndex(-1);
+      if (nextOpen !== undefined) setOpen(nextOpen);
+    };
     const run = async () => {
       const text = query.trim();
       if (!text) {
-        setSuggestions([]);
+        applySuggestions([]);
         return;
       }
+      const currentExtra = extraBodyRef.current;
       const bodyExtra =
-        typeof extraBody === "function" ? extraBody() : extraBody || {};
+        typeof currentExtra === "function" ? currentExtra() : currentExtra || {};
       const params = new URLSearchParams({ text });
       for (const [k, v] of Object.entries(bodyExtra)) {
         if (typeof v === "string") params.set(k, v);
@@ -89,8 +110,7 @@ export default function SearchBar({
 
       const cached = cacheGet(url);
       if (cached !== undefined) {
-        setSuggestions(cached);
-        setOpen(true);
+        applySuggestions(cached, true);
         return;
       }
 
@@ -99,14 +119,24 @@ export default function SearchBar({
           method: "GET",
           signal: controller.signal,
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          applySuggestions([], false);
+          return;
+        }
         const data = await res.json();
         const next = Array.isArray(data.suggestions) ? data.suggestions : [];
         cacheSet(url, next);
-        setSuggestions(next);
-        setOpen(true);
-      } catch (_) {
-        // swallow
+        applySuggestions(next, true);
+      } catch (err) {
+        if (
+          err &&
+          typeof err === "object" &&
+          "name" in err &&
+          (err as { name?: string }).name === "AbortError"
+        ) {
+          return;
+        }
+        applySuggestions([], false);
       }
     };
     // Slightly longer debounce (was 150 ms): a fast typist would otherwise
@@ -117,7 +147,7 @@ export default function SearchBar({
       controller.abort();
       clearTimeout(t);
     };
-  }, [query, suppress]);
+  }, [query, suppress, apiPath, extraKey]);
 
   const onKeyDown: React.KeyboardEventHandler<HTMLInputElement> = (e) => {
     if (e.key === "ArrowDown") {
@@ -181,7 +211,7 @@ export default function SearchBar({
       return (
         <span
           style={{
-            opacity: 0.7,
+            color: TEXT.muted,
             fontSize: 12,
             marginLeft: 10,
           }}
@@ -205,9 +235,23 @@ export default function SearchBar({
     );
   };
 
+  const isListOpen = open && suggestions.length > 0;
+
   return (
     <div ref={containerRef} style={{ width: "100%", position: "relative" }}>
       <input
+        id={inputId}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={isListOpen}
+        aria-controls={isListOpen ? listboxId : undefined}
+        aria-activedescendant={
+          isListOpen && highlightIndex >= 0 && highlightIndex < suggestions.length
+            ? optionId(highlightIndex)
+            : undefined
+        }
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
         value={query}
         onChange={(e) => {
           const next = e.target.value;
@@ -238,7 +282,6 @@ export default function SearchBar({
           padding: "16px 18px",
           borderRadius: 12,
           border: "1px solid #d1d5db",
-          outline: "none",
           fontSize: 16,
           background: "#ffffff",
           color: "#1f2937",
@@ -246,8 +289,11 @@ export default function SearchBar({
           boxSizing: "border-box",
         }}
       />
-      {open && suggestions.length > 0 && (
+      {isListOpen && (
         <div
+          id={listboxId}
+          role="listbox"
+          aria-label="Gene suggestions"
           style={{
             position: "absolute",
             top: "100%",
@@ -265,6 +311,9 @@ export default function SearchBar({
           {suggestions.map((s, idx) => (
             <div
               key={`${s.centralGeneId}-${idx}`}
+              id={optionId(idx)}
+              role="option"
+              aria-selected={idx === highlightIndex}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(s)}
               onMouseEnter={() => setHighlightIndex(idx)}
@@ -304,7 +353,7 @@ export default function SearchBar({
                 {s.centralGeneId === ALL_CONTROLS_SENTINEL_ID ? (
                   <>
                     <span style={{ fontWeight: 600 }}>CONTROL</span>
-                    <span style={{ opacity: 0.7, fontSize: 12, marginLeft: 10 }}>
+                    <span style={{ color: TEXT.muted, fontSize: 12, marginLeft: 10 }}>
                       All control genes ({s.datasetCount} entries)
                     </span>
                   </>
@@ -328,7 +377,7 @@ export default function SearchBar({
                         s.humanSynonyms,
                         s.mouseSynonyms
                       )}
-                    <span style={{ opacity: 0.7, fontSize: 12, marginLeft: 10 }}>
+                    <span style={{ color: TEXT.muted, fontSize: 12, marginLeft: 10 }}>
                       {s.datasetCount} datasets
                     </span>
                   </>

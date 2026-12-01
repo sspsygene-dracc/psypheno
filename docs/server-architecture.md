@@ -4,9 +4,11 @@
 
 The SSPsyGene project runs a website called **Psypheno** that displays
 neuropsychiatric genetics data. Three web server instances run as Node.js
-(Next.js) processes on a single machine called **psygene**
-(`psygene.gi.ucsc.edu`), managed via systemd. A separate machine called
-**hgwdev** is used for building code and loading databases.
+(Next.js) processes on **psygene** (`psygene.gi.ucsc.edu`), managed via systemd,
+where `sspsygene deploy` also runs `git pull`, database builds (`load-db`),
+and `npm ci` + `npm run build`. A separate login host **hgwdev** acts as the
+SSH jump host to `psygene`, shares `/hive`, and is the default `--host` for
+`sspsygene pull-data` / `push-data`.
 
 ## Server Instances
 
@@ -28,13 +30,16 @@ to the corresponding localhost port (with SSL termination).
   `sspsygene subset-db` at promotion time, restricted to the datasets whose
   `deployTo` names that instance. No other instance ever runs `load-db` — see
   **Build once, subset at promotion** below.
-- **Dev (dev)** is the staging instance for **prod**. Public datasets and code
-  changes land on dev first, get verified, then go to prod.
+- **Dev (dev)** is the build and staging instance for **prod**, password-protected
+  via Apache HTTP basic auth (`curl -n` with `~/.netrc`). Public datasets and
+  code changes land on dev first, get verified, and data is promoted **dev → prod**
+  (`promote-dev-to-prod`, which promotes **dev → int** then **dev → prod**).
 - **Internal (int)** is a parallel site for embargoed / pre-publication
-  datasets, password-protected via Apache basic auth. Its dataset set may be
-  disjoint from prod's — embargoed data may never go to prod, and prod's public
-  datasets aren't necessarily on int. int does not promote to prod; both int
-  and prod are promoted *from dev*.
+  datasets, also password-protected via Apache HTTP basic auth (`curl -n` with
+  `~/.netrc`). Its dataset set may differ from prod's — embargoed data stays
+  off prod (and everything on prod is also on int). `int` never promotes to
+  `prod` (nor `prod` to `int`); both `int` and `prod` are promoted *from dev*
+  (`dev → int` and `dev → prod`).
 - **No sudo for data updates.** The web process auto-detects a rebuilt
   SQLite file (inode/mtime check in `web/lib/db.ts`) and re-opens the
   connection on the next query, so a promotion needs no service restart. Code
@@ -120,6 +125,7 @@ unused leftover from an earlier configuration.
       db/sspsygene.db             ← dataset DB (subsetted from dev's)
       db/sspsygene-meta.db        ← combined p-values (copied from dev)
       db/sspsygene-overview.db    ← overview matrix (copied from dev)
+      db/exports/                 ← static download files (tables, metadata, all-tables.zip)
     processing/                   ← Python processing pipeline
     web/                          ← Next.js web application
   sspsygene_website_dev/          ← Dev — the build server; same structure,
@@ -129,21 +135,17 @@ unused leftover from an earlier configuration.
   sspsygene_website_int/          ← Internal (separate copy, same structure)
 ```
 
-There is also a symlink `/cluster/home/jbirgmei/sspsygene_website` →
-`/hive/groups/SSPsyGene/sspsygene_website`. The prod systemd service file uses
-the `/cluster/home/...` path; dev and int reference their `/hive/...` paths
-directly.
-
 ### Systemd service configuration
 
-All three service files live in `/etc/systemd/system/` on psygene:
+All three service files live in `/etc/systemd/system/` on `psygene` (each running
+under the service owner account against its `/hive/groups/SSPsyGene/...` tree):
 
 **sspsygene.service (prod):**
 ```ini
 ExecStart=/usr/bin/npm start -- --port 3110
-WorkingDirectory=/cluster/home/jbirgmei/sspsygene_website/web
-User=jbirgmei
-Environment=SSPSYGENE_DATA_DB=/cluster/home/jbirgmei/sspsygene_website/data/db/sspsygene.db
+WorkingDirectory=/hive/groups/SSPsyGene/sspsygene_website/web
+User=<service-owner>
+Environment=SSPSYGENE_DATA_DB=/hive/groups/SSPsyGene/sspsygene_website/data/db/sspsygene.db
 Environment=NODE_ENV=production
 Restart=always
 ```
@@ -152,7 +154,7 @@ Restart=always
 ```ini
 ExecStart=/usr/bin/npm start -- --port 3112
 WorkingDirectory=/hive/groups/SSPsyGene/sspsygene_website_dev/web
-User=jbirgmei
+User=<service-owner>
 Environment=SSPSYGENE_DATA_DB=/hive/groups/SSPsyGene/sspsygene_website_dev/data/db/sspsygene.db
 Environment=NODE_ENV=production
 Restart=always
@@ -162,7 +164,7 @@ Restart=always
 ```ini
 ExecStart=/usr/bin/npm start -- --port 3111
 WorkingDirectory=/hive/groups/SSPsyGene/sspsygene_website_int/web
-User=jbirgmei
+User=<service-owner>
 Environment=SSPSYGENE_DATA_DB=/hive/groups/SSPsyGene/sspsygene_website_int/data/db/sspsygene.db
 Environment=NODE_ENV=production
 Restart=always
@@ -173,16 +175,16 @@ Restart=always
 ### psygene (`psygene.gi.ucsc.edu`)
 
 - Runs all three Next.js web server processes
-- Apache handles SSL termination and reverse proxying
+- Apache handles SSL termination, reverse proxying, and HTTP basic auth (`dev` and `int`)
 - systemd manages service lifecycle (auto-restarts on crash)
+- Runs remote deploy steps (`git pull`, `sspsygene load-db`, `npm ci`, `npm run build`, process restart) via `ssh -J hgwdev psygene`
 - Restart commands: `sudo systemctl restart sspsygene` / `sspsygene-dev` / `sspsygene-int`
 
 ### hgwdev
 
-- UCSC internal development/build server
-- Used for: `git pull`, `sspsygene load-db`, `npm run build`
+- UCSC internal login/development server (jump host for `psygene`)
 - Has access to `/hive` filesystem (where data directories live)
-- Conda environment `sspsygene` is installed here for running the Python pipeline
+- Default `--host` for `sspsygene pull-data` and `sspsygene push-data`
 
 ## Deployment Flow
 
@@ -214,9 +216,10 @@ promotion** above for the full sequence and the reasoning.
 
 **Code deploys (JS changes, from a developer laptop).** Use
 `sspsygene deploy` — a Click command in `processing/src/processing/deploy.py`
-that handles `git push`, SSH to hgwdev for `git pull` + optional `load-db`
-+ `npm run build` per site, and `kill`ing the Next.js processes on psygene
-so systemd restarts them with the new build. Target subsets with
+that handles `git push`, SSH to `psygene` (proxy-jumped via `-J hgwdev`) for
+`git pull` + optional `load-db` + `npm ci` + `npm run build` per site, and
+`kill`ing the Next.js processes on `psygene` so systemd restarts them with the
+new build. Target subsets with
 `--instances dev,int,prod` (any subset; instances are iterated in
 dev→int→prod order but they're independent deploys, not a promotion chain),
 rebuild data with `--load-db`, re-run wrangler preprocessing with
@@ -225,14 +228,21 @@ rebuild data with `--load-db`, re-run wrangler preprocessing with
 
 ## Environment Variables
 
-Each instance needs these environment variables (set in systemd service files
-on psygene, and passed to `load-db` on hgwdev):
+Each instance uses these environment variables (set in systemd service files
+on `psygene`, and passed by `deploy` / manual `load-db` runs):
 
 | Variable | Purpose |
 |----------|---------|
 | `SSPSYGENE_DATA_DIR` | Root data directory (contains `datasets/`, `homology/`, `db/`) |
 | `SSPSYGENE_CONFIG_JSON` | Path to `processing/src/processing/config.json` |
-| `SSPSYGENE_DATA_DB` | Path to the SQLite database file |
+| `SSPSYGENE_DATA_DB` | Path to the main SQLite database file |
+| `SSPSYGENE_EXPORTS_DIR` | Optional override for static download directory (defaults to `<dirname(SSPSYGENE_DATA_DB)>/exports`) |
+| `SSPSYGENE_META_DB` | Optional override for combined-p-value DB (defaults to `<stem>-meta.db` sibling) |
+| `SSPSYGENE_OVERVIEW_DB` | Optional override for prod-only overview matrix DB (defaults to `<stem>-overview.db` sibling) |
+| `SSPSYGENE_OVERVIEW_ALL_DB` | Optional override for dev's all-destinations matrix preview (defaults to `<stem>-all.db` sibling of `SSPSYGENE_OVERVIEW_DB`) |
+| `SSPSYGENE_R_CACHE_DIR` | Optional override for the R meta-analysis result cache (defaults to `processing/r-cache/`) |
+| `SSPSYGENE_RSCRIPT` | Optional override for the `Rscript` binary (forwarded to `psygene` by `deploy`) |
+| `NEXT_PUBLIC_SSPSYGENE_REGIONS` | Build-time feature flag (`=1`) enabling `/regions` (unset on deployed instances) |
 
 ## History
 

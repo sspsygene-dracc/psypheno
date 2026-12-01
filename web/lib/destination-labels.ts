@@ -9,6 +9,11 @@
  * predicates here means the client only ever imports plain functions.
  */
 
+import sharedSchema from "@/lib/shared-schema.json";
+
+export const DESTINATION_ORDER: readonly string[] = sharedSchema.destinations.order;
+export const REQUIRED_DESTINATION: string = sharedSchema.destinations.required;
+
 /**
  * Whether a dataset should carry the "not on production" badge.
  *

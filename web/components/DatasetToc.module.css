@@ -1,0 +1,66 @@
+.nav {
+  width: 220px;
+  flex-shrink: 0;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 14px 0;
+  position: sticky;
+  top: 16px;
+  max-height: var(--fit-max-height, calc(100vh - 48px));
+  overflow-y: auto;
+  overscroll-behavior: var(--fit-overscroll, contain);
+}
+
+.title {
+  padding: 0 14px 10px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #6b7280;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.groupHeading {
+  padding: 8px 14px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-top: 1px solid #e5e7eb;
+  margin-top: 4px;
+}
+
+.tocButton {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 14px;
+  background: transparent;
+  border-top: none;
+  border-right: none;
+  border-bottom: none;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  font-size: 13px;
+  color: #2563eb;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.tocButtonIndented {
+  padding: 6px 14px 6px 22px;
+}
+
+.tocButton:not(.tocButtonActive):hover {
+  background: #e5e7eb;
+}
+
+.tocButton:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+.tocButtonActive {
+  font-weight: 700;
+}

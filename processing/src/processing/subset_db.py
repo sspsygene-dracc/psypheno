@@ -37,6 +37,7 @@ from processing.build_info import copy_build_info
 from processing.exports import (
     _rmtree_if_exists,
     resolve_exports_dir,
+    restore_exports_dir,
     staging_exports_path,
     swap_exports_dir,
     write_subset_exports,
@@ -44,7 +45,14 @@ from processing.exports import (
 from processing.file_perms import mkdir_group_writable
 from processing.instances import INSTANCE_ORDER
 from processing.new_sqlite3 import NewSqlite3
+from processing.ops.db_swap import (
+    build_context,
+    checkpoint_and_swap,
+    cleanup_staging,
+    staging_path,
+)
 from processing.sql_utils import sanitize_identifier
+from processing.types.link_spec import all_link_table_names
 
 logger = logging.getLogger(__name__)
 
@@ -180,16 +188,12 @@ def _classify_source_tables(
     # Link tables are named "{parent_data_table}__{link_name}" and are declared
     # in data_tables.link_tables; derive them from the declaration rather than
     # from the name, so an odd table name can't masquerade as a link table.
-    link_by_parent: dict[str, list[str]] = {}
-    for parent, raw in conn.execute(
-        "SELECT table_name, link_tables FROM src.data_tables"
-    ):
-        names: list[str] = []
-        for entry in (raw or "").split(","):
-            parts = entry.strip().split(":")
-            if len(parts) >= 3:
-                names.append(sanitize_identifier(parts[1]))
-        link_by_parent[parent] = names
+    link_by_parent: dict[str, list[str]] = {
+        parent: all_link_table_names(raw)
+        for parent, raw in conn.execute(
+            "SELECT table_name, link_tables FROM src.data_tables"
+        )
+    }
 
     declared_links = {n for names in link_by_parent.values() for n in names}
 
@@ -292,7 +296,7 @@ def _rebuild_gene_tables(conn: sqlite3.Connection) -> int:
         f"SELECT {col_list} FROM src.central_gene WHERE id IN "
         f"(SELECT central_gene_id FROM member_usage)"
     ):
-        values = dict(zip(columns, row))
+        values = dict(zip(columns, row, strict=True))
         gene_id = values["id"]
         member_names = sorted(names_by_gene.get(gene_id, set()))
         values["dataset_names"] = ",".join(member_names) or None
@@ -357,173 +361,166 @@ def subset_db(
         )
 
     mkdir_group_writable(destination_db.parent)
-    staging = destination_db.with_name(destination_db.name + ".new")
-    for leftover in (
-        staging,
-        staging.with_name(staging.name + "-wal"),
-        staging.with_name(staging.name + "-shm"),
-    ):
-        leftover.unlink(missing_ok=True)
-
     src_exports = resolve_exports_dir(source, source_exports_dir)
     dst_exports = resolve_exports_dir(destination_db, exports_dir)
     staged_exports = staging_exports_path(dst_exports)
 
-    try:
-        with NewSqlite3(staging, logger) as new_sqlite3:
-            conn = new_sqlite3.conn
-            conn.execute(
-                "ATTACH DATABASE ? AS src",
-                (f"{source.resolve().as_uri()}?mode=ro",),
-            )
-
-            member_tables = _member_tables(conn, destination)
-            if not member_tables:
-                raise SubsetError(
-                    f"no table in {source} is labelled for destination "
-                    f"{destination!r}. Refusing to build an empty DB — check the "
-                    f"`deployTo` lists in data/datasets/*/config.yaml."
-                )
-            all_data_tables = {
-                row[0] for row in conn.execute("SELECT table_name FROM src.data_tables")
-            }
-            member_data, member_links = _classify_source_tables(
-                conn, member_tables, all_data_tables
-            )
-
-            logger.info(
-                "Subsetting %s -> %s for %s: %d of %d data tables, %d link tables",
-                source,
-                destination_db,
-                destination,
-                len(member_data),
-                len(all_data_tables),
-                len(member_links),
-            )
-
-            # Same build as the superset — see build_info's module docstring.
-            copy_build_info(conn, "src")
-
-            for name in _GLOBAL_TABLES:
-                _copy_schema(conn, name)
-                conn.execute(f"INSERT INTO {name} SELECT * FROM src.{name}")
-                _copy_indexes(conn, name)
-
-            # dataset_destinations must land before anything that filters on it.
-            #
-            # Rows are scoped by member *table*, not by destination: a member table
-            # keeps its full deployTo list. Restricting to the requested
-            # destination would make the table mean something different in a subset
-            # than in the superset, and would make the guard's config cross-check
-            # compare ['prod'] against ['dev','int','prod'] on every row. Nothing
-            # leaks — these are only ever rows for tables the destination already
-            # has.
-            _copy_schema(conn, "dataset_destinations")
-            conn.executemany(
-                "INSERT INTO dataset_destinations (dataset, table_name, destination) "
-                "SELECT dataset, table_name, destination FROM src.dataset_destinations "
-                "WHERE table_name = ?",
-                [(name,) for name in sorted(member_tables)],
-            )
-            _copy_indexes(conn, "dataset_destinations")
-
-            for name in ("data_tables", "changelog_entries", "central_gene_usage"):
-                _copy_schema(conn, name)
+    with build_context(destination_db):
+        staging = staging_path(destination_db)
+        try:
+            with NewSqlite3(staging, logger) as new_sqlite3:
+                conn = new_sqlite3.conn
                 conn.execute(
-                    f"INSERT INTO {name} SELECT * FROM src.{name} WHERE table_name IN "
-                    f"(SELECT table_name FROM dataset_destinations)"
+                    "ATTACH DATABASE ? AS src",
+                    (f"{source.resolve().as_uri()}?mode=ro",),
                 )
-                _copy_indexes(conn, name)
 
-            for name in member_data + member_links:
-                safe = sanitize_identifier(name)
-                _copy_schema(conn, safe)
-                conn.execute(f'INSERT INTO "{safe}" SELECT * FROM src."{safe}"')
-                _copy_indexes(conn, safe)
-
-            for name in _RECOMPUTED_TABLES:
-                _copy_schema(conn, name)
-            surviving = _rebuild_gene_tables(conn)
-            for name in _RECOMPUTED_TABLES:
-                _copy_indexes(conn, name)
-
-            for name in _GENE_SCOPED_TABLES:
-                if name in _OPTIONAL_TABLES and not _source_has(conn, name):
-                    logger.info("  source has no %s — skipping (optional)", name)
-                    continue
-                _copy_schema(conn, name)
-                conn.execute(
-                    f"INSERT INTO {name} SELECT * FROM src.{name} "
-                    f"WHERE central_gene_id IN (SELECT id FROM central_gene)"
+                member_tables = _member_tables(conn, destination)
+                if not member_tables:
+                    raise SubsetError(
+                        f"no table in {source} is labelled for destination "
+                        f"{destination!r}. Refusing to build an empty DB — check the "
+                        f"`deployTo` lists in data/datasets/*/config.yaml."
+                    )
+                all_data_tables = {
+                    row[0] for row in conn.execute("SELECT table_name FROM src.data_tables")
+                }
+                member_data, member_links = _classify_source_tables(
+                    conn, member_tables, all_data_tables
                 )
-                _copy_indexes(conn, name)
 
-            for name in _DEPLOY_TO_SCOPED_TABLES:
-                if not _source_has(conn, name):
-                    logger.info("  source has no %s — skipping (optional)", name)
-                    continue
-                _copy_schema(conn, name)
-                conn.execute(
-                    f"INSERT INTO {name} SELECT * FROM src.{name} "
-                    f"WHERE ',' || deploy_to || ',' LIKE '%,' || ? || ',%'",
-                    (destination,),
+                logger.info(
+                    "Subsetting %s -> %s for %s: %d of %d data tables, %d link tables",
+                    source,
+                    destination_db,
+                    destination,
+                    len(member_data),
+                    len(all_data_tables),
+                    len(member_links),
                 )
-                _copy_indexes(conn, name)
 
-            logger.info(
-                "  %d of %d central_gene rows survive",
-                surviving,
-                conn.execute("SELECT count(*) FROM src.central_gene").fetchone()[0],
-            )
+                # Same build as the superset — see build_info's module docstring.
+                copy_build_info(conn, "src")
 
-            conn.execute("DROP TABLE IF EXISTS member_usage")
-            # DETACH before the context manager's PRAGMA optimize, which must not
-            # reach the read-only source.
-            conn.commit()
-            conn.execute("DETACH DATABASE src")
+                for name in _GLOBAL_TABLES:
+                    _copy_schema(conn, name)
+                    conn.execute(f"INSERT INTO {name} SELECT * FROM src.{name}")
+                    _copy_indexes(conn, name)
 
-        # Hardlink allowed per-table exports from dev's exports dir (falling
-        # back to SQLite generation if absent), regenerate filtered manifest /
-        # ensembl_to_symbol / all-tables.zip, and write metadata-only export_files.
-        write_subset_exports(
-            staging,
-            staged_exports,
-            source_exports_dir=src_exports,
-            prev_exports_dir=(
-                dst_exports
-                if dst_exports.is_dir() and not dst_exports.is_symlink()
-                else None
-            ),
-            prev_db_path=destination_db if destination_db.exists() else None,
-        )
+                # dataset_destinations must land before anything that filters on it.
+                #
+                # Rows are scoped by member *table*, not by destination: a member table
+                # keeps its full deployTo list. Restricting to the requested
+                # destination would make the table mean something different in a subset
+                # than in the superset, and would make the guard's config cross-check
+                # compare ['prod'] against ['dev','int','prod'] on every row. Nothing
+                # leaks — these are only ever rows for tables the destination already
+                # has.
+                _copy_schema(conn, "dataset_destinations")
+                conn.executemany(
+                    "INSERT INTO dataset_destinations (dataset, table_name, destination) "
+                    "SELECT dataset, table_name, destination FROM src.dataset_destinations "
+                    "WHERE table_name = ?",
+                    [(name,) for name in sorted(member_tables)],
+                )
+                _copy_indexes(conn, "dataset_destinations")
 
-        if verify:
-            # Import here: destination_guard imports nothing from this module, but
-            # keeping the dependency lazy makes the two independently testable.
-            from processing.destination_guard import verify_destination
+                for name in ("data_tables", "changelog_entries", "central_gene_usage"):
+                    _copy_schema(conn, name)
+                    conn.execute(
+                        f"INSERT INTO {name} SELECT * FROM src.{name} WHERE table_name IN "
+                        f"(SELECT table_name FROM dataset_destinations)"
+                    )
+                    _copy_indexes(conn, name)
 
-            verify_destination(
+                for name in member_data + member_links:
+                    safe = sanitize_identifier(name)
+                    _copy_schema(conn, safe)
+                    conn.execute(f'INSERT INTO "{safe}" SELECT * FROM src."{safe}"')
+                    _copy_indexes(conn, safe)
+
+                for name in _RECOMPUTED_TABLES:
+                    _copy_schema(conn, name)
+                surviving = _rebuild_gene_tables(conn)
+                for name in _RECOMPUTED_TABLES:
+                    _copy_indexes(conn, name)
+
+                for name in _GENE_SCOPED_TABLES:
+                    if name in _OPTIONAL_TABLES and not _source_has(conn, name):
+                        logger.info("  source has no %s — skipping (optional)", name)
+                        continue
+                    _copy_schema(conn, name)
+                    conn.execute(
+                        f"INSERT INTO {name} SELECT * FROM src.{name} "
+                        f"WHERE central_gene_id IN (SELECT id FROM central_gene)"
+                    )
+                    _copy_indexes(conn, name)
+
+                for name in _DEPLOY_TO_SCOPED_TABLES:
+                    if not _source_has(conn, name):
+                        logger.info("  source has no %s — skipping (optional)", name)
+                        continue
+                    _copy_schema(conn, name)
+                    conn.execute(
+                        f"INSERT INTO {name} SELECT * FROM src.{name} "
+                        f"WHERE ',' || deploy_to || ',' LIKE '%,' || ? || ',%'",
+                        (destination,),
+                    )
+                    _copy_indexes(conn, name)
+
+                logger.info(
+                    "  %d of %d central_gene rows survive",
+                    surviving,
+                    conn.execute("SELECT count(*) FROM src.central_gene").fetchone()[0],
+                )
+
+                conn.execute("DROP TABLE IF EXISTS member_usage")
+                # DETACH before the context manager's PRAGMA optimize, which must not
+                # reach the read-only source.
+                conn.commit()
+                conn.execute("DETACH DATABASE src")
+
+            # Hardlink allowed per-table exports from dev's exports dir (falling
+            # back to SQLite generation if absent), regenerate filtered manifest /
+            # ensembl_to_symbol / all-tables.zip, and write metadata-only export_files.
+            write_subset_exports(
                 staging,
-                destination,
-                config_root=config_root,
-                context="subset",
-                exports_dir=staged_exports,
+                staged_exports,
+                source_exports_dir=src_exports,
+                prev_exports_dir=(
+                    dst_exports
+                    if dst_exports.is_dir() and not dst_exports.is_symlink()
+                    else None
+                ),
+                prev_db_path=destination_db if destination_db.exists() else None,
             )
 
-        # Reuses load-db's swap so the chmod-0664-before-rename group-writable
-        # invariant travels with the inode (see .claude/rules).
-        from processing.sq_load import _checkpoint_and_swap
+            if verify:
+                # Import here: destination_guard imports nothing from this module, but
+                # keeping the dependency lazy makes the two independently testable.
+                from processing.destination_guard import verify_destination
 
-        _checkpoint_and_swap(staging, destination_db)
-        swap_exports_dir(staged_exports, dst_exports)
-    except BaseException:
-        for leftover in (
-            staging,
-            staging.with_name(staging.name + "-wal"),
-            staging.with_name(staging.name + "-shm"),
-        ):
-            leftover.unlink(missing_ok=True)
-        _rmtree_if_exists(staged_exports)
-        raise
+                verify_destination(
+                    staging,
+                    destination,
+                    config_root=config_root,
+                    context="subset",
+                    exports_dir=staged_exports,
+                )
+
+            prev_exports = swap_exports_dir(
+                staged_exports, dst_exports, keep_prev=True
+            )
+            try:
+                checkpoint_and_swap(staging, destination_db)
+            except BaseException:
+                restore_exports_dir(dst_exports, prev_exports)
+                raise
+            if prev_exports is not None:
+                _rmtree_if_exists(prev_exports)
+        except BaseException:
+            cleanup_staging(staging)
+            _rmtree_if_exists(staged_exports)
+            raise
 
     logger.info("Subset written to %s", destination_db)

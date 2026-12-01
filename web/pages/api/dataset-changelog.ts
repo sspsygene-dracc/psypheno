@@ -1,17 +1,13 @@
-import { NextApiRequest, NextApiResponse } from "next";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-
-  try {
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    errorLabel: "dataset-changelog",
+  },
+  () => {
     const db = getDb();
 
     const entries = db
@@ -31,7 +27,7 @@ export default async function handler(
                 d.publication_year, d.publication_journal, d.publication_doi
          FROM changelog_entries c
          JOIN data_tables d ON c.table_name = d.table_name
-         ORDER BY c.date DESC, c.table_name ASC`
+         ORDER BY c.date DESC, c.table_name ASC`,
       )
       .all() as Array<{
       date: string | null;
@@ -54,10 +50,6 @@ export default async function handler(
       publication_doi: string | null;
     }>;
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({ entries });
-  } catch (err) {
-    console.error("dataset-changelog handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { entries };
+  },
+);

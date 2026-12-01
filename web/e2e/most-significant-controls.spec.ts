@@ -5,17 +5,6 @@ import { test, expect, type Page } from "@playwright/test";
 // search filter, gene info row expansion, and URL state sync after
 // switching method.
 
-async function firstRankedSymbol(page: Page): Promise<string> {
-  const rankedTable = page.locator("#ranked-genes-table");
-  await expect(rankedTable).toBeVisible();
-  const link = rankedTable
-    .getByRole("link")
-    .filter({ hasNotText: /Methods/ })
-    .first();
-  await expect(link).toBeVisible();
-  return (await link.textContent())?.trim() ?? "";
-}
-
 async function topNRankedSymbols(page: Page, n: number): Promise<string[]> {
   const rankedTable = page.locator("#ranked-genes-table");
   await expect(rankedTable).toBeVisible();
@@ -128,7 +117,9 @@ test("most-significant: gene name filter restricts the visible rows", async ({
     .toEqual(expect.arrayContaining([expect.stringMatching(/^CH/)]));
 });
 
-test("most-significant: regulation Up changes the rankings", async ({ page }) => {
+test("most-significant: regulation Up/Down updates URL and Down changes the rankings", async ({
+  page,
+}) => {
   await page.goto("/most-significant");
   const rankedTable = page.locator("#ranked-genes-table");
   await expect(rankedTable).toBeVisible();
@@ -136,13 +127,22 @@ test("most-significant: regulation Up changes the rankings", async ({ page }) =>
   await expect(
     rankedTable.getByRole("link").filter({ hasNotText: /Methods/ }).first(),
   ).toBeVisible();
-  const before = await firstRankedSymbol(page);
+  const beforeTop5 = await topNRankedSymbols(page, 5);
+  expect(beforeTop5.length).toBeGreaterThan(0);
 
+  // Up-regulated syncs `reg=up` to the URL.
   await page.getByLabel("Up-regulated", { exact: true }).check();
-  // The ranking changes when regulation flips from "All" to "Up".
+  await expect(page).toHaveURL(/[?&]reg=up(&|$)/);
+
+  // Down-regulated syncs `reg=down` and changes the top-5 ranked gene list.
+  await page.getByLabel("Down-regulated", { exact: true }).check();
+  await expect(page).toHaveURL(/[?&]reg=down(&|$)/);
   await expect
-    .poll(() => firstRankedSymbol(page), { timeout: 15_000 })
-    .not.toBe(before);
+    .poll(() => topNRankedSymbols(page, 5), {
+      timeout: 15_000,
+      message: "top-5 ranking did not change after switching to Down-regulated",
+    })
+    .not.toEqual(beforeTop5);
 });
 
 test("most-significant: gene info expand button reveals details", async ({

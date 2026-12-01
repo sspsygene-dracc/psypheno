@@ -20,12 +20,16 @@ effect, rather than letting the strongest test hide the conflict.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
 
 from processing.sql_utils import quote_identifier, sanitize_identifier
+from processing.types.link_spec import parse_link_tables_for_direction
+
+logger = logging.getLogger(__name__)
 
 COLLATE_GROUP = "phenotype"
 TESTS_TABLE = "overview_matrix_phenotype_tests"
@@ -67,6 +71,105 @@ class PhenotypeSource:
     effect_col: str | None = None
     columns: set[str] = field(default_factory=set)
     column_labels: dict[str, str] = field(default_factory=dict)  # wide: DB -> raw
+
+
+def _split_columns(raw: str | None) -> list[str]:
+    out: list[str] = []
+    for part in (raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.append(sanitize_identifier(part))
+        except ValueError:
+            continue
+    return out
+
+
+def build_phenotype_source(
+    conn: sqlite3.Connection,
+    *,
+    table_name: str,
+    study: str,
+    study_label: str,
+    terms_raw: str,
+    link_tables_raw: str | None,
+    phenotype_column: str | None,
+    pvalue_column: str | None,
+    fdr_column: str | None,
+    effect_column: str | None,
+    src_schema: str,
+) -> PhenotypeSource | None:
+    """Describe a phenotype table for the by-readout view; warn on unmapped columns."""
+    from processing.types.table_to_process_config import normalize_column_name
+
+    safe_schema = quote_identifier(src_schema)
+    base_table = sanitize_identifier(table_name)
+    links = parse_link_tables_for_direction(link_tables_raw, "perturbed")
+    if not links:
+        return None
+    try:
+        terms: dict[str, str] = json.loads(terms_raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(terms, dict):
+        return None
+    safe_base_q = quote_identifier(base_table)
+    columns = {
+        row[1]
+        for row in conn.execute(f"PRAGMA {safe_schema}.table_info({safe_base_q})")
+    }
+    p_cols = _split_columns(pvalue_column)
+    fdr_cols = _split_columns(fdr_column)
+    effect_cols = _split_columns(effect_column)
+    p_col = p_cols[0] if p_cols and p_cols[0] in columns else None
+    fdr_col = fdr_cols[0] if fdr_cols and fdr_cols[0] in columns else None
+    effect_col = effect_cols[0] if effect_cols and effect_cols[0] in columns else None
+    safe_pheno_name: str | None = None
+    if phenotype_column:
+        try:
+            safe_pheno_name = sanitize_identifier(phenotype_column)
+        except ValueError:
+            return None
+        if safe_pheno_name not in columns or not p_col:
+            return None
+        declared = set(terms)
+        safe_pheno_q = f'"{safe_pheno_name}"'
+        present = {
+            str(row[0])
+            for row in conn.execute(
+                f"SELECT DISTINCT {safe_pheno_q} "
+                f"FROM {safe_schema}.{safe_base_q} "
+                f"WHERE {safe_pheno_q} IS NOT NULL"
+            )
+        }
+        by_column = terms
+        column_labels: dict[str, str] = {}
+    else:
+        by_column = {normalize_column_name(k): v for k, v in terms.items()}
+        column_labels = {normalize_column_name(k): k for k in terms}
+        declared = set(by_column)
+        present = declared & columns
+    if present - declared:
+        logger.warning(
+            "overview matrix: %s has phenotype columns with no term: %s",
+            table_name,
+            sorted(present - declared),
+        )
+    return PhenotypeSource(
+        table_name=table_name,
+        study=study,
+        study_label=study_label,
+        base_table=base_table,
+        perturbed_link=links[0],
+        term_by_column=by_column,
+        phenotype_column=safe_pheno_name,
+        p_col=p_col,
+        fdr_col=fdr_col,
+        effect_col=effect_col,
+        columns=columns,
+        column_labels=column_labels,
+    )
 
 
 @dataclass
@@ -256,10 +359,15 @@ def materialize_phenotype_collated(
     cells: dict[tuple[str, int], list[int]] = defaultdict(lambda: [0, 0, 0, 0])
     contrib = []
     for (term, gene, study), tests in by_pair.items():
-        best = min(tests, key=lambda t: (t.fdr, t.p))
-        fdrs = [t.fdr for t in tests]
-        significant = min(fdrs) < _ALPHA
-        signs = {t.effect > 0 for t in tests if t.fdr < _ALPHA and t.effect}
+        fdrs = [t.fdr for t in tests if t.fdr is not None]
+        best = min(tests, key=lambda t: (t.fdr if t.fdr is not None else 1.0, t.p))
+        min_fdr = min(fdrs)
+        significant = min_fdr < _ALPHA
+        signs = {
+            t.effect > 0
+            for t in tests
+            if t.fdr is not None and t.fdr < _ALPHA and t.effect
+        }
         cell = cells[(term, gene)]
         cell[1] += 1
         if significant:
@@ -275,7 +383,7 @@ def materialize_phenotype_collated(
                 labels[study],
                 ",".join(sorted({t.source_table for t in tests})),
                 len(tests),
-                min(fdrs),
+                min_fdr,
                 min(t.p for t in tests),
                 None if len(signs) > 1 else best.effect,
                 int(significant),

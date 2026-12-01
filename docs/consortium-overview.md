@@ -42,28 +42,28 @@ studies, and the **collated overview table** described below.
 ## The modalities
 
 Each consortium group tends to specialize in one or a few **modalities** —
-experimental readout types. These are the **columns** of the overview matrix. The
-whiteboard sketch listed seven; the shipped taxonomy has **six** (the standalone
-FISH column was dropped — see below):
+experimental readout types. These are the **columns** (or column sections) of
+the overview matrix. The shipped taxonomy has **seven** modalities (matching
+`modalities:` in `data/datasets/globals.yaml`):
 
 | Modality | What it measures | Maps to `assayTypes` | Always shown |
 |---|---|---|---|
 | **RNA expression** | Bulk / single-cell differential expression | `expression` | — |
-| **Behavioral** | Standardized behavioral assays on KO mice (incl. USV, machine-vision) | `behavior` | ✓ |
+| **Behavioral** | Standardized behavioral assays on KO mice / zebrafish (incl. USV, machine-vision, sleep/wake) | `behavior` | ✓ |
 | **Morphology** | Cell / tissue morphology phenotypes | *(none yet)* | ✓ |
 | **Electrophysiology** | Neuronal physiology / firing properties | *(none yet)* | ✓ |
 | **Perturb-seq** | Pooled CRISPR perturbation + sequencing readouts (DEGs, GRN, cell-proportion, splicing) | `perturbation_deg` + `perturbation` | — |
 | **Perturb-FISH** | Pooled perturbation + spatial FISH readout, across cell types | `spatial` | — |
+| **Protein interactions** | AP-MS protein-protein interactions (bait = perturbed gene, interactor = target) | `ppi` | — |
 
 The canonical machine vocabulary lives in `data/datasets/globals.yaml` under
 two blocks: `assayTypes` (`expression, spatial, behavior, perturbation,
-perturbation_deg, curated, phenotype`) is the per-dataset assay tag, and the
-newer `modalities:` block is the **overview-table column taxonomy** built on top
+perturbation_deg, curated, phenotype, ppi`) is the per-dataset assay tag, and the
+`modalities:` block is the **overview-table column taxonomy** built on top
 of it. The modality list is a **superset** of the assay vocabulary — it renames
 assay keys to user-facing labels and adds **morphology** and
 **electrophysiology**, which have no assay type and no data yet (empty
-`alwaysShow` placeholders). Three deliberate reconciliations, confirmed with the
-maintainer, shape the mapping:
+`alwaysShow` placeholders). Four deliberate reconciliations shape the mapping:
 
 - **No standalone FISH column.** The matrix is perturbation-centric (rows =
   perturbed genes). Pure FISH is `spatial` with only *target*-direction links,
@@ -76,26 +76,34 @@ maintainer, shape the mapping:
   SSPsyGene consortium experiments, so they aren't modality columns.
 - **Generic `perturbation` folds into Perturb-seq.** The non-DEG, non-spatial
   perturbation readouts — GRN edges, cell-proportion shifts, splicing — join the
-  Perturb-seq column so every perturbation table appears somewhere. Net: `spatial`
-  → perturb-FISH, every other perturbation assay → perturb-seq.
+  Perturb-seq column so every perturbation table appears somewhere.
+- **`ppi` has its own modality.** In AP-MS protein-protein interaction tables,
+  the bait is modeled as the `perturbed` gene and the interactor as `target`,
+  so keeping `ppi` separate avoids folding interaction partners into Perturb-seq.
 
 This config-driven taxonomy (leaf #211 of the epic) is the shared axis the rest
 of the overview-table feature queries — see the epic.
 
 ## The collated overview table
 
-The overview table is a **matrix**:
+The overview table is a **matrix** (`/matrix`):
 
-- **rows** = **perturbed genes** (a gene that was knocked out / knocked down in
-  some experiment), and
-- **columns** = **modalities** (the readout types above).
+- **rows** = **perturbed genes** (the 259 SSPsyGene consortium genes in
+  `data/sspsygene_genes.txt` that were experimentally perturbed or studied as
+  baits in a flagged dataset), and
+- **columns** = **modalities** (the readout sections above), rendered in three
+  user-selectable modes (#213):
+  - **Expanded:** each flagged table expands into sub-columns per readout
+    (target genes or phenotypes), forming a `-log10(p)` / signed heatmap;
+  - **Summary:** one collapsed column per dataset showing significant vs.
+    measured readout counts (`n_sig / n_measured`) alongside the strongest hit;
+  - **By readout, across studies:** pools readouts by target gene (RNA
+    expression / Perturb-seq / Perturb-FISH) or ontology term (phenotypes),
+    showing *k* of *n* studies significant and direction agreement.
 
-Each cell answers: *for this gene, in this modality, what do we know?* In the
-first version a cell is a **status glyph** — significant result / data present
-but not significant / assayed but null / no data — and clicking a cell drills
-into the underlying rows (the DEG list, the screen hits) for that gene and
-modality. It is an **overview of the consortium's research results**, not a
-single dataset.
+Clicking any cell opens a popover / drill-down into the underlying measurements
+for that perturbed gene and readout. It is an **overview of the consortium's
+research results**, not a single dataset.
 
 ### Gaps are permanent and expected
 
@@ -113,28 +121,38 @@ first-class state**:
 - Some gaps will fill as more data lands; some never will. That's the intended
   steady state, not a defect.
 
-## Current coverage (as of mid-2026)
+## Current coverage
 
-**The overview matrix is SSPsyGene-only.** A table lands in it only when its
-paper acknowledges an SSPsyGene consortium grant (the `sspsygene_grants` field —
-Brian Lee's grant-number table is the source of truth). That is exactly the set
-carrying `overview_matrix: true`. Most of what exists today is on the RNA /
-perturbation side:
+Inclusion in `/matrix` is driven strictly by `overview_matrix: true` in a
+table's `config.yaml` (not by `sspsygene_grants`). Currently **12 tables across
+9 datasets** are flagged `overview_matrix: true`:
 
-- **Five grant-verified SSPsyGene datasets** are the matrix's source tables:
-  `mouse-perturb-4tf` (R01HG012819), `perturb-fish` (R01MH128366),
-  `hsc-autism-organoid-m5` (RM1MH132651), `dynamic_convergence` (RM1MH132648),
-  and `fernando-2025` (RM1MH132648). `fleck-organoid-grn` is consortium-adjacent
-  but excluded on principle (GRN inference, not a perturbation experiment).
-- **Non-SSPsyGene datasets are not in the matrix.** Earlier we briefly carried a
-  few non-consortium publications (`ding-cortical-tf-crispri`,
-  `polygenic-risk-20`, `zebra-autism`) purely to exercise the UI; they were
-  removed once their papers were checked against the grant table and found to
-  carry no SSPsyGene grant. They remain browsable as normal datasets — they just
-  don't feed the cross-modality matrix.
-- **Behavioral, morphology, and electrophysiology data are not in yet.** The
-  overview table is built data-driven, so rows and filled cells appear
-  automatically as grant-verified consortium datasets in those modalities land.
+- **`prod`-labelled (9 tables across 6 datasets — served on `int` and `prod` via
+  `sspsygene-overview.db`, as well as `dev`):**
+  - `dynamic_convergence` (`Perturbed_Baseline_behavior_pvalues`, `behavior`)
+  - `hsc-autism-organoid-m5` (2 tables: `hsc_asd_organoid_m5_DE_targets_M5_TFs`, `hsc_asd_organoid_m5_DE_results`)
+  - `mouse-perturb-4tf` (2 tables: `mouse_perturb_deg`, `mouse_perturb_clusterprop`)
+  - `perturb-fish` (`perturb_fish_astro`)
+  - `shi_2026` (`shi_2026_deseq2`)
+  - `wang_2026` (2 `ppi` tables: `wang_2026_ppi`, `wang_2026_mut_ppi`)
+- **`dev`/`int`-only (3 additional tables across 3 datasets — served on `dev`'s
+  preview matrix via `sspsygene-overview-all.db`, not on `int`/`prod`):**
+  - `cui_2026` (`cui_2026_deg`, `deployTo: [dev]`)
+  - `pruitt_2026` (`pruitt_2026_zf_behavior`, `behavior`, `deployTo: [dev]`)
+  - `zheng_2026` (`zheng_2026_deg`, `deployTo: [dev, int]`)
+
+Notes on scope and status:
+
+- **`behavior` and `ppi` are now populated**, while **morphology** and
+  **electrophysiology** remain empty `alwaysShow: true` placeholders until
+  datasets in those modalities land.
+- **`fernando-2025`** (multi-gene CNV intervals rather than single-gene
+  perturbations) and **`fleck-organoid-grn`** (GRN inference, not an
+  experimental perturbation) are **not** flagged `overview_matrix: true`, though
+  they remain browsable everywhere else on the site.
+- Non-flagged datasets (`ding-cortical-tf-crispri`, `polygenic-risk-20`,
+  `zebra-autism`, etc.) likewise remain browsable as normal datasets without
+  feeding the overview matrix.
 
 ## Paper context
 
@@ -155,6 +173,6 @@ and decide where to take the integrated analysis from there.
 - **Cross-dataset assembly pattern**: `web/pages/api/gene-pair-data.ts` already
   loops all `data_tables` and groups by `assay`; the overview-matrix API is a
   many-gene generalization of it.
-- **Per-(gene, table) significance predicate**: `web/pages/api/significant-rows.ts`
-  and the meta-analysis `collect_pvalues_for_tables`
-  (`processing/src/processing/combined_pvalues/`).
+- **Per-dataset significant rows & meta-analysis**:
+  `web/pages/api/dataset-significant-rows.ts` and the meta-analysis
+  `collect_pvalues_for_tables` (`processing/src/processing/combined_pvalues/`).

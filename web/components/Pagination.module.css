@@ -1,0 +1,131 @@
+.root {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+}
+
+.bar {
+  padding: 10px 14px;
+  border-top: 1px solid #e5e7eb;
+  background: #f9fafb;
+}
+
+.summary {
+  color: #4b5563;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pages {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.navButton,
+.pageButton {
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  color: #1f2937;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+.navButton {
+  padding: 4px 10px;
+}
+
+.pageButton {
+  padding: 4px 8px;
+  min-width: 30px;
+}
+
+.navButton:hover:not(:disabled),
+.pageButton:hover:not(:disabled):not(.pageButtonActive) {
+  background: #f3f4f6;
+}
+
+.navButton:focus-visible,
+.pageButton:focus-visible,
+.pageSizeSelect:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.navButton:disabled,
+.pageButton:disabled {
+  background: #f9fafb;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+.pageButtonActive {
+  background: #e5e7eb;
+  font-weight: 700;
+  cursor: default;
+}
+
+.ellipsis {
+  color: #6b7280;
+  padding: 0 2px;
+  font-size: 13px;
+  user-select: none;
+}
+
+.pageSize {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pageSizeLabel {
+  color: #6b7280;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.pageSizeSelect {
+  padding: 4px 8px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  color: #1f2937;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.pageSizeSelect:disabled {
+  background: #f9fafb;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .root {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .controls,
+  .pageSize {
+    justify-content: center;
+  }
+
+  .summary {
+    text-align: center;
+    white-space: normal;
+  }
+}

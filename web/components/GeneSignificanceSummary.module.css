@@ -1,0 +1,134 @@
+.summary {
+  margin-top: 16px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.toggleButton {
+  width: 100%;
+  padding: 10px 14px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.toggleHint {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.content {
+  padding: 0 14px 14px;
+}
+
+.breakdownHeading {
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b7280;
+  margin-bottom: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.table {
+  border-collapse: collapse;
+  font-size: 13px;
+  width: 100%;
+  table-layout: auto;
+}
+
+.th,
+.td {
+  padding: 4px 10px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.th {
+  font-weight: 600;
+  text-align: left;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.wrapCell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.numCell {
+  text-align: right;
+}
+
+.colDataset {
+  max-width: 280px;
+}
+
+.colAssay {
+  max-width: 160px;
+}
+
+.table tbody tr:nth-child(even) {
+  background: #eef2f7;
+}
+
+.table tbody tr:nth-child(odd) {
+  background: #ffffff;
+}
+
+@media (max-width: 700px) {
+  .colDataset {
+    max-width: 160px;
+  }
+
+  .colAssay {
+    max-width: 100px;
+  }
+}
+
+/* Narrow viewports: reflow the breakdown table into one card per
+   dataset so long names stop word-wrapping a character at a time. */
+@media (max-width: 640px) {
+  .table {
+    display: block;
+  }
+
+  .table thead {
+    display: none;
+  }
+
+  .table tbody {
+    display: block;
+  }
+
+  .table tbody tr {
+    display: block;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    padding: 2px 0;
+  }
+
+  .table tbody td {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    text-align: right;
+    max-width: none;
+  }
+
+  .table tbody td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: #6b7280;
+    text-align: left;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+}

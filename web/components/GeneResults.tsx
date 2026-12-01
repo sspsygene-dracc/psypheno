@@ -1,21 +1,18 @@
 import { TableResult } from "@/lib/table_result";
-import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import DataTable, { type SortMode } from "@/components/DataTable";
 import DatasetDescription from "@/components/DatasetDescription";
-import DatasetToc from "@/components/DatasetToc";
-import GeneInfoBox, { type LlmResult } from "@/components/GeneInfoBox";
+import DatasetToc, { useAssayGroups } from "@/components/DatasetToc";
+import GeneSidePanel, { type GeneInfoData } from "@/components/GeneSidePanel";
 import InfoTooltip from "@/components/InfoTooltip";
-import OrthologNote from "@/components/OrthologNote";
-import type { OrthologNotes } from "@/lib/orthologs";
+import Pagination from "@/components/Pagination";
 import DestinationBadge from "@/components/DestinationBadge";
 import PillLegend from "@/components/PillLegend";
-import GeneSignificanceSummary, {
-  type CombinedPvalues,
-  type ContributingTable,
-} from "@/components/GeneSignificanceSummary";
-import { BOX, ROLE, ROLE_PANEL, TAG } from "@/lib/palette";
+import { BOX, LINK, TAG, TEXT } from "@/lib/palette";
+import { datasetHref, formatTableName } from "@/lib/dataset-format";
+import { useMediaQuery } from "@/lib/use-media-query";
 
 // Lazy-load the volcano so recharts (~80 kB gz) stays out of the home /
 // gene-pair bundle until a result row that has effect+pvalue columns is
@@ -30,18 +27,6 @@ import { formatAuthors } from "@/lib/format-authors";
 import type { SearchSuggestion } from "@/state/SearchSuggestion";
 import type { DatasetRestriction } from "@/components/DatasetRestrictor";
 
-const formatTableName = (section: TableResult) =>
-  section.mediumLabel ??
-  section.tableName
-    .replace(/_/g, " ")
-    .replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1));
-
-type AssayGroup = {
-  assayKey: string;
-  label: string;
-  sections: TableResult[];
-};
-
 type TablePageState = {
   page: number;
   rows: Record<string, unknown>[];
@@ -54,14 +39,6 @@ type TablePageState = {
 type TableSortState = {
   sortBy: string | null;
   sortMode: SortMode;
-};
-
-type GeneInfoData = {
-  geneDescription: string | null;
-  llmResult: LlmResult | null;
-  combinedPvalues: CombinedPvalues | null;
-  contributingTables: ContributingTable[];
-  orthologNotes: OrthologNotes | null;
 };
 
 export default function GeneResults({
@@ -91,23 +68,23 @@ export default function GeneResults({
 
   useEffect(() => {
     let cancelled = false;
+    setPerturbedInfo(null);
     // The "all controls" sentinel isn't a real gene — skip the
     // combined-pvalues lookup; per-gene aggregates are meaningless for
     // a synthetic gene set.
     if (perturbedCentralGeneId == null || perturbedCentralGeneId < 0) {
-      setPerturbedInfo(null);
       return;
     }
-    fetch("/api/combined-pvalues", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        centralGeneId: perturbedCentralGeneId,
-        direction: "perturbed",
-        assayFilter: rAssay,
-        conditionFilter: rCondition,
-        organismFilter: rOrganism,
-      }),
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      centralGeneId: String(perturbedCentralGeneId),
+      direction: "perturbed",
+    });
+    if (rAssay != null) params.set("assayFilter", rAssay);
+    if (rCondition != null) params.set("conditionFilter", rCondition);
+    if (rOrganism != null) params.set("organismFilter", rOrganism);
+    fetch(`/api/combined-pvalues?${params}`, {
+      signal: controller.signal,
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -123,25 +100,26 @@ export default function GeneResults({
       .catch(() => {});
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [perturbedCentralGeneId, rAssay, rCondition, rOrganism]);
 
   useEffect(() => {
     let cancelled = false;
+    setTargetInfo(null);
     if (targetCentralGeneId == null || targetCentralGeneId < 0) {
-      setTargetInfo(null);
       return;
     }
-    fetch("/api/combined-pvalues", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        centralGeneId: targetCentralGeneId,
-        direction: "target",
-        assayFilter: rAssay,
-        conditionFilter: rCondition,
-        organismFilter: rOrganism,
-      }),
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      centralGeneId: String(targetCentralGeneId),
+      direction: "target",
+    });
+    if (rAssay != null) params.set("assayFilter", rAssay);
+    if (rCondition != null) params.set("conditionFilter", rCondition);
+    if (rOrganism != null) params.set("organismFilter", rOrganism);
+    fetch(`/api/combined-pvalues?${params}`, {
+      signal: controller.signal,
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -157,6 +135,7 @@ export default function GeneResults({
       .catch(() => {});
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [targetCentralGeneId, rAssay, rCondition, rOrganism]);
   const [expandedDistributions, setExpandedDistributions] = useState<
@@ -169,7 +148,7 @@ export default function GeneResults({
       else next.add(tableName);
       return next;
     });
-  const [showToc, setShowToc] = useState(false);
+  const showToc = useMediaQuery("(min-width: 900px)");
   const [tablePageOverrides, setTablePageOverrides] = useState<
     Record<string, TablePageState>
   >({});
@@ -179,26 +158,21 @@ export default function GeneResults({
   const abortControllers = useRef<Record<string, AbortController>>({});
 
   useEffect(() => {
-    const mql = window.matchMedia("(min-width: 900px)");
-    setShowToc(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setShowToc(e.matches);
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
+    return () => {
+      Object.values(abortControllers.current).forEach((c) => c.abort());
+    };
   }, []);
 
-  // Reset pagination overrides and seed default volcano expansion + sort
-  // state when data changes (new gene selected).
-  //   #90: expand volcano plots by default.
-  //   #86: mark each table's initial sort to match what the API pre-sorted by
-  //   (FDR or pvalue ascending). Cosmetic — doesn't trigger a re-fetch.
+  // Reset pagination overrides, collapse volcano plots (lazy-loaded on click),
+  // and seed initial sort state when data changes (new gene selected).
+  // Mark each table's initial sort to match what the API pre-sorted by
+  // (FDR or pvalue ascending). Cosmetic — doesn't trigger a re-fetch.
   useEffect(() => {
     Object.values(abortControllers.current).forEach((c) => c.abort());
     abortControllers.current = {};
     setTablePageOverrides({});
 
-    setExpandedDistributions(
-      new Set(data.filter((s) => s.effectColumn).map((s) => s.tableName)),
-    );
+    setExpandedDistributions(new Set());
 
     const initialSorts: Record<string, TableSortState> = {};
     for (const s of data) {
@@ -250,22 +224,23 @@ export default function GeneResults({
     }));
 
     try {
-      const body: Record<string, unknown> = {
+      const params = new URLSearchParams({
         tableName,
-        page,
-        perturbedCentralGeneId,
-        targetCentralGeneId,
-      };
+        page: String(page),
+      });
+      if (perturbedCentralGeneId != null) {
+        params.set("perturbedCentralGeneId", String(perturbedCentralGeneId));
+      }
+      if (targetCentralGeneId != null) {
+        params.set("targetCentralGeneId", String(targetCentralGeneId));
+      }
       // Add sort params if present
       if (sortBy && sortMode && sortMode !== "none") {
-        body.sortBy = sortBy;
-        body.sortMode = sortMode;
+        params.set("sortBy", sortBy);
+        params.set("sortMode", sortMode);
       }
 
-      const res = await fetch("/api/gene-table-page", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+      const res = await fetch(`/api/gene-table-page?${params}`, {
         signal: controller.signal,
       });
       if (!res.ok) throw new Error(`Failed: ${res.status}`);
@@ -283,16 +258,38 @@ export default function GeneResults({
         },
       }));
 
-    } catch (e: any) {
-      if (e.name === "AbortError") return;
-      setTablePageOverrides((prev) => ({
-        ...prev,
-        [tableName]: {
-          ...prev[tableName]!,
-          loading: false,
-          error: e?.message || "Failed to load page",
-        },
-      }));
+    } catch (e: unknown) {
+      if (
+        e &&
+        typeof e === "object" &&
+        "name" in e &&
+        e.name === "AbortError"
+      ) {
+        return;
+      }
+      const message =
+        e instanceof Error
+          ? e.message
+          : e &&
+              typeof e === "object" &&
+              "message" in e &&
+              typeof e.message === "string"
+            ? e.message
+            : "Failed to load page";
+      setTablePageOverrides((prev) => {
+        const existing = prev[tableName];
+        return {
+          ...prev,
+          [tableName]: {
+            page: existing?.page ?? page,
+            rows: existing?.rows ?? fallbackRows,
+            totalRows: existing?.totalRows ?? fallbackTotalRows,
+            totalPages: existing?.totalPages ?? fallbackTotalPages,
+            loading: false,
+            error: message || "Failed to load page",
+          },
+        };
+      });
     }
   };
 
@@ -319,154 +316,13 @@ export default function GeneResults({
     }
   };
 
-  const groups: AssayGroup[] = useMemo(() => {
-    const groupMap = new Map<string, TableResult[]>();
-    for (const section of data) {
-      const key = section.assay?.[0] || "_other";
-      if (!groupMap.has(key)) groupMap.set(key, []);
-      groupMap.get(key)!.push(section);
-    }
-
-    // Build groups with labels
-    const ordered: AssayGroup[] = [];
-    for (const [k, sections] of groupMap) {
-      ordered.push({
-        assayKey: k,
-        label: k === "_other" ? "Other" : (assayTypeLabels[k] ?? k),
-        sections,
-      });
-    }
-
-    // Sort groups alphabetically by label, keeping "_other" last
-    ordered.sort((a, b) => {
-      if (a.assayKey === "_other") return 1;
-      if (b.assayKey === "_other") return -1;
-      return a.label.localeCompare(b.label);
-    });
-
-    // Sort sections within each group alphabetically by display name
-    for (const group of ordered) {
-      group.sections.sort((a, b) =>
-        formatTableName(a).localeCompare(formatTableName(b)),
-      );
-    }
-
-    return ordered;
-  }, [data, assayTypeLabels]);
+  const groups = useAssayGroups(data, assayTypeLabels);
 
   if (!geneDisplayName) {
     return null;
   }
 
   const hasMultipleGroups = groups.length > 1;
-
-  const renderPageNumbers = (
-    currentPage: number,
-    totalPages: number,
-    tableName: string,
-    isLoading: boolean,
-  ): ReactNode => {
-    const items: ReactNode[] = [];
-    if (totalPages <= 1) return null;
-
-    const currentSort = tableSortStates[tableName];
-
-    const addBtn = (
-      label: string | number,
-      targetPage: number,
-      key: string,
-    ) => {
-      const isActive = targetPage === currentPage;
-      const isDisabled = isLoading || targetPage < 1 || targetPage > totalPages;
-      items.push(
-        <button
-          key={key}
-          onClick={() =>
-            !isDisabled &&
-            !isActive &&
-            fetchTablePage(
-              tableName,
-              targetPage,
-              currentSort?.sortBy,
-              currentSort?.sortMode,
-            )
-          }
-          disabled={isDisabled}
-          aria-current={isActive ? "page" : undefined}
-          style={{
-            padding: "4px 8px",
-            minWidth: 30,
-            background: isActive
-              ? "#e5e7eb"
-              : isDisabled
-                ? "#f9fafb"
-                : "#ffffff",
-            border: "1px solid #d1d5db",
-            color: "#1f2937",
-            borderRadius: 6,
-            cursor: isDisabled || isActive ? "default" : "pointer",
-            fontWeight: isActive ? 700 : 500,
-            fontSize: 13,
-          }}
-        >
-          {label}
-        </button>,
-      );
-    };
-
-    addBtn(1, 1, "pg-1");
-    if (totalPages >= 2) addBtn(2, 2, "pg-2");
-
-    const surround: number[] = [];
-    for (let p = currentPage - 2; p <= currentPage + 2; p++) {
-      if (p >= 1 && p <= totalPages && p !== 1 && p !== 2 && p !== totalPages) {
-        surround.push(p);
-      }
-    }
-
-    if (surround.length > 0 && Math.min(...surround) > 3) {
-      items.push(
-        <span
-          key="pg-ell-1"
-          style={{ color: "#6b7280", padding: "0 2px", fontSize: 13 }}
-        >
-          ...
-        </span>,
-      );
-    }
-
-    surround.forEach((pnum) => addBtn(pnum, pnum, `pg-${pnum}`));
-
-    if (surround.length > 0 && Math.max(...surround) < totalPages - 1) {
-      items.push(
-        <span
-          key="pg-ell-2"
-          style={{ color: "#6b7280", padding: "0 2px", fontSize: 13 }}
-        >
-          ...
-        </span>,
-      );
-    }
-
-    if (totalPages > 2) addBtn(totalPages, totalPages, "pg-last");
-
-    return (
-      <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-        {items}
-      </div>
-    );
-  };
-
-  const btnStyle = (disabled: boolean) => ({
-    padding: "4px 10px",
-    background: disabled ? "#f9fafb" : "#ffffff",
-    border: "1px solid #d1d5db",
-    color: disabled ? "#9ca3af" : "#1f2937",
-    borderRadius: 6,
-    cursor: disabled ? "not-allowed" : ("pointer" as const),
-    fontSize: 13,
-    fontWeight: 500 as const,
-  });
 
   return (
     <div
@@ -481,11 +337,7 @@ export default function GeneResults({
     >
       {showToc && data.length > 0 && (
         <DatasetToc
-          groups={groups.map((g) => ({
-            assayKey: g.assayKey,
-            label: g.label,
-            items: g.sections,
-          }))}
+          groups={groups}
           anchorPrefix="table-"
           style={{ marginTop: 50 }}
         />
@@ -525,7 +377,7 @@ export default function GeneResults({
           />
         )}
         {data.length === 0 && (
-          <div style={{ opacity: 0.8 }}>No results found in any dataset.</div>
+          <div style={{ color: TEXT.secondary }}>No results found in any dataset.</div>
         )}
         {groups.map((group) => (
           <div key={group.assayKey}>
@@ -558,12 +410,12 @@ export default function GeneResults({
                   {group.label}
                 </span>
                 <span style={{ fontSize: 13, color: "#6b7280" }}>
-                  {group.sections.length} dataset
-                  {group.sections.length !== 1 ? "s" : ""}
+                  {group.items.length} dataset
+                  {group.items.length !== 1 ? "s" : ""}
                 </span>
               </div>
             )}
-            {group.sections.map((section) => {
+            {group.items.map((section) => {
               const override = tablePageOverrides[section.tableName];
               const effectiveRows = override ? override.rows : section.rows;
               const effectiveTotalRows = override
@@ -604,7 +456,7 @@ export default function GeneResults({
                     }}
                   >
                     <div style={{ minWidth: 0, flex: "1 1 240px" }}>
-                      {formatTableName(section)}
+                      {formatTableName(section.tableName, section.mediumLabel)}
                       {section.source && (
                         <InfoTooltip
                           text={`Source: ${section.source}`}
@@ -655,13 +507,15 @@ export default function GeneResults({
                         YAML
                       </a>
                       <Link
-                        href={`/full-datasets?open=${encodeURIComponent(
-                          section.shortLabel
-                            ? section.shortLabel.replace(/\s+/g, "_")
-                            : section.tableName,
-                        )}`}
+                        href={datasetHref(
+                          {
+                            table_name: section.tableName,
+                            short_label: section.shortLabel,
+                          },
+                          "open",
+                        )}
                         style={{
-                          color: "#2563eb",
+                          color: LINK.color,
                           textDecoration: "none",
                           whiteSpace: "nowrap",
                         }}
@@ -714,7 +568,7 @@ export default function GeneResults({
                             target="_blank"
                             rel="noopener noreferrer"
                             style={{
-                              color: "#2563eb",
+                              color: LINK.color,
                               textDecoration: "underline",
                             }}
                           >
@@ -786,89 +640,29 @@ export default function GeneResults({
                       Failed to load page. {pageError}
                     </div>
                   )}
-                  {(() => {
-                    if (effectiveRows.length === 0 && !hasPagination) return null;
-
-                    let summaryText: string;
-                    if (hasPagination) {
-                      const rangeStart = (effectivePage - 1) * ROW_LIMIT + 1;
-                      const rangeEnd = rangeStart + effectiveRows.length - 1;
-                      summaryText = `Showing rows ${rangeStart.toLocaleString()}\u2013${rangeEnd.toLocaleString()} of ${effectiveTotalRows.toLocaleString()}`;
-                    } else {
-                      summaryText = `Showing all ${effectiveRows.length}`;
-                    }
-
-                    return (
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          padding: "10px 14px",
-                          borderTop: "1px solid #e5e7eb",
-                          background: "#f9fafb",
-                          flexWrap: "wrap",
-                          gap: 8,
-                        }}
-                      >
-                        <div style={{ opacity: 0.8, fontSize: 13 }}>
-                          {summaryText}
-                        </div>
-                        {hasPagination && (
-                          <div
-                            style={{
-                              display: "flex",
-                              gap: 6,
-                              alignItems: "center",
-                            }}
-                          >
-                            <button
-                              disabled={effectivePage <= 1 || isPageLoading}
-                              onClick={() =>
-                                fetchTablePage(
-                                  section.tableName,
-                                  effectivePage - 1,
-                                  currentSort?.sortBy,
-                                  currentSort?.sortMode,
-                                )
-                              }
-                              style={btnStyle(
-                                effectivePage <= 1 || isPageLoading,
-                              )}
-                            >
-                              Prev
-                            </button>
-                            {renderPageNumbers(
-                              effectivePage,
-                              effectiveTotalPages,
-                              section.tableName,
-                              isPageLoading,
-                            )}
-                            <button
-                              disabled={
-                                effectivePage >= effectiveTotalPages ||
-                                isPageLoading
-                              }
-                              onClick={() =>
-                                fetchTablePage(
-                                  section.tableName,
-                                  effectivePage + 1,
-                                  currentSort?.sortBy,
-                                  currentSort?.sortMode,
-                                )
-                              }
-                              style={btnStyle(
-                                effectivePage >= effectiveTotalPages ||
-                                  isPageLoading,
-                              )}
-                            >
-                              Next
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
+                  {(effectiveRows.length > 0 || hasPagination) && (
+                    <Pagination
+                      variant="bar"
+                      ariaLabel={`Pagination for ${formatTableName(section.tableName, section.mediumLabel)}`}
+                      page={effectivePage}
+                      totalPages={effectiveTotalPages}
+                      loading={isPageLoading}
+                      showWhenSinglePage
+                      summary={
+                        hasPagination
+                          ? `Showing rows ${((effectivePage - 1) * ROW_LIMIT + 1).toLocaleString()}\u2013${((effectivePage - 1) * ROW_LIMIT + effectiveRows.length).toLocaleString()} of ${effectiveTotalRows.toLocaleString()}`
+                          : `Showing all ${effectiveRows.length}`
+                      }
+                      onPageChange={(targetPage) =>
+                        fetchTablePage(
+                          section.tableName,
+                          targetPage,
+                          currentSort?.sortBy,
+                          currentSort?.sortMode,
+                        )
+                      }
+                    />
+                  )}
                   {section.effectColumn && (
                     <div
                       style={{
@@ -878,6 +672,9 @@ export default function GeneResults({
                     >
                       <button
                         type="button"
+                        aria-expanded={expandedDistributions.has(
+                          section.tableName,
+                        )}
                         onClick={() => toggleDistribution(section.tableName)}
                         style={{
                           width: "100%",
@@ -890,7 +687,7 @@ export default function GeneResults({
                           alignItems: "center",
                           fontSize: 13,
                           fontWeight: 600,
-                          color: "#1e40af",
+                          color: BOX.info.color,
                         }}
                       >
                         <span>
@@ -927,82 +724,6 @@ export default function GeneResults({
           </div>
         ))}
       </div>
-    </div>
-  );
-}
-
-function GeneSidePanel({
-  label,
-  geneSymbol,
-  info,
-  assayTypeLabels,
-  tone,
-}: {
-  label: "Perturbed" | "Target";
-  geneSymbol: string;
-  info: GeneInfoData | null;
-  assayTypeLabels: Record<string, string>;
-  tone: "perturbed" | "target";
-}) {
-  // Neutral panels: red / blue mean direction of effect, never gene role.
-  // The role is a pill in the same style /regions uses for it.
-  const role = tone === "perturbed" ? ROLE.perturbed : ROLE.measured;
-  return (
-    <div
-      style={{
-        marginBottom: 16,
-        padding: "12px 14px",
-        border: `1px solid ${ROLE_PANEL.border}`,
-        background: ROLE_PANEL.background,
-        borderRadius: 8,
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          fontSize: 13,
-          fontWeight: 600,
-          color: "#1f2937",
-          marginBottom: 8,
-          textTransform: "uppercase",
-          letterSpacing: "0.04em",
-        }}
-      >
-        <span
-          title={`Gene role: ${
-            tone === "perturbed"
-              ? "the gene a dataset knocked out / down, activated or mutated"
-              : "the gene measured as a readout"
-          }`}
-          style={{
-            ...role,
-            borderRadius: 9999,
-            padding: "0 8px",
-            fontSize: 11,
-            lineHeight: 1.6,
-          }}
-        >
-          {label}
-        </span>
-        <span>gene: {geneSymbol}</span>
-      </div>
-      <OrthologNote
-        notes={info?.orthologNotes}
-        direction={tone === "perturbed" ? "perturbed" : "target"}
-      />
-      <GeneInfoBox
-        geneDescription={info?.geneDescription ?? null}
-        llmResult={info?.llmResult ?? null}
-      />
-      {info && info.combinedPvalues && (
-        <GeneSignificanceSummary
-          combinedPvalues={info.combinedPvalues}
-          contributingTables={info.contributingTables}
-          assayTypeLabels={assayTypeLabels}
-        />
-      )}
     </div>
   );
 }

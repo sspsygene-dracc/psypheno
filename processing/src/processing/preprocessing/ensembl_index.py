@@ -18,10 +18,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from processing.shared_inputs import require_shared_input
-
 from processing.preprocessing.symbol_index import Species
-
+from processing.shared_inputs import require_shared_input
 
 _ENSG_VERSIONED_RE = re.compile(r"^(ENS(?:MUS)?G\d+)(?:\.\d+)?$")
 

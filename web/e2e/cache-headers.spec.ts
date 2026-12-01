@@ -11,9 +11,8 @@ import { test, expect, type APIRequestContext } from "@playwright/test";
 
 type Endpoint = {
   name: string;
-  method: "GET" | "POST";
+  method: "GET";
   path: string;
-  body?: Record<string, unknown>;
 };
 
 // IDs picked to hit the success path of each handler. centralGeneId 2053
@@ -42,83 +41,43 @@ const ENDPOINTS: Endpoint[] = [
 
   {
     name: "combined-pvalues",
-    method: "POST",
-    path: "/api/combined-pvalues",
-    body: { centralGeneId: FOXG1_CENTRAL_GENE_ID },
+    method: "GET",
+    path: `/api/combined-pvalues?centralGeneId=${FOXG1_CENTRAL_GENE_ID}`,
   },
   {
     name: "combined-pvalues-table",
-    method: "POST",
-    path: "/api/combined-pvalues-table",
-    body: {
-      page: 1,
-      pageSize: 10,
-      method: "hmp",
-      direction: "target",
-      regulation: "any",
-    },
-  },
-  {
-    name: "significant-rows",
-    method: "POST",
-    path: "/api/significant-rows",
-    body: {
-      centralGeneId: FOXG1_CENTRAL_GENE_ID,
-      filterBy: "pvalue",
-      sortBy: "pvalue",
-    },
+    method: "GET",
+    path: "/api/combined-pvalues-table?page=1&pageSize=10&method=hmp&direction=target&regulation=any",
   },
   {
     name: "dataset-significant-rows",
-    method: "POST",
-    path: "/api/dataset-significant-rows",
-    body: {
-      tableName: SAMPLE_TABLE,
-      page: 1,
-      pageSize: 10,
-      filterBy: "pvalue",
-      sortBy: "pvalue",
-    },
+    method: "GET",
+    path: `/api/dataset-significant-rows?tableName=${SAMPLE_TABLE}&page=1&pageSize=10&filterBy=pvalue&sortBy=pvalue`,
   },
   {
     name: "gene-pair-data",
-    method: "POST",
-    path: "/api/gene-pair-data",
-    body: {
-      perturbedCentralGeneId: null,
-      targetCentralGeneId: FOXG1_CENTRAL_GENE_ID,
-    },
+    method: "GET",
+    path: `/api/gene-pair-data?targetCentralGeneId=${FOXG1_CENTRAL_GENE_ID}`,
   },
   {
     name: "gene-pair-exists",
-    method: "POST",
-    path: "/api/gene-pair-exists",
-    body: { perturbedSymbol: null, targetSymbol: "FOXG1" },
+    method: "GET",
+    path: "/api/gene-pair-exists?targetSymbol=FOXG1",
   },
   {
     name: "gene-table-page",
-    method: "POST",
-    path: "/api/gene-table-page",
-    body: {
-      tableName: SAMPLE_TABLE,
-      page: 1,
-      targetCentralGeneId: FOXG1_CENTRAL_GENE_ID,
-    },
+    method: "GET",
+    path: `/api/gene-table-page?tableName=${SAMPLE_TABLE}&page=1&targetCentralGeneId=${FOXG1_CENTRAL_GENE_ID}`,
   },
   {
     name: "effect-distribution",
-    method: "POST",
-    path: "/api/effect-distribution",
-    body: {
-      tableName: SAMPLE_TABLE,
-      targetCentralGeneId: FOXG1_CENTRAL_GENE_ID,
-    },
+    method: "GET",
+    path: `/api/effect-distribution?tableName=${SAMPLE_TABLE}&targetCentralGeneId=${FOXG1_CENTRAL_GENE_ID}`,
   },
 ];
 
 async function hit(request: APIRequestContext, ep: Endpoint) {
-  if (ep.method === "GET") return request.get(ep.path);
-  return request.post(ep.path, { data: ep.body ?? {} });
+  return request.get(ep.path);
 }
 
 for (const ep of ENDPOINTS) {

@@ -21,23 +21,36 @@ pip install -e .
 # R + the two CRAN packages we need for combined-p-value computation. Pinning
 # them inside the conda env (rather than relying on system R) avoids
 # libgfortran ABI mismatches between hosts. ACAT isn't on conda-forge —
-# `sspsygene load-db` installs it from GitHub into a project-local R lib on
-# first run.
+# `sspsygene meta-analysis` installs it from GitHub into a project-local R lib
+# on first run.
 conda install -c conda-forge r-base r-poolr r-harmonicmeanp
 ```
 
 ### Environment Variables
 
 ```bash
+# Required by both the Python pipeline and Next.js web app:
 export SSPSYGENE_DATA_DIR="$(pwd)/data"
 export SSPSYGENE_CONFIG_JSON="processing/src/processing/config.json"
 export SSPSYGENE_DATA_DB="$(pwd)/data/db/sspsygene.db"
 ```
 
+Optional overrides (all default to siblings of `$SSPSYGENE_DATA_DB` or standard locations):
+
+| Variable | Default / Purpose |
+|---|---|
+| `SSPSYGENE_EXPORTS_DIR` | `<dirname(SSPSYGENE_DATA_DB)>/exports` — static download files (`tables/*.tsv`, `metadata/*.yaml`, `preprocessing/*.yaml`, `all-tables.zip`) |
+| `SSPSYGENE_META_DB` | `<stem>-meta.db` sibling of `SSPSYGENE_DATA_DB` — combined-p-value meta-analysis SQLite DB |
+| `SSPSYGENE_OVERVIEW_DB` | `<stem>-overview.db` sibling of `SSPSYGENE_DATA_DB` — prod-only collated overview matrix SQLite DB |
+| `SSPSYGENE_OVERVIEW_ALL_DB` | `<stem>-all.db` sibling of `SSPSYGENE_OVERVIEW_DB` — dev's all-destinations matrix preview (used by web app when present) |
+| `SSPSYGENE_R_CACHE_DIR` | `processing/r-cache/` — content-addressed R meta-analysis result cache |
+| `SSPSYGENE_RSCRIPT` | `Rscript` on `PATH` — override `Rscript` binary (forwarded by `sspsygene deploy`) |
+| `NEXT_PUBLIC_SSPSYGENE_REGIONS` | unset (off) — build-time flag (`=1`) enabling the `/regions` prototype |
+
 ### Load the Database
 
 ```bash
-# Load all datasets (full production build, ~15-30 min)
+# Load all datasets (full production build, ~2–3 min)
 sspsygene load-db
 
 # Load a single dataset (fast, for testing)
@@ -87,9 +100,12 @@ names and int-derived statistics into every copy of themselves. Restricting to
 lets a promotion copy them verbatim to prod and int instead of re-running the
 R jobs per site.
 
-The tradeoff, deliberate: **a dev-only dataset does not appear in dev's
-`/most-significant` or `/matrix`**, so you cannot preview a dataset's
-meta-analysis contribution on dev before marking it `prod` in `deployTo`.
+The tradeoff, deliberate: **a dev- or int-only dataset does not appear in
+`/most-significant` (even on dev), nor in int's `/matrix`**, so you cannot
+preview a dataset's meta-analysis contribution before marking it `prod` in
+`deployTo`. On **dev**, `overview-matrix --all-destinations` also builds
+`sspsygene-overview-all.db` (never promoted), so dev- and int-only flagged
+tables *do* appear on dev's `/matrix`.
 
 Each derived DB records the `build_uuid` of the main DB it came from (#225), and
 the web app compares that against the live main DB's to decide whether it has
@@ -132,8 +148,8 @@ fingerprint yet — it is cheap to rebuild.
 
 ### Fast iteration with `--test`
 
-`sspsygene load-db --test` runs the **full** pipeline (every dataset, every
-link table, meta-analysis, indexing) but restricts each dataset's rows to
+`sspsygene load-db --test` runs the dataset DB pipeline (every dataset, every
+link table, static exports, indexing — does **not** run meta-analysis) but restricts each dataset's rows to
 those whose gene-keyed columns *all* intersect a bundled fixture of central
 genes (top-100 target Fisher + top-100 perturbed Cauchy + perturbed-side
 genes from any small perturb-screen link table), then caps each unique
@@ -159,7 +175,7 @@ tables have empty `gene_mappings` (pure metadata) pass through unfiltered.
 
 ```bash
 cd web
-npm install
+npm ci
 
 # Development server (hot-reload)
 npm run dev
@@ -200,8 +216,8 @@ There is no CI. The contract is `scripts/test.sh` — run it before you push.
 ```bash
 scripts/test.sh             # fast suites (default) — always safe to run
 scripts/test.sh all         # everything, including e2e and db
-scripts/test.sh python      # pytest unit only
-scripts/test.sh web         # tsc --noEmit + vitest
+scripts/test.sh python      # ruff + pyright + pytest unit (incl. repo integrity)
+scripts/test.sh web         # eslint + tsc --noEmit + vitest + palette check
 scripts/test.sh e2e         # playwright (needs a dev server on :3000)
 scripts/test.sh db          # quick sanity check of the built DB
 ```
@@ -213,12 +229,12 @@ exact one-liner to re-run just that suite.
 
 | Suite       | What runs                                              | Time    | Prereqs |
 |-------------|--------------------------------------------------------|---------|---------|
-| `python`    | `pytest processing/tests` (excl. `built_db`)           | ~10–20s | `data/homology/` payload (or `$SSPSYGENE_TEST_HOMOLOGY_DIR`) |
-| `web`       | `tsc --noEmit` + `vitest run`                          | ~10s    | `web/node_modules/` (run `npm install` once) |
-| `e2e`       | `playwright test` (against `:3000`, or `$E2E_BASE_URL`) | ~30s   | dev server on `:3000` (`cd web && npm run dev`), or set `E2E_BASE_URL=https://...` to drive a deployed instance |
+| `python`    | `ruff check` + `pyright` + `pytest processing/tests` (excl. `built_db`, incl. `test_repo_integrity.py`) | ~10–20s | `data/homology/` payload (or `$SSPSYGENE_TEST_HOMOLOGY_DIR`); `ruff` & `pyright` (`pip install -e ".[dev]"`) |
+| `web`       | `npm run lint` (ESLint) + `tsc --noEmit` + `vitest run` + `scripts/check-palette.ts` | ~10–15s | `web/node_modules/` (run `npm ci` once) |
+| `e2e`       | `playwright test` (against `:3000`, or `$E2E_BASE_URL`) | ~30s   | dev server on `:3000` (`cd web && npm run dev`), or set `E2E_BASE_URL=https://...` to drive a deployed instance (use `~/.netrc` / credentials for `dev`/`int`) |
 | `db`        | `pytest processing/tests/built_db` — every dataset table and link table exists and is non-empty, `central_gene` is non-empty | ~1s | `data/db/sspsygene.db` (`sspsygene load-db`), or `$SSPSYGENE_DATA_DB` |
 | `fast`      | `python` + `web`                                       | ~30s    | union of above |
-| `server`    | everything except `e2e` (`python` + `web` + `db`)      | ~30s    | built DB. Used by `sspsygene deploy --run-tests` on psygene, where playwright browsers aren't installed. |
+| `server`    | everything except `e2e` (`python` + `web` + `db`; skips `ruff`/`pyright` with a warning if absent from the server conda env — install `pip install -e ".[dev]"` in `psygene`'s `sspsygene` env to enable them) | ~30s    | built DB. Used by `sspsygene deploy --run-tests` on psygene, where playwright browsers aren't installed. |
 | `all`       | everything                                             | ~50s    | dev server + built DB |
 
 The `e2e` suite deliberately does **not** spawn its own dev server — it
@@ -256,35 +272,30 @@ homology payload, and calls `scripts/test.sh` is all that's needed.
 Three independent server instances run on psygene, each with its own code
 checkout and database on `/hive`:
 
-| Instance | URL | Directory |
-|----------|-----|-----------|
-| **Internal** | https://psypheno-int.gi.ucsc.edu | `sspsygene_website_int` |
-| **Dev** | https://psypheno-dev.gi.ucsc.edu | `sspsygene_website_dev` |
-| **Production** | https://psypheno.gi.ucsc.edu | `sspsygene_website` |
+| Instance | URL | Auth | Directory |
+|----------|-----|------|-----------|
+| **Internal** | https://psypheno-int.gi.ucsc.edu | Apache HTTP basic auth (`curl -n` / `~/.netrc`) | `sspsygene_website_int` |
+| **Dev** | https://psypheno-dev.gi.ucsc.edu | Apache HTTP basic auth (`curl -n` / `~/.netrc`) | `sspsygene_website_dev` |
+| **Production** | https://psypheno.gi.ucsc.edu | Public | `sspsygene_website` |
 
 Two deployment paths:
 
 - **From your laptop (preferred):** `sspsygene deploy` orchestrates
-  `git push`, remote `git pull` on hgwdev, optional `load-db`, optional
-  preprocessing rerun, optional `npm install` + `npm run build` (only with
-  `--build`), and an optional kill-to-respawn web restart on psygene
-  (implicit with `--build`, otherwise off). The three instances are
-  independent (dev stages prod's public datasets; int is a parallel site
-  for embargoed data); when multiple `--instances` are passed they're
-  iterated in dev→int→prod order for log clarity, but they don't gate
-  each other.
+  `git push`, remote `git pull` on `psygene` (SSH proxy-jumped via `-J hgwdev`),
+  optional `load-db`, optional preprocessing rerun, optional `npm ci` +
+  `npm run build` (only with `--build`), and an optional kill-to-respawn web
+  restart on `psygene` (implicit with `--build`, otherwise off). The three
+  instances are independent (dev stages prod's public datasets; int is a parallel
+  site for embargoed data); when multiple `--instances` are passed they're
+  iterated in dev→int→prod order for log clarity, but they don't gate each
+  other.
 
   **Prerequisite (one-time, per psygene user):** miniconda/anaconda must
-  be installed at one of the paths the deploy script's `CONDA_INIT` looks
-  for. In order, it tries:
-  1. `$HOME/opt_rocky9/miniconda3/`
-  2. `$HOME/miniconda3/`           (the default `Miniconda3-...-Linux-x86_64.sh` install path)
-  3. `$HOME/anaconda3/`
-  4. `/opt/conda/`
-
-  The first one that has `etc/profile.d/conda.sh` is sourced. If your
-  install lives elsewhere, either symlink it into one of those locations
-  or add your path to the list in
+  be installed at one of the standard paths the deploy script's `CONDA_INIT`
+  looks for (including `$HOME/miniconda3/`, `$HOME/anaconda3/`, `/opt/conda/`,
+  or a custom location). The first candidate with `etc/profile.d/conda.sh` is
+  sourced; if your install lives elsewhere, either symlink it into
+  `$HOME/miniconda3` or add your path to `CONDA_INIT` in
   [processing/src/processing/deploy.py](../processing/src/processing/deploy.py).
   Within that env, you need a conda env named `sspsygene` with the same
   Python + R packages as the local install (see *Install* above).
@@ -299,7 +310,7 @@ Two deployment paths:
     re-run each dataset's `preprocess.py` on dev before rebuilding (use
     when a `preprocess.py` change has landed and cleaned data files on
     the server are stale).
-  - `sspsygene deploy --instances dev --build` — pull + `npm install` +
+  - `sspsygene deploy --instances dev --build` — pull + `npm ci` +
     `npm run build` + restart the web service. Use only when JS/TS code
     under `web/` has changed. Wranglers don't typically run this — leave
     it to whoever is touching the web/ code.
@@ -421,10 +432,22 @@ Commands:
     --no-index                         Skip index creation
     --skip-gene-descriptions           Skip gene description copying
     --skip-missing-datasets            Skip missing input files
-    --export-only                      Skip the rebuild; only regenerate the
-                                         user-facing download blobs
-                                         (export_files) inside the existing DB
+    --export-only                      Skip the DB rebuild; only regenerate the
+                                         static download files in `exports/` and
+                                         `export_files` metadata for the existing DB
     --test                             Restrict to bundled top-genes fixture
+
+  meta-analysis                      Compute combined p-values into sspsygene-meta.db
+    --no-index                         Skip index creation
+    --no-r-cache                       Bypass processing/r-cache/ (implies --force)
+    --force                            Rebuild even when inputs are unchanged
+
+  overview-matrix                    Materialize the overview matrix into sspsygene-overview.db
+    --no-index                         Skip index creation
+    --min-sig-groups INT               Minimum distinct perturbed groups for an
+                                         expanded sub-column (default: 2)
+    --all-destinations                 Include dev/int-only flagged tables and
+                                         write sspsygene-overview-all.db
 
   deploy                             Deploy to prod, dev, and internal sites
     --instances dev,int,prod           Comma-separated subset of instances
@@ -442,13 +465,14 @@ Commands:
     --run-tests                        After each site's build/load-db,
                                          restart (if requested), then run
                                          `scripts/test.sh server` on psygene
-                                         (python + web-tsc + web-unit +
-                                         db) followed by
+                                         (python + web + db) followed by
                                          `scripts/test.sh e2e` LOCALLY against
                                          that site's URL. Hard-aborts on the
                                          first failure.
     --no-push                          Skip git push
-    --build / --no-build               Run `npm install` + `npm run build`
+    --allow-undeployed-commits         Deploy main even when local HEAD has
+                                         commits not pushed to DEPLOY_REPO
+    --build / --no-build               Run `npm ci` + `npm run build`
                                          on each selected site. Default OFF.
                                          Pass --build only when JS/TS under
                                          web/ has changed. Implies --restart.
@@ -468,6 +492,19 @@ Commands:
                                          site, plus dev's all-destinations
                                          preview (= `deploy-overview`).
                                          Default OFF.
+
+  deploy-meta-analysis               Refresh sspsygene-meta.db on psygene sites
+    --no-push                          Skip local git push
+    --allow-undeployed-commits         Deploy main even with unpushed HEAD commits
+    --instances dev,int,prod           Comma-separated subset of instances
+    --no-r-cache                       Bypass server R meta-analysis cache
+    --force                            Rebuild even when inputs are unchanged
+
+  deploy-overview                    Refresh sspsygene-overview.db on psygene sites
+    --no-push                          Skip local git push
+    --allow-undeployed-commits         Deploy main even with unpushed HEAD commits
+    --instances dev,int,prod           Comma-separated subset of instances
+    --min-sig-groups INT               Expanded-column eligibility floor (default: 2)
 
   subset-db                          Derive an int/prod dataset DB from the
                                        dev superset (#225). Fail-closed: builds
@@ -552,6 +589,16 @@ Commands:
                                          hgwdev; 'psygene' proxy-jumps).
     --dry-run                          Preview without writing.
 
+  preprocess                         Run dataset preprocess.py scripts locally
+    --dataset TEXT                     Run only this dataset's preprocess.py
+    --all                              Run for every dataset that has one (default:
+                                         only datasets missing an in_path file)
+    --max-workers INT                  Parallel worker count (default: 8)
+    --dry-run                          List datasets without running
+
+  restart INSTANCES...               Restart web server(s) directly on psygene
+                                       (dev, int, and/or prod)
+
   e2e-deployed INSTANCE              Run playwright e2e tests locally
                                        against a deployed instance
                                        (dev | int | prod). Sets
@@ -561,4 +608,11 @@ Commands:
                                        site without re-deploying.
 
   load-gene-descriptions             Build gene_descriptions.db from NCBI data
+
+  run-llm-search YAML_FILE           Run parallel LLM gene searches from YAML job
+    --max-workers INT                  Concurrent agent limit
+    --model TEXT                       Model name (sonnet, opus, etc.)
+    --max-budget TEXT                  Max USD budget per agent run
+    --timeout INT                      Per-gene timeout in seconds
+    --dry-run                          Print queue/skip info without running
 ```

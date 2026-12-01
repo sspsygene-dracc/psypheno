@@ -1,0 +1,281 @@
+.title {
+  color: #1f2937;
+  font-size: 32px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.intro {
+  color: #4b5563;
+  margin-bottom: 20px;
+  line-height: 1.5;
+}
+
+.inlineLink {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+.inlineLink:hover {
+  color: #1e40af;
+}
+
+.loadingNotice {
+  color: #6b7280;
+  margin-top: 16px;
+}
+
+.errorNotice {
+  margin-top: 16px;
+}
+
+/* Filters bar */
+.filtersRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+
+.filterLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.filterSelect {
+  padding: 6px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 13px;
+  background: #ffffff;
+  color: #1f2937;
+  max-width: 240px;
+}
+
+.filterCountGroup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: #6b7280;
+  padding-bottom: 6px;
+}
+
+.clearFiltersBtn {
+  padding: 4px 10px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  color: #1f2937;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.clearFiltersBtn:hover {
+  background: #f3f4f6;
+}
+
+/* Dataset picker combobox */
+.pickerContainer {
+  position: relative;
+  max-width: 640px;
+}
+
+.pickerHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+}
+
+.pickerLabel {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.pickerInputWrap {
+  position: relative;
+}
+
+.searchInput {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 38px 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 14px;
+  background: #ffffff;
+  color: #1f2937;
+}
+
+.searchInput::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.clearPickerBtn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: #6b7280;
+  font-size: 18px;
+  line-height: 1;
+  padding: 4px 8px;
+}
+
+.clearPickerBtn:hover {
+  color: #1f2937;
+}
+
+.listbox {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.pickerOption {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  padding: 8px 12px;
+  background: transparent;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: 1px solid #f3f4f6;
+  cursor: pointer;
+  font-family: inherit;
+  color: inherit;
+}
+
+.pickerOptionHighlighted {
+  background: #f3f4f6;
+}
+
+.pickerOptionTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: #111827;
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.pickerOptionSelected {
+  font-size: 11px;
+  color: #2563eb;
+}
+
+.pickerOptionMeta {
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 2px;
+}
+
+.pickerEmpty {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+/* Dataset table card */
+.tableSection {
+  margin-top: 24px;
+}
+
+.tableCard {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.tableCardHeader {
+  padding: 16px;
+  background: #f9fafb;
+  color: #1f2937;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tableCardActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.actionButtonLink {
+  padding: 4px 10px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  color: #1f2937;
+  text-decoration: none;
+}
+
+.actionButtonLink:hover {
+  background: #f3f4f6;
+}
+
+.loadingDataBody {
+  padding: 32px;
+  text-align: center;
+  color: #6b7280;
+}
+
+.tableWrap {
+  position: relative;
+  transition: opacity 0.15s;
+}
+
+.tableWrapBusy {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.loadingPageOverlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 14px;
+  color: #6b7280;
+}

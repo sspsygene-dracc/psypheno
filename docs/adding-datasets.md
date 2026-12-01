@@ -22,7 +22,7 @@ on gene pages.
 8. [Pooling phenotype columns](#pooling-phenotype-columns-overview_matrix_phenotype_terms)
 9. [Declaring data reused from another paper](#declaring-data-reused-from-another-paper-evidence_source)
 10. [Widening a dataset's destinations (dev → int / prod)](#widening-a-datasets-destinations-dev--int--prod)
-9. [Troubleshooting](#troubleshooting)
+11. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -59,9 +59,9 @@ mkdir data/datasets/my-new-dataset
 ```
 
 **Naming rules:**
-- Use lowercase letters, numbers, and hyphens only
+- Use lowercase letters, numbers, and hyphens or underscores consistently (no spaces; prefer hyphens for new directories — existing datasets in the repo use both, e.g. `mouse-perturb-4tf`, `geschwind_2026`)
 - Make it short but descriptive
-- Examples: `psychscreen`, `mouse-perturb-4tf`, `brain-organoid-atlas`
+- Examples: `psychscreen`, `mouse-perturb-4tf`, `brain-organoid-atlas`, `geschwind_2026`
 
 ---
 
@@ -166,9 +166,11 @@ needed.
 
 **Key points:**
 - The input path points to wherever you saved the raw file. Raw files are
-  typically NOT committed to git.
-- The cleaned output is committed (or pointed at by `in_path` in
-  `config.yaml`).
+  gitignored and NOT committed to git.
+- The cleaned output (`in_path` in `config.yaml`) is also gitignored and NOT
+  committed to git — push it to dev with `sspsygene push-data` (Step 7c), or
+  regenerate it from raw inputs via `sspsygene preprocess` / `deploy --preprocess`
+  (and fetch locally via `sspsygene pull-data`).
 - One `<output>.preprocessing.yaml` sidecar is written per output file
   (next to the cleaned data). **It is gitignored — do not commit it.** Its
   `generated:` timestamp changes every run, so committed copies just churn the
@@ -218,7 +220,10 @@ publication:
                                     # Copy the title verbatim (PubMed's esummary
                                     # `title` field is a good source); drop the
                                     # trailing period PubMed appends.
-  authors:                          # Full author list, one per line
+  authors:                          # Full author list, one per line.
+                                    # `formatAuthors` displays first/last
+                                    # author verbatim (typically `Last, First M.`
+                                    # or `First Last`; stay consistent).
     - Last, First M.
     - Last, First M.
     - Last, First M.
@@ -263,8 +268,9 @@ deployTo:
   - prod                            # Optional. The public site,
                                     #   https://psypheno.gi.ucsc.edu/. Omit
                                     #   until the data is cleared for release.
-                                    # `int` and `prod` are independent; a
-                                    # dataset may list both, either, or neither.
+                                    #   `prod` requires `int` (a dataset on prod
+                                    #   is always on int too); `int` can appear
+                                    #   without `prod`.
 
 # ============================================================================
 # Dataset tags — what biological system the data come from
@@ -515,6 +521,11 @@ maintainers:
 deployTo:
   - dev
 
+model_system: postmortem
+anatomy:
+  - UBERON:0000955                  # brain
+experiment_type: observational
+
 tables:
   - table: smith_2026_degs
     shortLabel: smith_2026_degs
@@ -654,7 +665,7 @@ genotypes that perturb the same gene (the ASD organoid table models SHANK3 loss 
 as a 22q13.33 deletion and as a point mutation) therefore count once, not twice.
 Values that resolve to no perturbed gene don't count (that table's idiopathic-ASD
 cohort has no molecular diagnosis, so it contributes no matrix cells either). *N* is the
-`--expression-min-regions` build floor (see below); the API picks its own,
+`--min-sig-groups` build floor (`overview-matrix`); the API picks its own,
 higher threshold per request. Each cell holds `-log10` of the most significant
 **raw** p-value for that (perturbed gene, target gene) pair, clamped to `[1, 20]`.
 
@@ -1104,9 +1115,10 @@ Rules, and why they are the way they are:
 
 - **`dev` must always be listed**, even though it will be in every dataset.
   A safety flag should be explicit, not inferred from absence.
-- **`prod` and `int` are independent.** A dataset may list both, either, or
-  neither. int is not a staging step on the way to prod — it is a parallel site
-  for embargoed / pre-publication data.
+- **`prod` requires `int`.** A dataset cannot list `prod` without `int`
+  (everything public is also on the internal site, and `promote-dev-to-prod`
+  updates both); `int` can appear without `prod` for embargoed /
+  pre-publication data.
 - **There is no default.** `load-db` fails, naming your file, if `deployTo` is
   missing, empty, not a list, includes an unknown site name, or leaves out
   `dev`. A silent default here would mean publishing embargoed data, so the
@@ -1216,12 +1228,13 @@ than editing the TSV by hand.
 
 ## Step 5: Test on the server
 
-Testing is done on the server (psygene). You'll use the **internal
-(int)** instance to test — that's what it's for.
+Testing is done on the server (`psygene`). You'll use the **dev**
+instance (`sspsygene_website_dev`) to test — dev is the build server
+(int and prod never run `load-db`; their databases are subsetted from dev's).
 
 ### One-time setup: install conda and the `sspsygene` CLI
 
-If you haven't set up conda on psygene yet, you need to do this once. Install
+If you haven't set up conda on `psygene` yet, you need to do this once. Install
 Miniconda by following the official instructions:
 https://docs.conda.io/en/latest/miniconda.html
 
@@ -1234,8 +1247,8 @@ Then create the `sspsygene` environment and install the processing pipeline:
 conda create -n sspsygene python=3.12
 conda activate sspsygene
 
-# Install the sspsygene CLI tool (from the repo's processing directory)
-cd /hive/groups/SSPsyGene/sspsygene_website_int/processing
+# Install the sspsygene CLI tool (from the dev checkout's processing directory)
+cd /hive/groups/SSPsyGene/sspsygene_website_dev/processing
 pip install -e .
 ```
 
@@ -1245,17 +1258,21 @@ need to run this once (or again if dependencies change in `pyproject.toml`).
 
 ### Set up your environment (every session)
 
-Each time you SSH in, you need to activate conda and set environment variables:
+Each time you SSH in, activate conda and set the environment variables for dev:
 
 ```bash
 ssh psygene
-cd /hive/groups/SSPsyGene/sspsygene_website_int
+cd /hive/groups/SSPsyGene/sspsygene_website_dev
 
-# Activate conda
-source $HOME/opt_rocky9/miniconda3/etc/profile.d/conda.sh
+# Activate conda (uses whichever standard install path exists)
+for f in "$HOME/miniconda3/etc/profile.d/conda.sh" \
+         "$HOME/anaconda3/etc/profile.d/conda.sh" \
+         "/opt/conda/etc/profile.d/conda.sh"; do
+  [ -f "$f" ] && source "$f" && break
+done
 conda activate sspsygene
 
-# Set environment variables (these point to the int instance)
+# Set environment variables (these point to the dev instance)
 export SSPSYGENE_CONFIG_JSON="$(pwd)/processing/src/processing/config.json"
 export SSPSYGENE_DATA_DIR="$(pwd)/data"
 export SSPSYGENE_DATA_DB="$(pwd)/data/db/sspsygene.db"
@@ -1264,22 +1281,22 @@ export SSPSYGENE_DATA_DB="$(pwd)/data/db/sspsygene.db"
 ### 5a. Load just your dataset (fast — ~1 minute)
 
 This builds a temporary database containing **only your dataset**. It's the
-fastest way to check if your config.yaml is correct:
+fastest way to check if your `config.yaml` is correct:
 
 ```bash
 sspsygene load-db --dataset my-new-dataset
 ```
 
 **Note:** This creates a fresh database with only your dataset in it. The
-website will only show that one dataset. This is fine for testing — you'll
+dev website will only show that one dataset. This is fine for testing — you'll
 rebuild the full database in the next step.
 
 If this fails, read the error message carefully. Common errors:
 
 - `FileNotFoundError` — your `in_path` is wrong or the file doesn't exist
-- `KeyError` — a `column_name` in gene_mappings doesn't match any column in
+- `KeyError` — a `column_name` in `gene_mappings` doesn't match any column in
   your data file
-- `ValueError` about short_label — your `shortLabel` contains invalid characters
+- `ValueError` about `short_label` — your `shortLabel` contains invalid characters
 
 Fix the error and try again until this step passes.
 
@@ -1295,23 +1312,28 @@ sspsygene load-db --no-index
 This checks that your dataset doesn't conflict with any other dataset (e.g.
 duplicate table names). If this works, move on.
 
-### 5c. Load the full database (slow)
+### 5c. Load the full database (and derived DBs if needed)
 
-This is the production-ready load with all indexes and meta-analysis:
+Run the full dataset DB build with all indexes and static exports:
 
 ```bash
 sspsygene load-db
 ```
 
-This takes a while because it computes combined p-values across all datasets.
-You only need to do this once you're confident everything is correct.
+`sspsygene load-db` builds only the main dataset DB (`sspsygene.db`) and static
+download files (`exports/`). The derived DBs — `sspsygene-meta.db` (combined
+p-values) and `sspsygene-overview.db` / `sspsygene-overview-all.db` (`/matrix`)
+— are built separately by `sspsygene meta-analysis` and
+`sspsygene overview-matrix` (only needed if you want to refresh those views
+for your new dataset; see Step 7a for `--include-overview-matrix`).
 
 ### 5d. Check the website on the development site
 
-Open https://psypheno-dev.gi.ucsc.edu in your browser — the web process
-auto-detects the rebuilt database (inode/mtime check in `web/lib/db.ts`)
-and picks up the new data on the next request, so no service restart is
-needed. Then:
+Open https://psypheno-dev.gi.ucsc.edu in your browser (dev is behind Apache
+HTTP basic auth — use your dev/int credentials, or `~/.netrc` for `curl -n`).
+The web process auto-detects the rebuilt database (inode/mtime check in
+`web/lib/db.ts`) and picks up the new data on the next request, so no service
+restart is needed. Then:
 
 1. Search for a gene that should be in your dataset
 2. Check that your dataset appears on the gene's page
@@ -1338,17 +1360,15 @@ needed. Then:
 
 ### What about the processed CSV/TSV files?
 
-**You should generally NOT commit the processed CSV/TSV files.** Data files can
-be large and bloat the git repository. Since all server instances run on `/hive`
-(which is backed up), the processed files are safe on the filesystem without
-being in git.
+**Do NOT commit the processed CSV/TSV files.** Data files can be large and
+bloat the git repository, and Step 1 / `push-data` / `pull-data` are built
+around keeping all data payloads gitignored.
 
-Instead, run your preprocessing script on the server after `git pull` to
-regenerate the processed files. Make sure the raw data is accessible from the
-server (e.g. via a download URL in your preprocessing script).
-
-The exception is if your processed files are very small (under ~1 MB). In that
-case it's fine to commit them for convenience.
+Instead, push the gitignored payloads (raw downloads + cleaned `<table>.tsv`/`.csv`)
+to dev with `sspsygene push-data <name> --instance dev` (see Step 7c), or
+regenerate the cleaned outputs from raw inputs with `sspsygene preprocess` /
+`sspsygene deploy --preprocess`. On a fresh local checkout, fetch them with
+`sspsygene pull-data`.
 
 ### Update .gitignore
 
@@ -1427,9 +1447,9 @@ There are two ways to do this:
 ### 7a. From your laptop with `sspsygene deploy` (recommended)
 
 `sspsygene deploy` is a CLI that handles the whole deploy from your laptop:
-it pushes your branch (if needed), SSHes to hgwdev, runs `git pull`, and
-optionally runs `load-db` and/or restarts the web server. Most public-dataset
-rollouts follow this pattern:
+it pushes your branch (if needed), SSHes to `psygene` (proxy-jumped via
+`hgwdev`), runs `git pull`, and optionally runs `load-db` and/or restarts the
+web server. Most public-dataset rollouts follow this pattern:
 
 ```bash
 # 1. Deploy to dev and rebuild the dev DB:
@@ -1464,7 +1484,7 @@ Useful `deploy` flags:
 - `--preprocess` — also re-run each dataset's `preprocess.py` on the server
   before `load-db`. Use when a `preprocess.py` change has landed and the
   cleaned data files on the server are now stale.
-- `--build` — run `npm install` + `npm run build` on the server, then
+- `--build` — run `npm ci` + `npm run build` on the server, then
   restart the Next.js web service. **Wranglers don't need this** — it's
   only for JS / web code changes (and only Johannes typically runs it,
   since the restart step only works for the user who owns the systemd
@@ -1491,18 +1511,24 @@ Full reference: `sspsygene deploy --help` and `docs/development.md`.
 > [7c](#7c-push-your-data-files-with-sspsygene-push-data) below), or pass
 > `--preprocess` so the server re-runs `preprocess.py` itself.
 
-### 7b. Manual rebuild on the server (fallback)
+### 7b. Manual rebuild on dev (fallback)
 
 If `sspsygene deploy` isn't available — or you want to do exactly one step
-and nothing else — you can SSH in and rebuild by hand:
+and nothing else — you can SSH in and rebuild **dev** by hand (remember `int`
+and `prod` DBs come from `promote-dev-to-int` / `promote-dev-to-prod`, not
+`load-db`):
 
 ```bash
 ssh psygene
-cd /hive/groups/SSPsyGene/sspsygene_website_int   # or _dev, or prod path
+cd /hive/groups/SSPsyGene/sspsygene_website_dev
 git pull
 
-# Activate the conda env and set env vars for this instance:
-source $HOME/opt_rocky9/miniconda3/etc/profile.d/conda.sh
+# Activate conda and set env vars for dev:
+for f in "$HOME/miniconda3/etc/profile.d/conda.sh" \
+         "$HOME/anaconda3/etc/profile.d/conda.sh" \
+         "/opt/conda/etc/profile.d/conda.sh"; do
+  [ -f "$f" ] && source "$f" && break
+done
 conda activate sspsygene
 export SSPSYGENE_CONFIG_JSON="$(pwd)/processing/src/processing/config.json"
 export SSPSYGENE_DATA_DIR="$(pwd)/data"
@@ -1511,10 +1537,10 @@ export SSPSYGENE_DATA_DB="$(pwd)/data/db/sspsygene.db"
 sspsygene load-db
 ```
 
-After it finishes, verify at the corresponding URL:
-- Internal: https://psypheno-int.gi.ucsc.edu
-- Dev: https://psypheno-dev.gi.ucsc.edu
-- Production: https://psypheno.gi.ucsc.edu
+After it finishes, verify at https://psypheno-dev.gi.ucsc.edu (HTTP basic auth),
+and then promote to `int` / `prod` as needed:
+- Internal: https://psypheno-int.gi.ucsc.edu (`sspsygene promote-dev-to-int`)
+- Production: https://psypheno.gi.ucsc.edu (`sspsygene promote-dev-to-prod`)
 
 **Important:** Before rebuilding, make sure the processed data files exist on
 the server (processed CSV/TSVs are not committed to git — see
@@ -1655,10 +1681,14 @@ To widen a dataset that is currently `deployTo: [dev]`:
 - **Narrowing is not retroactive.** Removing `prod` from `deployTo` keeps the
   dataset out of the *next* promotion; it does not remove it from what prod is
   serving right now. Promote again to apply the change.
-- **A dev-only dataset won't appear in `/most-significant` or `/matrix`, even
-  on dev.** Those are computed from `prod`-labelled datasets only so the
-  results can be shared across instances. Mark the dataset `prod` and rebuild
-  to see its contribution.
+- **A dev- or int-only dataset won't appear in `/most-significant` (even on dev),
+  nor on `int`/`prod` `/matrix`.** Meta-analysis (`sspsygene-meta.db`) and the
+  shared `sspsygene-overview.db` are computed from `prod`-labelled datasets only
+  so they can be promoted verbatim. On **dev**, however, `overview-matrix
+  --all-destinations` also builds `sspsygene-overview-all.db`, so dev- and
+  int-only flagged tables **do** appear on dev's `/matrix` (marked `(Dev only)` /
+  `(Internal only)`). Mark a dataset `prod` and rebuild + promote when it is
+  ready for `/most-significant` and `int`/`prod` `/matrix`.
 - **If a promotion aborts** with a "possible embargoed-data leak" banner, do
   not retry — send the full message to psygene@ucsc.edu. The target is left
   untouched.
@@ -1757,6 +1787,6 @@ Look at these existing datasets for reference:
 - **Simple human expression dataset:** `data/datasets/psychscreen/config.yaml`
 - **Perturbation dataset (two gene columns):** `data/datasets/polygenic-risk-20/config.yaml`
 - **Mouse dataset:** `data/datasets/mouse-perturb-4tf/config.yaml`
-- **Dataset with preprocessing script:** `data/datasets/geschwind_2026_cnv/` (see `preprocess.py` and `config.yaml`)
+- **Dataset with preprocessing script:** `data/datasets/geschwind_2026/` (see `preprocess.py` and `config.yaml`)
 - **Zebrafish dataset:** `data/datasets/zebra-autism/config.yaml`
-- **Multi-gene separator:** `data/datasets/geschwind_2026_cnv/config.yaml` (uses `multi_gene_separator`)
+- **Multi-gene separator:** `data/datasets/fernando-2025/config.yaml` (uses `multi_gene_separator`)

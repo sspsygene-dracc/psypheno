@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import DestinationBadge from "@/components/DestinationBadge";
+import { formatTableName } from "@/lib/dataset-format";
 import { useFitToViewport } from "@/lib/use-fit-to-viewport";
-import { LINK, NAV_ACTIVE } from "@/lib/palette";
+import { NAV_ACTIVE } from "@/lib/palette";
+import styles from "./DatasetToc.module.css";
 
 export type TocItem = {
   tableName: string;
@@ -12,31 +14,25 @@ export type TocItem = {
   destinations?: string[] | null;
 };
 
-type AssayGroup = {
+type AssayGroup<T extends TocItem = TocItem> = {
   assayKey: string;
   label: string;
-  items: TocItem[];
+  items: T[];
 };
 
-const formatTableName = (item: TocItem) =>
-  item.mediumLabel ??
-  item.tableName
-    .replace(/_/g, " ")
-    .replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1));
-
-export function useAssayGroups(
-  items: TocItem[],
-  assayTypeLabels: Record<string, string>
-): AssayGroup[] {
+export function useAssayGroups<T extends TocItem>(
+  items: T[],
+  assayTypeLabels: Record<string, string>,
+): AssayGroup<T>[] {
   return useMemo(() => {
-    const groupMap = new Map<string, TocItem[]>();
+    const groupMap = new Map<string, T[]>();
     for (const item of items) {
       const key = item.assay?.[0] || "_other";
       if (!groupMap.has(key)) groupMap.set(key, []);
       groupMap.get(key)!.push(item);
     }
 
-    const ordered: AssayGroup[] = [];
+    const ordered: AssayGroup<T>[] = [];
     for (const [k, groupItems] of groupMap) {
       ordered.push({
         assayKey: k,
@@ -55,7 +51,9 @@ export function useAssayGroups(
     // Sort items within each group alphabetically
     for (const group of ordered) {
       group.items.sort((a, b) =>
-        formatTableName(a).localeCompare(formatTableName(b))
+        formatTableName(a.tableName, a.mediumLabel).localeCompare(
+          formatTableName(b.tableName, b.mediumLabel),
+        ),
       );
     }
 
@@ -156,54 +154,17 @@ export default function DatasetToc({
   return (
     <nav
       ref={navRef}
-      className="scroll-panel"
-      style={{
-        width: 220,
-        flexShrink: 0,
-        background: "#f9fafb",
-        border: "1px solid #e5e7eb",
-        borderRadius: 12,
-        padding: "14px 0",
-        position: "sticky",
-        top: 16,
-        // useFitToViewport publishes the live value; the calc() is only the
-        // pre-hydration fallback.
-        maxHeight: "var(--fit-max-height, calc(100vh - 48px))",
-        overflowY: "auto",
-        // Without this, wheel events that hit the TOC's scroll limit chain
-        // up to the document and scroll the whole page — surprising when
-        // you're navigating a long dataset list. useFitToViewport relaxes it
-        // while the box overhangs the fold, where containing would strand you.
-        overscrollBehavior: "var(--fit-overscroll, contain)",
-        ...extraStyle,
-      }}
+      aria-label={title}
+      className={`scroll-panel ${styles.nav}`}
+      style={extraStyle}
     >
-      <div
-        style={{
-          padding: "0 14px 10px",
-          fontWeight: 600,
-          fontSize: 13,
-          color: "#6b7280",
-          textTransform: "uppercase",
-          letterSpacing: "0.05em",
-        }}
-      >
-        {title}
-      </div>
+      <div className={styles.title}>{title}</div>
       {groups.map((group) => (
         <div key={group.assayKey}>
           {hasMultipleGroups && (
             <div
-              style={{
-                padding: "8px 14px 4px",
-                fontSize: 12,
-                fontWeight: 600,
-                color: "#1e40af",
-                textTransform: "uppercase",
-                letterSpacing: "0.04em",
-                borderTop: "1px solid #e5e7eb",
-                marginTop: 4,
-              }}
+              className={styles.groupHeading}
+              style={{ color: NAV_ACTIVE.color }}
             >
               {group.label}
             </div>
@@ -211,36 +172,30 @@ export default function DatasetToc({
           {group.items.map((item) => {
             const id = `${anchorPrefix}${item.tableName}`;
             const isActive = activeId === id;
+            const btnClasses = [
+              styles.tocButton,
+              hasMultipleGroups ? styles.tocButtonIndented : "",
+              isActive ? styles.tocButtonActive : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
             return (
               <button
                 key={item.tableName}
+                type="button"
                 onClick={() => scrollTo(id)}
-                style={{
-                  display: "block",
-                  width: "100%",
-                  textAlign: "left",
-                  padding: hasMultipleGroups
-                    ? "6px 14px 6px 22px"
-                    : "8px 14px",
-                  background: isActive ? NAV_ACTIVE.background : "transparent",
-                  border: "none",
-                  borderLeft: isActive
-                    ? `3px solid ${NAV_ACTIVE.bar}`
-                    : "3px solid transparent",
-                  cursor: "pointer",
-                  fontSize: 13,
-                  color: isActive ? NAV_ACTIVE.color : LINK.color,
-                  fontWeight: isActive ? 700 : 400,
-                  lineHeight: 1.4,
-                }}
-                onMouseEnter={(e) => {
-                  if (!isActive) e.currentTarget.style.background = "#e5e7eb";
-                }}
-                onMouseLeave={(e) => {
-                  if (!isActive) e.currentTarget.style.background = "transparent";
-                }}
+                className={btnClasses}
+                style={
+                  isActive
+                    ? {
+                        background: NAV_ACTIVE.background,
+                        borderLeftColor: NAV_ACTIVE.bar,
+                        color: NAV_ACTIVE.color,
+                      }
+                    : undefined
+                }
               >
-                {formatTableName(item)}
+                {formatTableName(item.tableName, item.mediumLabel)}
                 <DestinationBadge
                   destinations={item.destinations}
                   size="compact"

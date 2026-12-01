@@ -56,6 +56,7 @@ tables:
     organism: "Homo sapiens (brain organoids; H9 hESC + 409B2 hiPSC)"
     organism_key: human
     assay: perturbation
+    not_perturbed_reason: "an inferred transcription-factor regulator in a gene-regulatory network from unperturbed organoids (Fleck 2023), not a perturbation"
     condition: []
     categories:
       - GRN inference

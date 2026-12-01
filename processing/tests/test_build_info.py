@@ -7,6 +7,7 @@ the operations the old (mtime, size) fingerprint could not survive.
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -56,7 +57,8 @@ def test_uuid_survives_a_file_copy(tmp_path: Path) -> None:
 
     dst = tmp_path / "prod.db"
     shutil.copyfile(src, dst)
-    dst.touch()  # what cp + the atomic mv swap do to mtime
+    st = src.stat()
+    os.utime(dst, (st.st_atime, st.st_mtime + 5.0))  # what cp + the atomic mv swap do to mtime
 
     assert read_build_uuid(_new_db(dst)) == build_uuid
     assert dst.stat().st_mtime != src.stat().st_mtime

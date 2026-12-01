@@ -4,11 +4,11 @@ import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
+
 import pytest
 
 from processing.combined_pvalues import r_cache, r_runner
 from processing.combined_pvalues.data import CollectedPvalues
-
 
 R_AVAILABLE = shutil.which("Rscript") is not None
 

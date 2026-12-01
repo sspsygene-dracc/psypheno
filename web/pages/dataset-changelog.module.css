@@ -1,0 +1,136 @@
+.title {
+  color: #1f2937;
+  font-size: 32px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.subtitle {
+  color: #6b7280;
+  margin-bottom: 16px;
+}
+
+.tablist {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.tabBtn {
+  padding: 6px 14px;
+  border-radius: 9999px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #374151;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tabBtn:hover {
+  background: #f3f4f6;
+}
+
+.tabBtn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.statusMsg {
+  color: #6b7280;
+  text-align: center;
+  margin-top: 32px;
+}
+
+.tableCard {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.th {
+  padding: 10px 14px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 14px;
+  color: #6b7280;
+  background: #f9fafb;
+  border-bottom: 2px solid #e5e7eb;
+  white-space: nowrap;
+}
+
+.td {
+  padding: 10px 14px;
+  font-size: 14px;
+  color: #1f2937;
+  border-bottom: 1px solid #e5e7eb;
+  vertical-align: top;
+}
+
+.tableRow {
+  transition: background 0.15s ease;
+}
+
+.tableRow:hover {
+  background: #f3f4f6;
+}
+
+.dateCell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.longLabel {
+  font-size: 13px;
+  color: #6b7280;
+  margin-top: 2px;
+}
+
+.datasetLink {
+  color: #2563eb;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.datasetLink:hover {
+  color: #1e40af;
+  text-decoration: underline;
+}
+
+.pubLink {
+  color: #1f2937;
+  text-decoration: none;
+}
+
+.pubLink:hover {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+.doiLink {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.doiLink:hover {
+  color: #1e40af;
+  text-decoration: underline;
+}
+
+.newChip {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+}

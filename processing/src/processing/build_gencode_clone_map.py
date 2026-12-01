@@ -52,7 +52,6 @@ from pathlib import Path
 
 from processing.preprocessing.helpers import _GENCODE_CLONE_RE
 
-
 # Lines where the value should be classified as `current_ac_accession`
 # rather than left as a clone — these are gene_names that were already
 # renamed to a contig-style accession in v38.

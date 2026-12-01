@@ -46,10 +46,12 @@ import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
+
+from processing.types.link_spec import all_link_table_names
 
 if TYPE_CHECKING:
     from processing.types.link_table import LinkTable
@@ -127,7 +129,7 @@ def table_content_hash(
             continue
         for actual in matches:
             _frame(h, "actual", actual.encode())
-            _frame(h, "values", _series_bytes(data[actual]))
+            _frame(h, "values", _series_bytes(cast(pd.Series, data[actual])))
     for lt in link_tables:
         _frame(
             h,
@@ -164,7 +166,7 @@ def table_export_input_hash(
     for col in display_columns:
         _frame(h, "col", col.encode())
         if col in data.columns:
-            _frame(h, "values", _series_bytes(data[col]))
+            _frame(h, "values", _series_bytes(cast(pd.Series, data[col])))
         else:
             _frame(h, "absent", b"")
     return h.hexdigest()
@@ -200,17 +202,6 @@ def _has_column(conn: sqlite3.Connection, schema: str, table: str, col: str) -> 
         r[1] == col
         for r in conn.execute(f"PRAGMA {schema}.table_info({table})").fetchall()
     )
-
-
-def _link_table_names(link_tables_raw: str | None) -> list[str]:
-    from processing.sql_utils import sanitize_identifier
-
-    out: list[str] = []
-    for entry in (link_tables_raw or "").split(","):
-        parts = entry.strip().split(":")
-        if len(parts) >= 3:
-            out.append(sanitize_identifier(parts[1]))
-    return out
 
 
 def _gene_identity_digest(
@@ -269,7 +260,7 @@ def compute_fingerprint(
         if not content:
             return None
         tables[row[0]] = {"catalog": list(row), "content": content}
-        link_names.extend(_link_table_names(row[2]))
+        link_names.extend(all_link_table_names(row[2]))
     return {
         "fingerprint_version": FINGERPRINT_VERSION,
         "code": code_version(),

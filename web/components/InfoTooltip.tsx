@@ -1,26 +1,65 @@
-import { useState, useRef, useLayoutEffect } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useId } from "react";
+import styles from "./InfoTooltip.module.css";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export default function InfoTooltip({
   text,
   size = 15,
+  label,
 }: {
   text: string;
   size?: number;
+  label?: string;
 }) {
-  const [show, setShow] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const show = !dismissed && (pinned || hovered || focused);
+  const tooltipId = useId();
   const [tipStyle, setTipStyle] = useState<{
     top: number;
     left: number;
     visibility: "hidden" | "visible";
   }>({ top: 0, left: 0, visibility: "hidden" });
-  const iconRef = useRef<HTMLSpanElement>(null);
+  const wrapperRef = useRef<HTMLSpanElement>(null);
   const tooltipRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!show) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPinned(false);
+        setDismissed(true);
+      }
+    };
+    const handleMouseDown = (e: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setPinned(false);
+        setDismissed(true);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [show]);
 
   // Position tooltip in viewport coordinates so it escapes any ancestor
   // overflow:hidden / overflow:auto (e.g. scrollable tables).
-  useLayoutEffect(() => {
-    if (!show || !iconRef.current || !tooltipRef.current) return;
-    const iconRect = iconRef.current.getBoundingClientRect();
+  useIsomorphicLayoutEffect(() => {
+    if (!show) {
+      setTipStyle((s) =>
+        s.visibility === "hidden" ? s : { ...s, visibility: "hidden" },
+      );
+      return;
+    }
+    if (!wrapperRef.current || !tooltipRef.current) return;
+    const iconRect = wrapperRef.current.getBoundingClientRect();
     const tipRect = tooltipRef.current.getBoundingClientRect();
     const margin = 8;
     const gap = 6;
@@ -40,60 +79,60 @@ export default function InfoTooltip({
 
   return (
     <span
-      ref={iconRef}
-      style={{ position: "relative", display: "inline-block", marginLeft: 4 }}
-      onMouseEnter={() => setShow(true)}
+      ref={wrapperRef}
+      className={styles.wrapper}
+      onMouseEnter={() => {
+        setDismissed(false);
+        setHovered(true);
+      }}
       onMouseLeave={() => {
-        setShow(false);
-        setTipStyle((s) => ({ ...s, visibility: "hidden" }));
+        setHovered(false);
+        setDismissed(false);
       }}
     >
-      <span
+      <button
+        type="button"
+        aria-label={label ?? "More information"}
+        aria-describedby={show ? tooltipId : undefined}
+        aria-expanded={show}
+        onFocus={() => {
+          setDismissed(false);
+          setFocused(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          setPinned(false);
+          setDismissed(false);
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (pinned) {
+            setPinned(false);
+            setDismissed(true);
+          } else {
+            setPinned(true);
+            setDismissed(false);
+          }
+        }}
+        className={styles.trigger}
         style={{
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
           width: size,
           height: size,
-          borderRadius: "50%",
-          border: "1px solid #9ca3af",
-          color: "#6b7280",
           fontSize: size * 0.65,
-          fontWeight: 600,
-          cursor: "help",
-          lineHeight: 1,
-          fontStyle: "italic",
-          fontFamily: "Georgia, serif",
-          userSelect: "none",
-          verticalAlign: "middle",
         }}
       >
         i
-      </span>
+      </button>
       {show && (
         <span
           ref={tooltipRef}
+          id={tooltipId}
+          role="tooltip"
+          className={styles.tooltip}
           style={{
-            position: "fixed",
             top: tipStyle.top,
             left: tipStyle.left,
             visibility: tipStyle.visibility,
-            background: "#1f2937",
-            color: "#ffffff",
-            padding: "6px 10px",
-            borderRadius: 6,
-            fontSize: 13,
-            whiteSpace: "normal",
-            maxWidth: 360,
-            width: "max-content",
-            lineHeight: 1.4,
-            zIndex: 9999,
-            pointerEvents: "none",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
-            fontWeight: 400,
-            fontStyle: "normal",
-            fontFamily:
-              '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
           }}
         >
           {text}

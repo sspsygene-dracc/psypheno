@@ -38,6 +38,7 @@ import os
 import re
 import sqlite3
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -110,14 +111,21 @@ def _derived_db_path(db: Path, kind: str) -> Path:
     return db.with_name(f"{db.stem}-{kind}{db.suffix}")
 
 
-def destinations_from_configs(config_root: Path) -> dict[str, set[str]]:
-    """Read `deployTo` straight from the on-disk dataset configs.
+@dataclass(frozen=True)
+class ConfigManifest:
+    table_destinations: dict[str, set[str]]
+    link_only_destinations: dict[str, set[str]]
 
-    Deliberately a second, independent parse rather than a call into
+
+def load_config_manifest(config_root: Path) -> ConfigManifest:
+    """Read `deployTo` once from every on-disk dataset config under `config_root`.
+
+    Deliberately an independent parse rather than a call into
     processing.config: this is the value the *checkout* declares, which is what
     we are cross-checking the DB against.
     """
-    out: dict[str, set[str]] = {}
+    table_destinations: dict[str, set[str]] = {}
+    link_only_destinations: dict[str, set[str]] = {}
     for yaml_path in sorted(config_root.rglob("config.yaml")):
         loaded = yaml.safe_load(yaml_path.read_text())
         if not loaded:
@@ -128,11 +136,24 @@ def destinations_from_configs(config_root: Path) -> dict[str, set[str]]:
                 f"{yaml_path}: missing or malformed `deployTo`; cannot verify a "
                 f"destination against configs that do not declare one."
             )
-        for table in loaded.get("tables", []) or []:
-            name = table.get("table")
-            if name:
-                out[name] = {d for d in deploy_to if d in INSTANCE_ORDER}
-    return out
+        dests = {d for d in deploy_to if d in INSTANCE_ORDER}
+        tables = loaded.get("tables", []) or []
+        if tables:
+            for table in tables:
+                name = table.get("table")
+                if name:
+                    table_destinations[name] = dests
+        elif "links" in loaded:
+            link_only_destinations[yaml_path.parent.name] = dests
+    return ConfigManifest(
+        table_destinations=table_destinations,
+        link_only_destinations=link_only_destinations,
+    )
+
+
+def destinations_from_configs(config_root: Path) -> dict[str, set[str]]:
+    """Read `deployTo` straight from the on-disk dataset configs."""
+    return load_config_manifest(config_root).table_destinations
 
 
 def link_only_destinations_from_configs(config_root: Path) -> dict[str, set[str]]:
@@ -140,19 +161,7 @@ def link_only_destinations_from_configs(config_root: Path) -> dict[str, set[str]
 
     A link-only dataset has dataset-level `links:` and no tables, so it never
     shows up in `destinations_from_configs`. Same independent parse."""
-    out: dict[str, set[str]] = {}
-    for yaml_path in sorted(config_root.rglob("config.yaml")):
-        loaded = yaml.safe_load(yaml_path.read_text())
-        if not loaded or loaded.get("tables") or "links" not in loaded:
-            continue
-        deploy_to = loaded.get("deployTo")
-        if not isinstance(deploy_to, list):
-            raise DestinationGuardError(
-                f"{yaml_path}: missing or malformed `deployTo`; cannot verify a "
-                f"destination against configs that do not declare one."
-            )
-        out[yaml_path.parent.name] = {d for d in deploy_to if d in INSTANCE_ORDER}
-    return out
+    return load_config_manifest(config_root).link_only_destinations
 
 
 def _check_link_only(
@@ -160,6 +169,8 @@ def _check_link_only(
     destination: str,
     config_root: Path | None,
     findings: list[str],
+    *,
+    link_only_labels: dict[str, set[str]] | None = None,
 ) -> None:
     """Every link-only row must be labelled for `destination`, in the DB and in
     the checkout's configs; every link-only dataset labelled for it must be
@@ -172,11 +183,12 @@ def _check_link_only(
                 "SELECT dataset, deploy_to FROM link_only_publications"
             )
         }
-    config_labels = (
-        link_only_destinations_from_configs(config_root)
-        if config_root is not None
-        else None
-    )
+    if link_only_labels is not None:
+        config_labels: dict[str, set[str]] | None = link_only_labels
+    elif config_root is not None:
+        config_labels = link_only_destinations_from_configs(config_root)
+    else:
+        config_labels = None
     for dataset, in_db in sorted(rows.items()):
         if destination not in in_db:
             findings.append(
@@ -619,6 +631,7 @@ def verify_destination(
 
     findings: list[str] = []
     stale: list[str] = []
+    manifest = load_config_manifest(config_root) if config_root is not None else None
     conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
     try:
         if "dataset_destinations" not in _table_names(conn):
@@ -640,8 +653,8 @@ def verify_destination(
         }
 
         # ── Source of truth, and the cross-check that makes it independent ──
-        if config_root is not None:
-            config_labels = destinations_from_configs(config_root)
+        if manifest is not None:
+            config_labels = manifest.table_destinations
             all_known = set(config_labels)
             allowed = {t for t, d in config_labels.items() if destination in d}
 
@@ -727,7 +740,15 @@ def verify_destination(
         target_exports = resolve_exports_dir(db, exports_dir, prefer_staged=True)
         _scan_exports_and_zip(conn, target_exports, allowed, forbidden, findings)
 
-        _check_link_only(conn, destination, config_root, findings)
+        _check_link_only(
+            conn,
+            destination,
+            config_root,
+            findings,
+            link_only_labels=(
+                manifest.link_only_destinations if manifest is not None else None
+            ),
+        )
 
         main_uuid = read_build_uuid(conn)
     finally:
@@ -738,9 +759,7 @@ def verify_destination(
         prod_allowed = {
             t
             for t, d in (
-                destinations_from_configs(config_root)
-                if config_root is not None
-                else db_labels
+                manifest.table_destinations if manifest is not None else db_labels
             ).items()
             if _DERIVED_DESTINATION in d
         }

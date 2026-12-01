@@ -1,6 +1,11 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { contrastRatio, deltaE2000, simulate } from "@/lib/colour-vision";
-import { runContrastChecks, runPairChecks } from "@/lib/palette-checks";
+import {
+  runContrastChecks,
+  runPairChecks,
+  scanSemanticHexViolations,
+} from "@/lib/palette-checks";
 
 describe("colour-vision maths", () => {
   it("computes CIEDE2000 on reference values", () => {
@@ -37,5 +42,10 @@ describe("palette", () => {
       .filter((c) => !c.ok)
       .map((c) => `${c.name}: ${c.ratio.toFixed(2)}:1`);
     expect(failed).toEqual([]);
+  });
+
+  it("has zero semantic hex colour literals outside lib/palette.ts", () => {
+    const webDir = path.resolve(__dirname, "../..");
+    expect(scanSemanticHexViolations(webDir)).toEqual([]);
   });
 });

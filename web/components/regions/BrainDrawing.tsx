@@ -55,6 +55,9 @@ function loadSvg(src: string): Promise<string> {
   return p;
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 const OVERLAY = "data-region-overlay";
 
 /**
@@ -76,19 +79,30 @@ export default function BrainDrawing({
   paint: (key: string) => RegionPaint;
   rings: readonly Ring[];
   selectedKey: string | null;
-  onHover: (key: string | null, pos?: { clientX: number; clientY: number }) => void;
+  onHover?: (key: string | null, pos?: { clientX: number; clientY: number }) => void;
   onSelect: (key: string) => void;
 }) {
+  const [prevSrc, setPrevSrc] = useState(drawing.src);
   const [svg, setSvg] = useState<{ src: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
+  if (prevSrc !== drawing.src) {
+    setPrevSrc(drawing.src);
+    setError(null);
+  }
 
   useEffect(() => {
     let cancelled = false;
-    setError(null);
     loadSvg(drawing.src)
-      .then((text) => !cancelled && setSvg({ src: drawing.src, text }))
-      .catch((e) => !cancelled && setError(String(e?.message ?? e)));
+      .then((text) => {
+        if (cancelled) return;
+        setError(null);
+        setSvg({ src: drawing.src, text });
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(String(e?.message ?? e));
+      });
     return () => {
       cancelled = true;
     };
@@ -101,7 +115,7 @@ export default function BrainDrawing({
   // div's content alone, so hover re-renders never replace the elements
   // (dangerouslySetInnerHTML re-set it, which swallowed clicks mid-gesture).
   // Vendored, same-origin static SVG (web/public/regions); no user input.
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (box.current) box.current.innerHTML = svgText ?? "";
   }, [svgText]);
 
@@ -129,7 +143,6 @@ export default function BrainDrawing({
       // Stroke widths in screen pixels, whatever scale the file's geometry has.
       el.style.setProperty("vector-effect", "non-scaling-stroke");
       el.style.cursor = "pointer";
-      el.style.outline = "none";
       el.setAttribute("tabindex", "0");
       el.setAttribute("role", "button");
       el.setAttribute("aria-label", p.ariaLabel);
@@ -222,7 +235,7 @@ export default function BrainDrawing({
       t.style.pointerEvents = "none";
       t.style.userSelect = "none";
     }
-  });
+  }, [ready, svgText, drawing.title, paint, rings, selectedKey]);
 
   const keyAt = (target: EventTarget | null): string | null => {
     const el = (target as Element | null)?.closest?.("[data-region]");
@@ -231,7 +244,7 @@ export default function BrainDrawing({
 
   const onMove = (e: MouseEvent<HTMLDivElement>) => {
     const key = keyAt(e.target);
-    onHover(key, key ? { clientX: e.clientX, clientY: e.clientY } : undefined);
+    onHover?.(key, key ? { clientX: e.clientX, clientY: e.clientY } : undefined);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const key = keyAt(e.target);
@@ -248,7 +261,7 @@ export default function BrainDrawing({
     <div
       ref={box}
       onMouseMove={onMove}
-      onMouseLeave={() => onHover(null)}
+      onMouseLeave={() => onHover?.(null)}
       onClick={(e) => {
         const key = keyAt(e.target);
         if (key) onSelect(key);
@@ -262,9 +275,9 @@ export default function BrainDrawing({
         const key = keyAt(el);
         if (!key || !el.matches?.(":focus-visible")) return;
         const r = el.getBoundingClientRect();
-        onHover(key, { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+        onHover?.(key, { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
       }}
-      onBlur={() => onHover(null)}
+      onBlur={() => onHover?.(null)}
       // Reserve the drawing's space while the file loads (no layout shift).
       style={{ aspectRatio: `${drawing.viewBox[0]} / ${drawing.viewBox[1]}`, width: "100%" }}
     />

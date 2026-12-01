@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import Counter
 from dataclasses import dataclass, field
 
 import pandas as pd
 
-from processing.my_logger import get_sspsygene_logger
 from processing.preprocessing import helpers
 from processing.preprocessing.ensembl_index import EnsemblToSymbolMapper
 from processing.preprocessing.gencode_clone_index import GencodeCloneIndex
@@ -18,6 +18,8 @@ from processing.preprocessing.symbol_index import (
     IdKind,
     Species,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -133,7 +135,7 @@ def clean_gene_column(
 
     aliases = manual_aliases or {}
 
-    id_cols = dict(id_columns or {})
+    id_cols: dict[str, IdKind] = dict(id_columns) if id_columns else {}
     if id_cols and species != "human":
         raise ValueError("id_columns resolves through HGNC and is human-only")
     for id_col, kind in id_cols.items():
@@ -153,7 +155,7 @@ def clean_gene_column(
     drop_idx: list[int] = []
     counts: Counter[str] = Counter()
 
-    for pos, (idx, raw) in enumerate(zip(out.index, raw_values)):
+    for pos, (idx, raw) in enumerate(zip(out.index, raw_values, strict=True)):
         if raw is None or (isinstance(raw, float) and math.isnan(raw)) or raw == "":
             new_values.append(raw)
             resolutions.append("passed_through")
@@ -300,5 +302,5 @@ def clean_gene_column(
         counts=counts,
         dropped_indices=drop_idx,
     )
-    get_sspsygene_logger().info(report.summary())
+    logger.info(report.summary())
     return out, report

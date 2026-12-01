@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from "react";
-import Head from "next/head";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import DataTable from "@/components/DataTable";
 import DatasetToc, { useAssayGroups } from "@/components/DatasetToc";
-import Header from "@/components/Header";
-import Footer from "@/components/Footer";
-import { TAG } from "@/lib/palette";
+import PageLayout from "@/components/PageLayout";
+import Pagination from "@/components/Pagination";
+import { formatTableName } from "@/lib/dataset-format";
+import { BOX, LINK, TAG } from "@/lib/palette";
+import { useMediaQuery } from "@/lib/use-media-query";
 
 const PAGE_SIZE = 10;
 
@@ -39,125 +40,6 @@ type DatasetSigResult = {
   page: number;
 };
 
-const formatTableName = (tableName: string, mediumLabel: string | null) =>
-  mediumLabel ??
-  tableName
-    .replace(/_/g, " ")
-    .replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1));
-
-/* --- Pagination component --- */
-function Pagination({
-  page,
-  totalPages,
-  total,
-  loading,
-  onPageChange,
-}: {
-  page: number;
-  totalPages: number;
-  total: number;
-  loading: boolean;
-  onPageChange: (p: number) => void;
-}) {
-  const items: React.ReactNode[] = [];
-  if (totalPages > 1) {
-    const addBtn = (label: string | number, target: number, key: string) => {
-      const isActive = target === page;
-      const isDisabled = loading || target < 1 || target > totalPages;
-      items.push(
-        <button
-          key={key}
-          onClick={() => !isDisabled && onPageChange(target)}
-          disabled={isDisabled}
-          aria-current={isActive ? "page" : undefined}
-          style={{
-            padding: "6px 10px",
-            minWidth: 36,
-            background: isActive ? "#f3f4f6" : isDisabled ? "#f9fafb" : "#fff",
-            border: "1px solid #d1d5db",
-            color: "#1f2937",
-            borderRadius: 6,
-            cursor: isDisabled ? "not-allowed" : "pointer",
-            fontWeight: isActive ? 700 : 500,
-          }}
-        >
-          {label}
-        </button>,
-      );
-    };
-    addBtn(1, 1, "pg-1");
-    if (totalPages >= 2) addBtn(2, 2, "pg-2");
-    const surround: number[] = [];
-    for (let p = page - 2; p <= page + 2; p++) {
-      if (p >= 1 && p <= totalPages && p !== 1 && p !== 2 && p !== totalPages)
-        surround.push(p);
-    }
-    if (surround.length > 0 && Math.min(...surround) > 3)
-      items.push(
-        <span key="ell-1" style={{ color: "#6b7280", padding: "0 4px" }}>
-          ...
-        </span>,
-      );
-    surround.forEach((pn) => addBtn(pn, pn, `pg-${pn}`));
-    if (surround.length > 0 && Math.max(...surround) < totalPages - 1)
-      items.push(
-        <span key="ell-2" style={{ color: "#6b7280", padding: "0 4px" }}>
-          ...
-        </span>,
-      );
-    if (totalPages > 2) addBtn(totalPages, totalPages, "pg-last");
-  }
-
-  return (
-    <div
-      style={{
-        display: "flex",
-        gap: 8,
-        alignItems: "center",
-        justifyContent: "space-between",
-        padding: "8px 0",
-      }}
-    >
-      <div style={{ display: "flex", gap: 8 }}>
-        <button
-          onClick={() => onPageChange(Math.max(1, page - 1))}
-          disabled={page <= 1 || loading}
-          style={{
-            padding: "8px 12px",
-            background: page <= 1 || loading ? "#f9fafb" : "#fff",
-            border: "1px solid #d1d5db",
-            color: "#1f2937",
-            borderRadius: 8,
-            cursor: page <= 1 || loading ? "not-allowed" : "pointer",
-          }}
-        >
-          Prev
-        </button>
-        <button
-          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-          disabled={page >= totalPages || loading}
-          style={{
-            padding: "8px 12px",
-            background: page >= totalPages || loading ? "#f9fafb" : "#fff",
-            border: "1px solid #d1d5db",
-            color: "#1f2937",
-            borderRadius: 8,
-            cursor: page >= totalPages || loading ? "not-allowed" : "pointer",
-          }}
-        >
-          Next
-        </button>
-      </div>
-      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        {items}
-      </div>
-      <div style={{ color: "#6b7280", fontSize: 13, whiteSpace: "nowrap" }}>
-        Page {page} of {totalPages} ({total} genes)
-      </div>
-    </div>
-  );
-}
-
 /* --- Per-dataset significant rows section --- */
 function DatasetSection({
   meta,
@@ -170,33 +52,45 @@ function DatasetSection({
   sortBy: "pvalue" | "fdr";
   regulation: Regulation;
 }) {
-  const [result, setResult] = useState<DatasetSigResult | null>(null);
+  const filterKey = `${filterBy}:${sortBy}:${regulation}`;
+  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
+  if (prevFilterKey !== filterKey) {
+    setPrevFilterKey(filterKey);
     setPage(1);
-  }, [filterBy, sortBy, regulation]);
+  }
+
+  const fetchKey = `${meta.tableName}:${page}:${filterKey}`;
+  const [prevFetchKey, setPrevFetchKey] = useState(fetchKey);
+  const [result, setResult] = useState<DatasetSigResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  if (prevFetchKey !== fetchKey) {
+    setPrevFetchKey(fetchKey);
+    setResult(null);
+    setLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
-    setLoading(true);
-    fetch("/api/dataset-significant-rows", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tableName: meta.tableName,
-        page,
-        pageSize: PAGE_SIZE,
-        filterBy,
-        sortBy,
-        regulation,
-      }),
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      tableName: meta.tableName,
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
+      filterBy,
+      sortBy,
+      regulation,
+    });
+    fetch(`/api/dataset-significant-rows?${params}`, {
+      signal: controller.signal,
     })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
       .then((data) => {
+        if (controller.signal.aborted) return;
         setResult({
           rows: data.rows,
           totalRows: data.totalRows,
@@ -212,13 +106,16 @@ function DatasetSection({
         });
         setLoading(false);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (err instanceof Error && err.name === "AbortError") return;
         setResult(null);
+        setError(err instanceof Error ? err.message : "Failed to load");
         setLoading(false);
       });
+    return () => controller.abort();
   }, [meta.tableName, page, filterBy, sortBy, regulation]);
 
-  if (!loading && (!result || result.totalRows === 0)) return null;
+  if (!loading && !error && (!result || result.totalRows === 0)) return null;
 
   const totalPages = result
     ? Math.max(1, Math.ceil(result.totalRows / PAGE_SIZE))
@@ -257,7 +154,21 @@ function DatasetSection({
           Loading...
         </div>
       )}
-      {!loading && result && result.rows.length > 0 && (
+      {!loading && error && (
+        <div
+          role="alert"
+          style={{
+            margin: 12,
+            padding: "10px 14px",
+            borderRadius: 8,
+            fontSize: 13,
+            ...BOX.error,
+          }}
+        >
+          Failed to load significant rows: {error}
+        </div>
+      )}
+      {!loading && !error && result && result.rows.length > 0 && (
         <>
           <DataTable
             columns={result.displayColumns}
@@ -273,20 +184,15 @@ function DatasetSection({
             showSummary={false}
           />
           {totalPages > 1 && (
-            <div
-              style={{
-                padding: "4px 14px 8px",
-                borderTop: "1px solid #e5e7eb",
-              }}
-            >
-              <Pagination
-                page={page}
-                totalPages={totalPages}
-                total={result.totalRows}
-                loading={loading}
-                onPageChange={setPage}
-              />
-            </div>
+            <Pagination
+              page={page}
+              totalPages={totalPages}
+              total={result.totalRows}
+              loading={loading}
+              onPageChange={setPage}
+              summary={`Page ${page} of ${totalPages} (${result.totalRows} rows)`}
+              variant="bar"
+            />
           )}
         </>
       )}
@@ -313,13 +219,13 @@ export default function SignificantRowsPage() {
   const [organismFilter, setOrganismFilter] = useState<string | null>(null);
   const [regulation, setRegulation] = useState<Regulation>("any");
   const [datasetsLoading, setDatasetsLoading] = useState(true);
-  const [showToc, setShowToc] = useState(false);
+  const [datasetsError, setDatasetsError] = useState<string | null>(null);
+  const showToc = useMediaQuery("(min-width: 900px)", false);
   const router = useRouter();
 
-  // Initialize filters from URL query params on first load
-  const [initializedFromUrl, setInitializedFromUrl] = useState(false);
-  useEffect(() => {
-    if (!router.isReady || initializedFromUrl) return;
+  const [prevRouterReady, setPrevRouterReady] = useState(false);
+  if (router.isReady && !prevRouterReady) {
+    setPrevRouterReady(true);
     const { assay, condition, organism, reg } = router.query;
     if (typeof assay === "string") setAssayFilter(assay);
     if (typeof condition === "string") setConditionFilter(condition);
@@ -327,55 +233,84 @@ export default function SignificantRowsPage() {
     if (typeof reg === "string" && ["any", "up", "down"].includes(reg)) {
       setRegulation(reg as Regulation);
     }
-    setInitializedFromUrl(true);
-  }, [router.isReady, initializedFromUrl, router.query]);
+  }
 
   useEffect(() => {
-    const mql = window.matchMedia("(min-width: 900px)");
-    setShowToc(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setShowToc(e.matches);
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
-  }, []);
-
-  useEffect(() => {
-    fetch("/api/dataset-tables-with-pvalues")
+    const controller = new AbortController();
+    fetch("/api/dataset-tables-with-pvalues", { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json();
       })
       .then((data) => {
+        if (controller.signal.aborted) return;
+        setDatasetsError(null);
         setDatasetTables(data.tables);
         setAssayTypeLabels(data.assayTypeLabels ?? {});
         setConditionTypeLabels(data.conditionTypeLabels ?? {});
         setOrganismTypeLabels(data.organismTypeLabels ?? {});
         setDatasetsLoading(false);
       })
-      .catch(() => setDatasetsLoading(false));
+      .catch((err) => {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setDatasetsError(
+          err instanceof Error ? err.message : "Failed to load datasets",
+        );
+        setDatasetsLoading(false);
+      });
+    return () => controller.abort();
   }, []);
 
   const tocGroups = useAssayGroups(datasetTables, assayTypeLabels);
+  const filteredTocGroups = useMemo(
+    () =>
+      tocGroups
+        .filter((group) => !assayFilter || group.assayKey === assayFilter)
+        .map((group) => ({
+          ...group,
+          items: (group.items as DatasetTableMeta[]).filter((t) => {
+            const hasCol =
+              sigFilterBy === "pvalue" ? t.pvalueColumn : t.fdrColumn;
+            if (!hasCol) return false;
+            if (regulation !== "any" && !t.effectColumn) return false;
+            if (
+              conditionFilter &&
+              !(t.condition ?? []).includes(conditionFilter)
+            )
+              return false;
+            if (
+              organismFilter &&
+              !(t.organismKey ?? []).includes(organismFilter)
+            )
+              return false;
+            return true;
+          }),
+        }))
+        .filter((group) => group.items.length > 0),
+    [
+      tocGroups,
+      assayFilter,
+      sigFilterBy,
+      regulation,
+      conditionFilter,
+      organismFilter,
+    ],
+  );
 
   // Derive available assay/condition filters from dataset tables
   const availableAssays = [
     ...new Set(
-      datasetTables
-        .flatMap((t) => t.assay ?? [])
-        .filter(Boolean),
+      datasetTables.flatMap((t) => t.assay ?? []).filter(Boolean),
     ),
   ].sort();
   const availableConditions = [
     ...new Set(
-      datasetTables
-        .flatMap((t) => t.condition ?? [])
-        .filter(Boolean),
+      datasetTables.flatMap((t) => t.condition ?? []).filter(Boolean),
     ),
   ].sort();
   const availableOrganisms = [
     ...new Set(
-      datasetTables
-        .flatMap((t) => t.organismKey ?? [])
-        .filter(Boolean),
+      datasetTables.flatMap((t) => t.organismKey ?? []).filter(Boolean),
     ),
   ].sort();
 
@@ -390,52 +325,95 @@ export default function SignificantRowsPage() {
   };
 
   return (
-    <>
-      <Head>
-        <title>Significant Rows by Dataset &mdash; SSPsyGene</title>
-      </Head>
-      <Header />
-      <main
+    <PageLayout
+      title="Significant Rows by Dataset — SSPsyGene"
+      maxWidth={showToc ? 1200 : 1000}
+    >
+      <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 8 }}>
+        Significant Rows (&lt; 0.05) by Dataset
+      </h1>
+      <p
         style={{
-          maxWidth: showToc ? 1200 : 1000,
-          margin: "0 auto",
-          padding: "24px 16px",
-          color: "#1f2937",
+          color: "#4b5563",
+          fontSize: 15,
+          lineHeight: 1.7,
+          marginBottom: 20,
         }}
       >
-        <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 8 }}>
-          Significant Rows (&lt; 0.05) by Dataset
-        </h1>
-        <p
-          style={{
-            color: "#4b5563",
-            fontSize: 15,
-            lineHeight: 1.7,
-            marginBottom: 20,
-          }}
+        Browse the most significant rows from each dataset table. Use the
+        filters below to narrow by assay type, condition, and significance
+        measure.{" "}
+        <Link
+          href="/most-significant"
+          style={{ color: LINK.color, textDecoration: "none" }}
         >
-          Browse the most significant rows from each dataset table. Use the
-          filters below to narrow by assay type, condition, and significance
-          measure.{" "}
-          <Link
-            href="/most-significant"
-            style={{ color: "#2563eb", textDecoration: "none" }}
-          >
-            See gene ranking by combined p-values &rarr;
-          </Link>
-        </p>
+          See gene ranking by combined p-values &rarr;
+        </Link>
+      </p>
 
-        {/* Regulation, assay, condition, organism filters */}
+      {/* Regulation, assay, condition, organism filters */}
+      <div
+        style={{
+          marginBottom: 12,
+          background: "#f9fafb",
+          border: "1px solid #e5e7eb",
+          borderRadius: 8,
+          padding: "10px 14px",
+          fontSize: 13,
+        }}
+      >
         <div
           style={{
-            marginBottom: 12,
-            background: "#f9fafb",
-            border: "1px solid #e5e7eb",
-            borderRadius: 8,
-            padding: "10px 14px",
-            fontSize: 13,
+            display: "flex",
+            alignItems: "center",
+            gap: 14,
+            flexWrap: "wrap",
+            marginBottom:
+              availableAssays.length > 0 ||
+              availableConditions.length > 0 ||
+              availableOrganisms.length > 0
+                ? 8
+                : 0,
           }}
         >
+          <span
+            style={{
+              fontWeight: 600,
+              color: "#374151",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Regulation:
+          </span>
+          <label style={radioLabelStyle}>
+            <input
+              type="radio"
+              name="regulationFilter"
+              checked={regulation === "any"}
+              onChange={() => setRegulation("any")}
+            />
+            All
+          </label>
+          <label style={radioLabelStyle}>
+            <input
+              type="radio"
+              name="regulationFilter"
+              checked={regulation === "up"}
+              onChange={() => setRegulation("up")}
+            />
+            Up-regulated
+          </label>
+          <label style={radioLabelStyle}>
+            <input
+              type="radio"
+              name="regulationFilter"
+              checked={regulation === "down"}
+              onChange={() => setRegulation("down")}
+            />
+            Down-regulated
+          </label>
+        </div>
+        {availableAssays.length > 0 && (
           <div
             style={{
               display: "flex",
@@ -443,9 +421,7 @@ export default function SignificantRowsPage() {
               gap: 14,
               flexWrap: "wrap",
               marginBottom:
-                availableAssays.length > 0 ||
-                availableConditions.length > 0 ||
-                availableOrganisms.length > 0
+                availableConditions.length > 0 || availableOrganisms.length > 0
                   ? 8
                   : 0,
             }}
@@ -457,305 +433,244 @@ export default function SignificantRowsPage() {
                 whiteSpace: "nowrap",
               }}
             >
-              Regulation:
+              Assay type:
             </span>
             <label style={radioLabelStyle}>
               <input
                 type="radio"
-                name="regulationFilter"
-                checked={regulation === "any"}
-                onChange={() => setRegulation("any")}
+                name="assayFilter"
+                checked={assayFilter === null}
+                onChange={() => setAssayFilter(null)}
               />
               All
             </label>
-            <label style={radioLabelStyle}>
-              <input
-                type="radio"
-                name="regulationFilter"
-                checked={regulation === "up"}
-                onChange={() => setRegulation("up")}
-              />
-              Up-regulated
-            </label>
-            <label style={radioLabelStyle}>
-              <input
-                type="radio"
-                name="regulationFilter"
-                checked={regulation === "down"}
-                onChange={() => setRegulation("down")}
-              />
-              Down-regulated
-            </label>
+            {availableAssays.map((key) => (
+              <label key={key} style={radioLabelStyle}>
+                <input
+                  type="radio"
+                  name="assayFilter"
+                  checked={assayFilter === key}
+                  onChange={() => setAssayFilter(key)}
+                />
+                {assayTypeLabels[key] || key}
+              </label>
+            ))}
           </div>
-          {availableAssays.length > 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 14,
-                  flexWrap: "wrap",
-                  marginBottom:
-                    availableConditions.length > 0 ||
-                    availableOrganisms.length > 0
-                      ? 8
-                      : 0,
-                }}
-              >
-                <span
-                  style={{
-                    fontWeight: 600,
-                    color: "#374151",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  Assay type:
-                </span>
-                <label style={radioLabelStyle}>
-                  <input
-                    type="radio"
-                    name="assayFilter"
-                    checked={assayFilter === null}
-                    onChange={() => setAssayFilter(null)}
-                  />
-                  All
-                </label>
-                {availableAssays.map((key) => (
-                  <label key={key} style={radioLabelStyle}>
-                    <input
-                      type="radio"
-                      name="assayFilter"
-                      checked={assayFilter === key}
-                      onChange={() => setAssayFilter(key)}
-                    />
-                    {assayTypeLabels[key] || key}
-                  </label>
-                ))}
-              </div>
-            )}
-            {availableConditions.length > 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 14,
-                  flexWrap: "wrap",
-                  marginBottom: availableOrganisms.length > 0 ? 8 : 0,
-                }}
-              >
-                <span
-                  style={{
-                    fontWeight: 600,
-                    color: "#374151",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  Condition:
-                </span>
-                <label style={radioLabelStyle}>
-                  <input
-                    type="radio"
-                    name="conditionFilter"
-                    checked={conditionFilter === null}
-                    onChange={() => setConditionFilter(null)}
-                  />
-                  All
-                </label>
-                {availableConditions.map((key) => (
-                  <label key={key} style={radioLabelStyle}>
-                    <input
-                      type="radio"
-                      name="conditionFilter"
-                      checked={conditionFilter === key}
-                      onChange={() => setConditionFilter(key)}
-                    />
-                    {conditionTypeLabels[key] || key}
-                  </label>
-                ))}
-              </div>
-            )}
-            {availableOrganisms.length > 0 && (
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 14,
-                  flexWrap: "wrap",
-                }}
-              >
-                <span
-                  style={{
-                    fontWeight: 600,
-                    color: "#374151",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  Organism:
-                </span>
-                <label style={radioLabelStyle}>
-                  <input
-                    type="radio"
-                    name="organismFilter"
-                    checked={organismFilter === null}
-                    onChange={() => setOrganismFilter(null)}
-                  />
-                  All
-                </label>
-                {availableOrganisms.map((key) => (
-                  <label key={key} style={radioLabelStyle}>
-                    <input
-                      type="radio"
-                      name="organismFilter"
-                      checked={organismFilter === key}
-                      onChange={() => setOrganismFilter(key)}
-                    />
-                    {organismTypeLabels[key] || key}
-                  </label>
-                ))}
-              </div>
-            )}
-        </div>
-
-        {/* Filter/sort controls */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 16,
-            marginBottom: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        )}
+        {availableConditions.length > 0 && (
           <div
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 8,
+              gap: 14,
+              flexWrap: "wrap",
+              marginBottom: availableOrganisms.length > 0 ? 8 : 0,
+            }}
+          >
+            <span
+              style={{
+                fontWeight: 600,
+                color: "#374151",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Condition:
+            </span>
+            <label style={radioLabelStyle}>
+              <input
+                type="radio"
+                name="conditionFilter"
+                checked={conditionFilter === null}
+                onChange={() => setConditionFilter(null)}
+              />
+              All
+            </label>
+            {availableConditions.map((key) => (
+              <label key={key} style={radioLabelStyle}>
+                <input
+                  type="radio"
+                  name="conditionFilter"
+                  checked={conditionFilter === key}
+                  onChange={() => setConditionFilter(key)}
+                />
+                {conditionTypeLabels[key] || key}
+              </label>
+            ))}
+          </div>
+        )}
+        {availableOrganisms.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 14,
+              flexWrap: "wrap",
+            }}
+          >
+            <span
+              style={{
+                fontWeight: 600,
+                color: "#374151",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Organism:
+            </span>
+            <label style={radioLabelStyle}>
+              <input
+                type="radio"
+                name="organismFilter"
+                checked={organismFilter === null}
+                onChange={() => setOrganismFilter(null)}
+              />
+              All
+            </label>
+            {availableOrganisms.map((key) => (
+              <label key={key} style={radioLabelStyle}>
+                <input
+                  type="radio"
+                  name="organismFilter"
+                  checked={organismFilter === key}
+                  onChange={() => setOrganismFilter(key)}
+                />
+                {organismTypeLabels[key] || key}
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Filter/sort controls */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 16,
+          marginBottom: 12,
+          flexWrap: "wrap",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 13,
+          }}
+        >
+          <span style={{ color: "#6b7280" }}>Rows where</span>
+          <select
+            aria-label="Significance filter measure"
+            value={sigFilterBy}
+            onChange={(e) =>
+              setSigFilterBy(e.target.value as "pvalue" | "fdr")
+            }
+            style={{
+              padding: "4px 8px",
+              borderRadius: 6,
+              border: "1px solid #d1d5db",
               fontSize: 13,
             }}
           >
-            <span style={{ color: "#6b7280" }}>Rows where</span>
-            <select
-              value={sigFilterBy}
-              onChange={(e) =>
-                setSigFilterBy(e.target.value as "pvalue" | "fdr")
-              }
-              style={{
-                padding: "4px 8px",
-                borderRadius: 6,
-                border: "1px solid #d1d5db",
-                fontSize: 13,
-              }}
-            >
-              <option value="pvalue">p-value</option>
-              <option value="fdr">FDR</option>
-            </select>
-            <span style={{ color: "#6b7280" }}>&lt; 0.05, sorted by</span>
-            <select
-              value={sigSortBy}
-              onChange={(e) => setSigSortBy(e.target.value as "pvalue" | "fdr")}
-              style={{
-                padding: "4px 8px",
-                borderRadius: 6,
-                border: "1px solid #d1d5db",
-                fontSize: 13,
-              }}
-            >
-              <option value="pvalue">p-value</option>
-              <option value="fdr">FDR</option>
-            </select>
-          </div>
+            <option value="pvalue">p-value</option>
+            <option value="fdr">FDR</option>
+          </select>
+          <span style={{ color: "#6b7280" }}>&lt; 0.05, sorted by</span>
+          <select
+            aria-label="Significance sort measure"
+            value={sigSortBy}
+            onChange={(e) => setSigSortBy(e.target.value as "pvalue" | "fdr")}
+            style={{
+              padding: "4px 8px",
+              borderRadius: 6,
+              border: "1px solid #d1d5db",
+              fontSize: 13,
+            }}
+          >
+            <option value="pvalue">p-value</option>
+            <option value="fdr">FDR</option>
+          </select>
         </div>
+      </div>
 
-        <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
-          {showToc && tocGroups.length > 0 && (
-            <DatasetToc groups={tocGroups} anchorPrefix="sig-dataset-" />
-          )}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            {datasetsLoading ? (
-              <div style={{ color: "#6b7280", padding: "12px 0" }}>
-                Loading datasets...
-              </div>
-            ) : (
-              tocGroups
-                .filter(
-                  (group) => !assayFilter || group.assayKey === assayFilter,
-                )
-                .map((group) => {
-                  const items = group.items as DatasetTableMeta[];
-                  const filtered = items.filter((t) => {
-                    const hasCol =
-                      sigFilterBy === "pvalue" ? t.pvalueColumn : t.fdrColumn;
-                    if (!hasCol) return false;
-                    if (regulation !== "any" && !t.effectColumn) return false;
-                    if (
-                      conditionFilter &&
-                      !(t.condition ?? []).includes(conditionFilter)
-                    )
-                      return false;
-                    if (
-                      organismFilter &&
-                      !(t.organismKey ?? []).includes(organismFilter)
-                    )
-                      return false;
-                    return true;
-                  });
-                  if (filtered.length === 0) return null;
-                  return (
-                    <div key={group.assayKey}>
-                      {tocGroups.length > 1 && (
-                        <div
-                          style={{
-                            marginTop: 24,
-                            marginBottom: 6,
-                            padding: "8px 0",
-                            borderBottom: `2px solid ${TAG.assay.background}`,
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 8,
-                          }}
-                        >
-                          <span
-                            style={{
-                              fontSize: 13,
-                              fontWeight: 600,
-                              color: TAG.assay.color,
-                              backgroundColor: TAG.assay.background,
-                              borderRadius: 9999,
-                              padding: "3px 10px",
-                              textTransform: "uppercase",
-                              letterSpacing: "0.03em",
-                            }}
-                          >
-                            {group.label}
-                          </span>
-                          <span style={{ fontSize: 13, color: "#6b7280" }}>
-                            {filtered.length} dataset
-                            {filtered.length !== 1 ? "s" : ""}
-                          </span>
-                        </div>
-                      )}
-                      {filtered.map((t) => (
-                        <div
-                          key={t.tableName}
-                          id={`sig-dataset-${t.tableName}`}
-                          style={{ scrollMarginTop: 16 }}
-                        >
-                          <DatasetSection
-                            meta={t}
-                            filterBy={sigFilterBy}
-                            sortBy={sigSortBy}
-                            regulation={regulation}
-                          />
-                        </div>
-                      ))}
+      <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
+        {showToc && filteredTocGroups.length > 0 && (
+          <DatasetToc groups={filteredTocGroups} anchorPrefix="sig-dataset-" />
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {datasetsLoading ? (
+            <div style={{ color: "#6b7280", padding: "12px 0" }}>
+              Loading datasets...
+            </div>
+          ) : datasetsError ? (
+            <div
+              role="alert"
+              style={{
+                padding: "12px 14px",
+                borderRadius: 8,
+                fontSize: 14,
+                ...BOX.error,
+              }}
+            >
+              Failed to load datasets: {datasetsError}
+            </div>
+          ) : (
+            filteredTocGroups.map((group) => {
+              const filtered = group.items as DatasetTableMeta[];
+              return (
+                <div key={group.assayKey}>
+                  {filteredTocGroups.length > 1 && (
+                    <div
+                      style={{
+                        marginTop: 24,
+                        marginBottom: 6,
+                        padding: "8px 0",
+                        borderBottom: `2px solid ${TAG.assay.background}`,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 600,
+                          color: TAG.assay.color,
+                          backgroundColor: TAG.assay.background,
+                          borderRadius: 9999,
+                          padding: "3px 10px",
+                          textTransform: "uppercase",
+                          letterSpacing: "0.03em",
+                        }}
+                      >
+                        {group.label}
+                      </span>
+                      <span style={{ fontSize: 13, color: "#6b7280" }}>
+                        {filtered.length} dataset
+                        {filtered.length !== 1 ? "s" : ""}
+                      </span>
                     </div>
-                  );
-                })
-            )}
-          </div>
+                  )}
+                  {filtered.map((t) => (
+                    <div
+                      key={t.tableName}
+                      id={`sig-dataset-${t.tableName}`}
+                      style={{ scrollMarginTop: 16 }}
+                    >
+                      <DatasetSection
+                        meta={t}
+                        filterBy={sigFilterBy}
+                        sortBy={sigSortBy}
+                        regulation={regulation}
+                      />
+                    </div>
+                  ))}
+                </div>
+              );
+            })
+          )}
         </div>
-      </main>
-      <Footer />
-    </>
+      </div>
+    </PageLayout>
   );
 }

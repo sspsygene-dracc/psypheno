@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from pathlib import Path
-import sqlite3
-from typing import Any
 import logging
+import sqlite3
+from pathlib import Path
+from typing import Any
 
 
 class NewSqlite3:
     def __init__(self, final_path: Path, logger: logging.Logger):
-        self.loggger = logger
+        self.logger = logger
         self._conn: sqlite3.Connection | None = None
         self._cursor: sqlite3.Cursor | None = None
         self.final_path: Path = final_path
@@ -29,9 +29,9 @@ class NewSqlite3:
         if exc_type is None and self._conn is not None:
             self._conn.commit()
         if exc_type is None and self._cursor is not None:
-            self.loggger.info("Optimizing sqlite3 at %s", self.final_path)
+            self.logger.info("Optimizing sqlite3 at %s", self.final_path)
             self._cursor.execute("PRAGMA optimize")
-            self.loggger.info("Done optimizing sqlite3 at %s", self.final_path)
+            self.logger.info("Done optimizing sqlite3 at %s", self.final_path)
         if self._cursor is not None:
             self._cursor.close()
         if self._conn is not None:

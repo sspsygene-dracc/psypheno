@@ -1,4 +1,5 @@
 import { type ReactNode } from "react";
+import { LINK } from "@/lib/palette";
 
 export type LlmResult = {
   pubmedLinks: string | null;
@@ -25,7 +26,7 @@ export function renderPubmedLinks(linksStr: string): ReactNode {
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            style={{ color: "#2563eb", textDecoration: "underline" }}
+            style={{ color: LINK.color, textDecoration: "underline" }}
           >
             [{i + 1}]
           </a>

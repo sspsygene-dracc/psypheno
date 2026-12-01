@@ -1,8 +1,7 @@
-import { REGIONS_ENABLED } from "@/lib/features";
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
-import { getDb, tableExists } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
+import { withApiHandler } from "@/lib/api-handler";
+import { REGIONS_ENABLED } from "@/lib/features";
+import { columnExists, getDb, tableExists } from "@/lib/db";
 import { fetchGeneSuggestions } from "@/lib/suggestions";
 import {
   buildGeneQuery,
@@ -25,11 +24,12 @@ import { NOT_PERTURBED_TABLES } from "@/lib/brain-regions";
  *   ?gene=Z                 old links: Z perturbed *or* measured.
  *
  * "Matched" means the gene appears there, not that it is significant. Tables
- * in NOT_PERTURBED_TABLES never match on their perturbed column (it isn't a
- * perturbation); they're listed under `excluded` when they would have. For
- * perturbed-only queries on overview-matrix tables it adds the gene's
- * significant / measured readout counts. The page places the tables on the
- * drawings with the same region rules as the dataset view.
+ * with a `not_perturbed_reason` (or in NOT_PERTURBED_TABLES) never match on
+ * their perturbed column (it isn't a perturbation); they're listed under
+ * `excluded` when they would have. For perturbed-only queries on
+ * overview-matrix tables it adds the gene's significant / measured readout
+ * counts. The page places the tables on the drawings with the same region
+ * rules as the dataset view.
  */
 
 const symbol = z.string().trim().min(1).max(64);
@@ -41,7 +41,11 @@ const querySchema = z
   })
   .refine((q) => q.perturbed || q.target || q.gene);
 
-export type GeneRef = { centralGeneId: number; symbol: string; humanSymbol: string | null };
+export type GeneRef = {
+  centralGeneId: number;
+  symbol: string;
+  humanSymbol: string | null;
+};
 
 /** How the query matched a table. */
 export type GeneMatchRole = "perturbed" | "measured" | "pair";
@@ -63,17 +67,23 @@ export type GeneRegionsResponse = {
   /** Symbols in the query that matched no gene. */
   notFound: string[];
   tables: GeneRegionsTable[];
-  /** Tables left out on purpose (NOT_PERTURBED_TABLES), with the reason. */
+  /** Tables left out on purpose (`not_perturbed_reason` / `NOT_PERTURBED_TABLES`), with the reason. */
   excluded: Array<{ table: string; reason: string }>;
 };
 
 /** Same resolution as the home page: exact human symbol, exact mouse-only symbol, else the best suggestion. */
 function resolve(query: string): GeneRef | null {
-  const suggestions = fetchGeneSuggestions(query, 8).filter((s) => s.centralGeneId >= 0);
+  const suggestions = fetchGeneSuggestions(query, 8).filter(
+    (s) => s.centralGeneId >= 0,
+  );
   const upper = query.toUpperCase();
   const pick =
     suggestions.find((s) => s.humanSymbol?.toUpperCase() === upper) ??
-    suggestions.find((s) => !s.humanSymbol && (s.mouseSymbols ?? []).some((m) => m.toUpperCase() === upper)) ??
+    suggestions.find(
+      (s) =>
+        !s.humanSymbol &&
+        (s.mouseSymbols ?? []).some((m) => m.toUpperCase() === upper),
+    ) ??
     suggestions[0] ??
     null;
   if (!pick) return null;
@@ -84,22 +94,16 @@ function resolve(query: string): GeneRef | null {
   };
 }
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse<GeneRegionsResponse | { error: string }>,
-) {
-  if (!REGIONS_ENABLED) return res.status(404).json({ error: "Not found" });
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-  const parsed = querySchema.safeParse(req.query);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid query parameters" });
-  }
-  const q = parsed.data;
-
-  try {
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    enabled: REGIONS_ENABLED,
+    querySchema,
+    errorLabel: "gene-regions",
+    invalidQueryMessage: "Invalid query parameters",
+  },
+  ({ query: q }): GeneRegionsResponse => {
     const pairMode = !!(q.perturbed || q.target);
     const perturbed = pairMode && q.perturbed ? resolve(q.perturbed) : null;
     const target = pairMode && q.target ? resolve(q.target) : null;
@@ -109,20 +113,44 @@ export default async function handler(
       ...(pairMode && q.target && !target ? [q.target] : []),
       ...(!pairMode && q.gene && !either ? [q.gene] : []),
     ];
-    const empty: GeneRegionsResponse = { perturbed, target, either, notFound, tables: [], excluded: [] };
+    const empty: GeneRegionsResponse = {
+      perturbed,
+      target,
+      either,
+      notFound,
+      tables: [],
+      excluded: [],
+    };
     if (notFound.length > 0) {
-      setReadCacheHeaders(res);
-      return res.status(200).json(empty);
+      return empty;
     }
 
     const db = getDb();
+    const notPerturbedCol = columnExists(
+      db,
+      "data_tables",
+      "not_perturbed_reason",
+    )
+      ? "not_perturbed_reason"
+      : "NULL AS not_perturbed_reason";
     const rows = db
-      .prepare("SELECT table_name, link_tables, display_columns FROM data_tables ORDER BY table_name")
-      .all() as Array<{ table_name: string; link_tables: string | null; display_columns: string }>;
+      .prepare(
+        `SELECT table_name, link_tables, display_columns, ${notPerturbedCol} FROM data_tables ORDER BY table_name`,
+      )
+      .all() as Array<{
+      table_name: string;
+      link_tables: string | null;
+      display_columns: string;
+      not_perturbed_reason: string | null;
+    }>;
 
     // One row with the given perturbed / target gene ids (either may be
     // null), exactly as the home page's gene search builds it.
-    const hasRow = (r: (typeof rows)[number], p: number | null, t: number | null): boolean => {
+    const hasRow = (
+      r: (typeof rows)[number],
+      p: number | null,
+      t: number | null,
+    ): boolean => {
       const displayCols = parseDisplayColumns(r.display_columns);
       if (displayCols.length === 0) return false;
       const built = buildGeneQuery({
@@ -133,17 +161,27 @@ export default async function handler(
         targetCentralGeneId: t,
       });
       if (!built) return false;
-      return !!db.prepare(`SELECT 1 ${built.fromAndWhere} LIMIT 1`).get(...built.params);
+      return !!db
+        .prepare(`SELECT 1 ${built.fromAndWhere} LIMIT 1`)
+        .get(...built.params);
     };
-    const inLinkTables = (r: (typeof rows)[number], dir: "perturbed" | "target", id: number) =>
+    const inLinkTables = (
+      r: (typeof rows)[number],
+      dir: "perturbed" | "target",
+      id: number,
+    ) =>
       parseLinkTablesForDirection(r.link_tables ?? "", dir).some(
-        (lt) => !!db.prepare(`SELECT 1 FROM ${lt} WHERE central_gene_id = ? LIMIT 1`).get(id),
+        (lt) =>
+          !!db
+            .prepare(`SELECT 1 FROM ${lt} WHERE central_gene_id = ? LIMIT 1`)
+            .get(id),
       );
 
     const tables: GeneRegionsTable[] = [];
     const excluded: GeneRegionsResponse["excluded"] = [];
     for (const r of rows) {
-      const notPerturbed = NOT_PERTURBED_TABLES[r.table_name];
+      const notPerturbed =
+        r.not_perturbed_reason ?? NOT_PERTURBED_TABLES[r.table_name];
       if (either) {
         const isPert = inLinkTables(r, "perturbed", either.centralGeneId);
         const isMeas = inLinkTables(r, "target", either.centralGeneId);
@@ -164,7 +202,15 @@ export default async function handler(
         excluded.push({ table: r.table_name, reason: notPerturbed });
         continue;
       }
-      tables.push({ table: r.table_name, role: p !== null && t !== null ? "pair" : p !== null ? "perturbed" : "measured" });
+      tables.push({
+        table: r.table_name,
+        role:
+          p !== null && t !== null
+            ? "pair"
+            : p !== null
+              ? "perturbed"
+              : "measured",
+      });
     }
 
     // Readout counts for a perturbed gene (perturbed-only queries).
@@ -181,17 +227,24 @@ export default async function handler(
              JOIN overview.overview_matrix_summary_columns s ON s.source_table = c.source_table
             WHERE c.central_gene_id = ?`,
         )
-        .all(countsFor.centralGeneId) as Array<{ t: string; nSig: number; nMeasured: number; sigRule: string }>;
+        .all(countsFor.centralGeneId) as Array<{
+        t: string;
+        nSig: number;
+        nMeasured: number;
+        sigRule: string;
+      }>;
       for (const s of summary) {
-        const t = tables.find((x) => x.table === s.t);
-        if (t && t.role === "perturbed") Object.assign(t, { nSig: s.nSig, nMeasured: s.nMeasured, sigRule: s.sigRule });
+        const tbl = tables.find((x) => x.table === s.t);
+        if (tbl && tbl.role === "perturbed") {
+          Object.assign(tbl, {
+            nSig: s.nSig,
+            nMeasured: s.nMeasured,
+            sigRule: s.sigRule,
+          });
+        }
       }
     }
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({ ...empty, tables, excluded });
-  } catch (err) {
-    console.error("gene-regions handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { ...empty, tables, excluded };
+  },
+);

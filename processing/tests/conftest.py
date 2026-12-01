@@ -159,8 +159,8 @@ def mini_data_root(
 
 def _reset_module_caches() -> None:
     """Clear caches that close over `SSPSYGENE_DATA_DIR` / `SSPSYGENE_CONFIG_JSON`."""
-    from processing import config as _config
     import processing.central_gene_table as _cgt
+    from processing import config as _config
 
     _config.get_sspsygene_config.cache_clear()
     _cgt._CENTRAL_GENE_TABLE = None

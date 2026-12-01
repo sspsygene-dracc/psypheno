@@ -16,55 +16,27 @@ Each runs in its own directory with the current Python interpreter (the venv
 from __future__ import annotations
 
 import concurrent.futures
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import click
-import yaml
 
-from processing.deploy import _detect_missing_input_file
+from processing.deploy_ops.site_steps import _detect_missing_input_file
+from processing.ops.dataset_paths import config_in_paths, local_datasets_dir
 
 PREPROCESS_TIMEOUT = 1800
 DEFAULT_WORKERS = 8
 
 
-def _local_datasets_dir() -> Path:
-    """Resolve the local ``data/datasets`` directory from the environment."""
-    data_dir = os.environ.get("SSPSYGENE_DATA_DIR")
-    if not data_dir:
-        raise click.ClickException(
-            "SSPSYGENE_DATA_DIR is not set (see docs/development.md)."
-        )
-    root = "datasets"
-    cfg = os.environ.get("SSPSYGENE_CONFIG_JSON")
-    if cfg and Path(cfg).exists():
-        try:
-            with open(cfg) as f:
-                root = json.load(f).get("table_config_root", "datasets")
-        except (json.JSONDecodeError, OSError):
-            pass
-    return Path(data_dir) / root
-
-
 def _missing_inpaths(dataset_dir: Path) -> list[str]:
     """``in_path`` files declared by the dataset's config.yaml that are absent."""
-    cfg = dataset_dir / "config.yaml"
-    if not cfg.exists():
-        return []
-    try:
-        with open(cfg) as f:
-            data = yaml.safe_load(f) or {}
-    except yaml.YAMLError:
-        return []
-    missing = []
-    for table in data.get("tables", []):
-        in_path = table.get("in_path")
-        if in_path and not (dataset_dir / in_path).exists():
-            missing.append(in_path)
-    return missing
+    return [
+        in_path
+        for in_path in config_in_paths(dataset_dir)
+        if not (dataset_dir / in_path).exists()
+    ]
 
 
 def _run_one(dataset_dir: Path) -> tuple[str, int, str]:
@@ -90,7 +62,7 @@ def run_local_preprocess(
     max_workers: int,
 ) -> None:
     """Run ``preprocess.py`` for datasets missing an ``in_path`` file (or *all*)."""
-    datasets_dir = _local_datasets_dir()
+    datasets_dir = local_datasets_dir()
     if not datasets_dir.is_dir():
         raise click.ClickException(f"Local datasets dir not found: {datasets_dir}")
 
@@ -131,7 +103,6 @@ def run_local_preprocess(
     workers = max(1, min(max_workers, len(targets)))
     click.echo(f"\nExecuting with {workers} parallel worker(s)…\n")
     failures: list[str] = []
-    # dataset name -> the input file it couldn't open, for the summary below.
     missing_inputs: dict[str, str] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(_run_one, d) for d in targets]
@@ -156,13 +127,8 @@ def run_local_preprocess(
                 failures.append(name)
 
     if failures:
-        # Carry the remedy in the exception message itself — the per-failure
-        # hints above are buried under the captured tracebacks by the time the
-        # run ends.
         detail = ""
         if missing_inputs:
-            # pull-data's --dataset is single-valued (repeating it would
-            # silently keep only the last), so emit one command per dataset.
             names = "\n      ".join(
                 f"sspsygene pull-data --dataset {n}" for n in sorted(missing_inputs)
             )

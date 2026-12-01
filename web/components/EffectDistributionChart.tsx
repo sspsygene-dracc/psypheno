@@ -155,26 +155,34 @@ export default function EffectDistributionChart({
   geneSymbol?: string;
   perturbedGeneSymbol?: string;
 }) {
+  const requestKey = `${tableName}:${perturbedCentralGeneId ?? ""}:${targetCentralGeneId ?? ""}`;
+  const [prevRequestKey, setPrevRequestKey] = useState(requestKey);
   const [data, setData] = useState<DistributionResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedDot | null>(null);
   const [cycle, setCycle] = useState<DotCycle | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
+  if (prevRequestKey !== requestKey) {
+    setPrevRequestKey(requestKey);
+    setData(null);
     setLoading(true);
     setError(null);
     setSelected(null);
     setCycle(null);
-    fetch("/api/effect-distribution", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        tableName,
-        perturbedCentralGeneId,
-        targetCentralGeneId,
-      }),
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ tableName });
+    if (perturbedCentralGeneId != null) {
+      params.set("perturbedCentralGeneId", String(perturbedCentralGeneId));
+    }
+    if (targetCentralGeneId != null) {
+      params.set("targetCentralGeneId", String(targetCentralGeneId));
+    }
+    fetch(`/api/effect-distribution?${params}`, {
+      signal: controller.signal,
     })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -187,13 +195,14 @@ export default function EffectDistributionChart({
         }
       })
       .catch((e) => {
-        if (!cancelled) {
+        if (!cancelled && !(e instanceof Error && e.name === "AbortError")) {
           setError(String(e));
           setLoading(false);
         }
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [tableName, perturbedCentralGeneId, targetCentralGeneId]);
 

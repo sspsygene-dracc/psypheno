@@ -22,7 +22,6 @@ from processing.overview_matrix import (
     resolve_panel_gene_ids,
 )
 
-
 MODALITIES = [
     ("expression", '["expression"]', 0),
     ("behavior", '["behavior"]', 1),
@@ -1082,3 +1081,204 @@ def test_materialize_ignores_wrong_json_types_for_phenotype_columns_and_signific
 
     assert set(_cells(conn, "bad_types")) == {(1, "T1"), (2, "T1")}
     assert _inferred(conn, "bad_types") == set()
+
+
+# --- M5.6 decomposition, caching, unified inference & facade contracts ------
+
+
+def test_overview_matrix_facade_exports_all_contract_symbols() -> None:
+    import processing.overview_matrix as facade
+    from processing.overview import runner
+
+    for name in (
+        "materialize_overview_matrix",
+        "load_panel_symbols",
+        "resolve_panel_gene_ids",
+        "infer_measured_readouts",
+        "run_overview_matrix",
+        "NEG_LOG_P_MAX",
+        "NEG_LOG_P_MIN",
+        "_neg_log_p",
+    ):
+        assert hasattr(facade, name), f"Missing facade export: {name}"
+    assert facade.run_overview_matrix is runner.run_overview_matrix
+    assert facade.materialize_overview_matrix is runner.materialize_overview_matrix
+
+
+def test_group_to_genes_cached_once_per_table_across_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expansion, conditions, and collation share one cached group_to_genes lookup."""
+    from processing.overview import axes, conditions, panel, runner
+
+    conn = _make_db()
+    conn.execute("ALTER TABLE data_tables ADD COLUMN overview_matrix_condition_columns TEXT")
+    conn.execute(
+        "CREATE TABLE multi_step (id INTEGER, grp TEXT, tgt TEXT, ctx TEXT, p REAL, fdr REAL)"
+    )
+    conn.executemany(
+        "INSERT INTO multi_step VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (1, "AAA", "T1", "c1", 0.001, 0.01),
+            (2, "BBB", "T1", "c1", 0.002, 0.02),
+        ],
+    )
+    _add_link(conn, "multi_step__pert", [(1, 1), (2, 2)])
+    _add_link(conn, "multi_step__tgt", [(3, 1), (3, 2)])
+    _register(
+        conn,
+        "multi_step",
+        "perturbation_deg",
+        "tgt:multi_step__tgt:target,grp:multi_step__pert:perturbed",
+        pvalue_column="p",
+        fdr_column="fdr",
+    )
+    conn.execute(
+        "UPDATE data_tables SET overview_matrix_condition_columns = ? WHERE table_name = 'multi_step'",
+        (json.dumps(["ctx"]),),
+    )
+
+    calls: list[tuple[str, str, str]] = []
+    real_group_to_genes = panel.group_to_genes
+
+    def spy_group_to_genes(c, base_table, link_table, group_expr, src_schema):
+        calls.append((base_table, link_table, group_expr))
+        return real_group_to_genes(c, base_table, link_table, group_expr, src_schema)
+
+    monkeypatch.setattr(axes, "group_to_genes", spy_group_to_genes)
+    monkeypatch.setattr(conditions, "group_to_genes", spy_group_to_genes)
+    monkeypatch.setattr(runner, "group_to_genes", spy_group_to_genes)
+
+    materialize_overview_matrix(conn, min_groups=1)
+
+    assert calls == [("multi_step", "multi_step__pert", "grp")]
+    # Verify all three steps actually produced output from the shared cache.
+    assert _columns(conn, "multi_step") == [("T1", 2, "neglog_p", 1)]
+    assert conn.execute(
+        "SELECT COUNT(*) FROM overview_matrix_condition_cells WHERE source_table = 'multi_step'"
+    ).fetchone() == (2,)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM overview_matrix_collated_cells"
+    ).fetchone() == (2,)
+
+
+def test_run_overview_matrix_from_facade_builds_standalone_db(tmp_path) -> None:
+    from processing.overview_matrix import run_overview_matrix
+
+    main_db = tmp_path / "main.db"
+    overview_db = tmp_path / "overview.db"
+    panel_file = tmp_path / "panel.txt"
+    panel_file.write_text("AAA\nBBB\n", encoding="utf-8")
+
+    src = _make_db()
+    _add_gene_expr(src)
+    src.commit()
+    disk = sqlite3.connect(main_db)
+    src.backup(disk)
+    disk.close()
+    src.close()
+
+    run_overview_matrix(
+        main_db, overview_db, no_index=True, min_groups=1, panel_gene_list=panel_file
+    )
+
+    assert overview_db.exists()
+    out = sqlite3.connect(overview_db)
+    try:
+        genes = dict(
+            out.execute("SELECT central_gene_id, human_symbol FROM overview_matrix_genes")
+        )
+        assert genes == {1: "AAA", 2: "BBB"}
+        assert _columns(out, "expr") == [("T1", 2, "neglog_p", 1), ("T3", 1, "neglog_p", 1)]
+    finally:
+        out.close()
+
+
+def test_resolve_source_columns_and_target_link_use_link_spec() -> None:
+    from processing.overview.schema import resolve_source_columns
+    from processing.overview_collated import target_link_for
+
+    raw = " , bad_entry , target_gene : tbl__tgt : target , region : tbl__reg : perturbed "
+    assert resolve_source_columns(raw, {"target_gene", "region"}) == {
+        "target": "target_gene",
+        "perturbed": "region",
+    }
+    assert target_link_for(raw) == "tbl__tgt"
+    assert target_link_for(None) is None
+
+
+def test_infer_measured_readout_counts_tracks_context_multiplicity() -> None:
+    from processing.overview.inference import infer_measured_readout_counts
+
+    rows = [
+        ("g1", "c1", "T1"),
+        ("g1", "c2", "T1"),
+        ("g2", "c1", "T2"),
+        ("g2", "c2", "T3"),
+    ]
+    counts, library_only = infer_measured_readout_counts(
+        rows, {"g1": [1], "g2": [2]}, {1, 4}
+    )
+    assert library_only == {4}
+    # Gene 1 observed in c1 and c2 -> T1 (2 contexts), T2 (c1), T3 (c2)
+    assert counts[1] == {"T1": 2, "T2": 1, "T3": 1}
+    # Gene 4 is library-only -> assumed tested in both c1 and c2
+    assert counts[4] == {"T1": 2, "T2": 1, "T3": 1}
+
+
+def test_run_overview_matrix_wraps_staging_and_swap_in_build_context(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import contextmanager
+
+    from processing.overview import runner
+
+    main_db = tmp_path / "main.db"
+    overview_db = tmp_path / "overview.db"
+    panel_file = tmp_path / "panel.txt"
+    panel_file.write_text("AAA\n", encoding="utf-8")
+
+    src = _make_db()
+    _add_gene_expr(src)
+    src.commit()
+    disk = sqlite3.connect(main_db)
+    src.backup(disk)
+    disk.close()
+    src.close()
+
+    events: list[tuple[str, object]] = []
+    real_staging_path = runner.staging_path
+    real_checkpoint_and_swap = runner.checkpoint_and_swap
+
+    @contextmanager
+    def spy_build_context(db_name):
+        events.append(("enter", db_name))
+        try:
+            yield
+        finally:
+            events.append(("exit", db_name))
+
+    def spy_staging_path(db_name):
+        events.append(("staging", db_name))
+        return real_staging_path(db_name)
+
+    def spy_checkpoint_and_swap(staging, db_name):
+        events.append(("swap", db_name))
+        return real_checkpoint_and_swap(staging, db_name)
+
+    monkeypatch.setattr(runner, "build_context", spy_build_context)
+    monkeypatch.setattr(runner, "staging_path", spy_staging_path)
+    monkeypatch.setattr(runner, "checkpoint_and_swap", spy_checkpoint_and_swap)
+
+    runner.run_overview_matrix(
+        main_db, overview_db, no_index=True, min_groups=1, panel_gene_list=panel_file
+    )
+
+    assert events == [
+        ("enter", overview_db),
+        ("staging", overview_db),
+        ("swap", overview_db),
+        ("exit", overview_db),
+    ]
+
+

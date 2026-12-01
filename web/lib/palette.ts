@@ -217,6 +217,12 @@ export const TOGGLE_ON = { color: "#ffffff", background: "#1f2937" } as const;
 /** Nav highlight (header, table of contents). */
 export const NAV_ACTIVE = { color: "#1e40af", background: "#eff6ff", bar: "#2563eb" } as const;
 
+/** Primary call-to-action button / active pill. */
+export const PRIMARY_BUTTON = { color: "#ffffff", background: "#2563eb", border: "#2563eb" } as const;
+
+/** Inline search match highlight (<mark>). */
+export const HIGHLIGHT = { color: "#1f2937", background: "#fef08a" } as const;
+
 // ── helpers ─────────────────────────────────────────────────────────────
 
 export function rgbCss([r, g, b]: RGB): string {

@@ -37,7 +37,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-
 CloneKind = Literal["hgnc_symbol", "current_ensg", "current_ac_accession"]
 
 

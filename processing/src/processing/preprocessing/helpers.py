@@ -13,7 +13,6 @@ from typing import Callable, Literal
 from processing.preprocessing.gencode_clone_index import CloneKind, GencodeCloneIndex
 from processing.preprocessing.symbol_index import GeneSymbolNormalizer, Species
 
-
 _EXCEL_CLASSIC_RE = re.compile(r"^(\d{1,2})-(Mar|Sep|Dec)$", re.IGNORECASE)
 # The optional midnight time covers dates that went through pandas / openpyxl
 # as datetimes and were written back as `2023-09-07 00:00:00`.

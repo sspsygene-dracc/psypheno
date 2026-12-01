@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { OrthologNotes } from "@/lib/orthologs";
+import { LINK } from "@/lib/palette";
 
 // One-line notes under a gene panel's header for mouse genes with several
 // human orthologs and no single best match: on the mouse gene, its candidate
@@ -17,7 +18,7 @@ export default function OrthologNote({
     return null;
   }
   const href = (symbol: string) => `/?${direction}=${encodeURIComponent(symbol)}`;
-  const linkStyle = { color: "#2563eb", textDecoration: "underline" };
+  const linkStyle = { color: LINK.color, textDecoration: "underline" };
   const join = (items: ReactNode[]) =>
     items.map((item, i) => (
       <span key={i}>
@@ -34,13 +35,15 @@ export default function OrthologNote({
         <div>
           Several human orthologs, no single best match:{" "}
           {join(
-            notes.candidates.map((c) =>
+            notes.candidates.map((c, idx) =>
               c.centralGeneId != null ? (
-                <Link href={href(c.symbol)} style={linkStyle}>
+                <Link key={`${c.symbol}-${idx}`} href={href(c.symbol)} style={linkStyle}>
                   {c.symbol}
                 </Link>
               ) : (
-                <span title="Not in any loaded dataset">{c.symbol}</span>
+                <span key={`${c.symbol}-${idx}`} title="Not in any loaded dataset">
+                  {c.symbol}
+                </span>
               ),
             ),
           )}
@@ -50,8 +53,12 @@ export default function OrthologNote({
         <div>
           Also a candidate ortholog of mouse{" "}
           {join(
-            notes.candidateOf.map((m) => (
-              <Link href={href(m.mouseSymbol)} style={linkStyle}>
+            notes.candidateOf.map((m, idx) => (
+              <Link
+                key={`${m.mouseSymbol}-${idx}`}
+                href={href(m.mouseSymbol)}
+                style={linkStyle}
+              >
                 {m.mouseSymbol}
               </Link>
             )),

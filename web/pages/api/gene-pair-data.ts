@@ -1,7 +1,6 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { loadDestinations } from "@/lib/destinations";
 import {
   ALL_CONTROLS_SENTINEL_ID,
@@ -14,93 +13,79 @@ import {
   validateSortColumn,
   buildOrderByClause,
 } from "@/lib/gene-query";
+import { parseTableLabels, readLabelMap, splitCsv } from "@/lib/table-metadata";
 
-const bodySchema = z.object({
-  perturbedCentralGeneId: z
-    .number()
-    .int()
-    .min(ALL_CONTROLS_SENTINEL_ID)
-    .max(Number.MAX_SAFE_INTEGER)
-    .nullable(),
-  targetCentralGeneId: z
-    .number()
-    .int()
-    .min(ALL_CONTROLS_SENTINEL_ID)
-    .max(Number.MAX_SAFE_INTEGER)
-    .nullable(),
-  // Optional dataset-level restrictors (#191). null / absent = no restriction.
-  assay: z.string().max(64).nullable().optional(),
-  condition: z.string().max(64).nullable().optional(),
-  organism: z.string().max(64).nullable().optional(),
-});
-
-/** Read a {key: label} map, tolerating a missing table on older DBs. */
-function readLabelMap(
-  db: ReturnType<typeof getDb>,
-  table: string,
-): Record<string, string> {
-  try {
-    const rows = db
-      .prepare(`SELECT key, label FROM ${table}`)
-      .all() as Array<{ key: string; label: string }>;
-    return Object.fromEntries(rows.map((r) => [r.key, r.label]));
-  } catch {
-    return {};
-  }
+function optionalNullableQueryInt(min: number, max = Number.MAX_SAFE_INTEGER) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined || v === "") return null;
+      if (typeof v !== "string" || !/^-?\d+$/.test(v)) return v;
+      const n = Number(v);
+      return Number.isSafeInteger(n) ? n : v;
+    },
+    z.number().int().min(min).max(max).nullable(),
+  );
 }
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+const optionalFilter = z.preprocess(
+  (v) => (v === undefined || v === "" ? null : v),
+  z.string().max(64).nullable(),
+);
 
-  const parse = bodySchema.safeParse(req.body);
-  if (!parse.success) {
-    return res.status(400).json({ error: "Invalid request body" });
-  }
+const querySchema = z.object({
+  perturbedCentralGeneId: optionalNullableQueryInt(ALL_CONTROLS_SENTINEL_ID),
+  targetCentralGeneId: optionalNullableQueryInt(ALL_CONTROLS_SENTINEL_ID),
+  // Optional dataset-level restrictors (#191). null / absent = no restriction.
+  assay: optionalFilter,
+  condition: optionalFilter,
+  organism: optionalFilter,
+});
 
-  const {
-    perturbedCentralGeneId,
-    targetCentralGeneId,
-    assay: assayFilter = null,
-    condition: conditionFilter = null,
-    organism: organismFilter = null,
-  } = parse.data;
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "gene-pair-data",
+  },
+  ({ query }) => {
+    const {
+      perturbedCentralGeneId,
+      targetCentralGeneId,
+      assay: assayFilter,
+      condition: conditionFilter,
+      organism: organismFilter,
+    } = query;
 
-  try {
     const db = getDb();
     // Per-table deployTo (#225) — drives the "not on production" badge on the
     // home page's per-dataset result sections.
     const destinations = loadDestinations(db);
     const tables = db
       .prepare(
-        `SELECT table_name, short_label, medium_label, long_label, description, source, assay, condition, organism, organism_key, field_labels, column_labels, gene_columns, display_columns, scalar_columns, link_tables, pvalue_column, fdr_column, effect_column FROM data_tables ORDER BY id ASC`
+        `SELECT table_name, short_label, medium_label, long_label, description, source, assay, condition, organism, organism_key, field_labels, column_labels, gene_columns, display_columns, scalar_columns, link_tables, pvalue_column, fdr_column, effect_column FROM data_tables ORDER BY id ASC`,
       )
       .all() as Array<{
-        table_name: string;
-        short_label: string | null;
-        medium_label: string | null;
-        long_label: string | null;
-        description: string | null;
-        source: string | null;
-        assay: string | null;
-        condition: string | null;
-        organism: string | null;
-        organism_key: string | null;
-        field_labels: string | null;
-        column_labels: string | null;
-        display_columns: string;
-        scalar_columns: string | null;
-        link_tables: string | null;
-        gene_columns: string;
-        pvalue_column: string | null;
-        fdr_column: string | null;
-        effect_column: string | null;
-      }>;
+      table_name: string;
+      short_label: string | null;
+      medium_label: string | null;
+      long_label: string | null;
+      description: string | null;
+      source: string | null;
+      assay: string | null;
+      condition: string | null;
+      organism: string | null;
+      organism_key: string | null;
+      field_labels: string | null;
+      column_labels: string | null;
+      display_columns: string;
+      scalar_columns: string | null;
+      link_tables: string | null;
+      gene_columns: string;
+      pvalue_column: string | null;
+      fdr_column: string | null;
+      effect_column: string | null;
+    }>;
 
     type GeneTableResult = {
       tableName: string;
@@ -142,14 +127,14 @@ export default async function handler(
       const displayCols = parseDisplayColumns(t.display_columns);
       if (displayCols.length === 0) continue;
 
-      const query = buildGeneQuery({
+      const built = buildGeneQuery({
         baseTable,
         displayCols,
         linkTablesRaw: t.link_tables || "",
         perturbedCentralGeneId,
         targetCentralGeneId,
       });
-      if (!query) continue;
+      if (!built) continue;
 
       // Default sort: FDR (or pvalue) ascending. Tables without either keep
       // insertion order. (#86)
@@ -161,35 +146,25 @@ export default async function handler(
       if (defaultSortCol) {
         const validCol = validateSortColumn(defaultSortCol, displayCols);
         if (validCol) {
-          orderBy = buildOrderByClause({ column: validCol, mode: "asc", tableAlias: "b" });
+          orderBy = buildOrderByClause({
+            column: validCol,
+            mode: "asc",
+            tableAlias: "b",
+          });
         }
       }
 
       try {
-        const result = queryFirstPage(db, query.selectCols, query.fromAndWhere, query.params, orderBy);
+        const result = queryFirstPage(
+          db,
+          built.selectCols,
+          built.fromAndWhere,
+          built.params,
+          orderBy,
+        );
         if (!result) continue;
 
-        let fieldLabels: Record<string, string> | null = null;
-        if (t.field_labels) {
-          try {
-            fieldLabels = JSON.parse(t.field_labels);
-          } catch {
-            fieldLabels = null;
-          }
-        }
-        let columnLabels: Record<string, string> | null = null;
-        if (t.column_labels) {
-          try {
-            columnLabels = JSON.parse(t.column_labels);
-          } catch {
-            columnLabels = null;
-          }
-        }
-        const splitCsv = (v: string | null) =>
-          (v || "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
+        const { fieldLabels, columnLabels } = parseTableLabels(t);
         const assay = splitCsv(t.assay);
         contributing.push({
           assay,
@@ -222,7 +197,6 @@ export default async function handler(
           },
         });
       } catch (innerErr) {
-        // eslint-disable-next-line no-console
         console.error(`Pair query failed for table ${baseTable}`, innerErr);
       }
     }
@@ -248,8 +222,7 @@ export default async function handler(
       )
       .map((c) => c.result);
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({
+    return {
       perturbedCentralGeneId,
       targetCentralGeneId,
       results,
@@ -259,10 +232,6 @@ export default async function handler(
       assayTypeLabels: readLabelMap(db, "assay_types"),
       conditionTypeLabels: readLabelMap(db, "condition_types"),
       organismTypeLabels: readLabelMap(db, "organism_types"),
-    });
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error("gene-pair-data handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    };
+  },
+);

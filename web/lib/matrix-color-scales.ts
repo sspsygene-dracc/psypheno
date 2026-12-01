@@ -20,6 +20,18 @@ import {
   rampAt,
   type RGB,
 } from "@/lib/palette";
+import sharedSchema from "@/lib/shared-schema.json";
+
+type SchemaMetricSpec = {
+  default_domain: readonly number[];
+  mid?: number;
+};
+
+function schemaDomain(spec: SchemaMetricSpec): [number, number] {
+  return [spec.default_domain[0], spec.default_domain[1]];
+}
+
+const SHARED_METRICS = sharedSchema.overview_matrix_metrics;
 
 export interface ColorScale {
   /** Legend title. */
@@ -55,7 +67,7 @@ export const COLOR_SCALES: Record<string, ColorScale> = {
   neglog_p: {
     label: "−log10(p)",
     kind: "sequential",
-    domain: [1, 20],
+    domain: schemaDomain(SHARED_METRICS.neglog_p),
     stops: RAMP_SIGNIFICANCE,
     note: "darker green = more significant",
     clusterNoiseFloor: 1, // p ≥ 0.1
@@ -66,7 +78,7 @@ export const COLOR_SCALES: Record<string, ColorScale> = {
     // out at 2.0. A wider ramp left every cell in the near-white bottom fifth.
     label: "−log10(FDR)",
     kind: "sequential",
-    domain: [1, 2],
+    domain: schemaDomain(SHARED_METRICS.neglog_q),
     stops: RAMP_SIGNIFICANCE,
     note: "darker green = more significant",
     // Binan 2025 clamps non-hits to exactly q = 0.1, so ~94% of its cells sit on
@@ -77,8 +89,8 @@ export const COLOR_SCALES: Record<string, ColorScale> = {
   signed_neglog_p: {
     label: "signed −log10(p)",
     kind: "diverging",
-    domain: [-5, 5],
-    mid: 0,
+    domain: schemaDomain(SHARED_METRICS.signed_neglog_p),
+    mid: SHARED_METRICS.signed_neglog_p.mid,
     stops: RAMP_DIVERGING,
     note: "blue = down, red = up in mutant",
     clusterNoiseFloor: 1, // |signed −log10(p)| ≤ 1 → p ≥ 0.1 in either direction
@@ -135,8 +147,8 @@ export const COLOR_SCALES: Record<string, ColorScale> = {
   activity_ratio: {
     label: "pERK ratio (mut/WT)",
     kind: "diverging",
-    domain: [0, 2],
-    mid: 1,
+    domain: schemaDomain(SHARED_METRICS.activity_ratio),
+    mid: SHARED_METRICS.activity_ratio.mid,
     stops: RAMP_RATIO,
     note: "brown = higher, teal = lower than WT",
     // No clusterNoiseFloor: a ratio at the pivot means "measured, unchanged",

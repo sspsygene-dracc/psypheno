@@ -62,11 +62,8 @@ def write_combined_results(
             ),
         )
 
-    if not no_index:
-        conn.execute(
-            f"CREATE INDEX {out_table}_gene_idx "
-            f"ON {out_table} (central_gene_id)"
-        )
+    # central_gene_id is an INTEGER PRIMARY KEY (SQLite rowid alias), so no
+    # separate B-tree index is needed.
     conn.commit()
 
     n_with_results = len(r_results)

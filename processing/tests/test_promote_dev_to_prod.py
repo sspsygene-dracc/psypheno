@@ -631,6 +631,7 @@ def test_promote_hardlinks_exports_builds_filtered_zip_and_sets_perms(
     import os
     import stat
     import zipfile
+
     from processing.exports import write_exports
 
     _make_dataset_db(hive["dev_main"], LABELS)
@@ -723,3 +724,86 @@ def test_promote_abort_and_rollback_preserve_existing_prod_exports(
         run_promote_dev_to_prod(local=True, include_meta_analysis=False)
     assert sentinel_file.stat().st_ino == orig_inode
     assert not (hive["prod_db_dir"] / "exports.prev").exists()
+
+
+def test_promote_rolls_back_dbs_when_exports_swap_fails(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If `exports_swap_lines` fails in Step 4 after `swap_lines` already
+    swapped the DBs, `_rollback_swap` restores the previous DBs and preserves
+    existing exports rather than leaving promoted DBs beside old exports."""
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["dev_main"], LABELS)
+    _make_current_derived(
+        hive["dev_meta"], "meta_analysis_info", "combined_pvalue_groups", 3
+    )
+    _make_current_derived(
+        hive["dev_overview"],
+        "overview_matrix_info",
+        "overview_matrix_expanded_columns",
+        7,
+    )
+    write_exports(hive["dev_main"])
+
+    # Seed prod with an initial promotion (main + meta + overview + exports).
+    run_promote_dev_to_prod(local=True)
+
+    # Give prod's DBs distinct old state / inodes so we can verify rollback.
+    prod_main_ino = hive["prod_main"].stat().st_ino
+    prod_meta_ino = hive["prod_meta"].stat().st_ino
+    prod_overview_ino = hive["prod_overview"].stat().st_ino
+    prod_exports_tsv = hive["prod_db_dir"] / "exports" / "tables" / f"{PUBLIC}.tsv"
+    prod_exports_ino = prod_exports_tsv.stat().st_ino
+
+    real_run_promote = deploy._run_promote
+
+    def fail_exports_swap(local: bool, cmd: str, **kw: object):
+        if kw.get("desc") == "atomic mv swap into prod":
+            # Simulate exports_swap_lines failing right after swap_lines swapped DBs
+            # by removing exports.new before the swap command runs.
+            import shutil
+
+            shutil.rmtree(hive["prod_db_dir"] / "exports.new")
+        return real_run_promote(local, cmd, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(deploy, "_run_promote", fail_exports_swap)
+
+    with pytest.raises(DeployError, match="rolled back"):
+        run_promote_dev_to_prod(local=True)
+
+    assert hive["prod_main"].stat().st_ino == prod_main_ino
+    assert hive["prod_meta"].stat().st_ino == prod_meta_ino
+    assert hive["prod_overview"].stat().st_ino == prod_overview_ino
+    assert prod_exports_tsv.stat().st_ino == prod_exports_ino
+    assert not list(hive["prod_db_dir"].glob("*.prev"))
+    assert not (hive["prod_db_dir"] / "exports.prev").exists()
+
+
+def test_verify_promoted_checks_tables_and_exports_without_target_path(
+    hive: dict[str, Path],
+) -> None:
+    """_verify_promoted validates promoted table set + exports_dir cleanly."""
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["prod_main"], {"public": ["dev", "prod", "int"]})
+    prod_exports = hive["prod_db_dir"] / "exports"
+    write_exports(hive["prod_main"], exports_dir=prod_exports)
+
+    deploy._verify_promoted(
+        True,
+        str(hive["prod_main"]),
+        "prod",
+        {PUBLIC},
+        exports_dir=str(prod_exports),
+    )
+
+    with pytest.raises(DeployError, match="Post-swap check failed"):
+        deploy._verify_promoted(
+            True,
+            str(hive["prod_main"]),
+            "prod",
+            {PUBLIC, EMBARGOED},
+            exports_dir=str(prod_exports),
+        )
+

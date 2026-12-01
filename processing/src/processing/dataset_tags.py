@@ -19,13 +19,18 @@ from __future__ import annotations
 
 import csv
 import functools
+import json
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_SHARED_SCHEMA: dict[str, Any] = json.loads(
+    Path(__file__).resolve().with_name("shared_schema.json").read_text(encoding="utf-8")
+)
 
 # Transition switch. While the existing dataset configs are being backfilled,
 # a missing `model_system`, or missing `anatomy` on a non-curated dataset, is
@@ -34,57 +39,30 @@ logger = logging.getLogger(__name__)
 # errors regardless of this switch.
 REQUIRE_DATASET_TAGS = True
 
-MODEL_SYSTEMS: tuple[str, ...] = (
-    "in_vivo",
-    "postmortem",
-    "organoid",
-    "primary_culture",
-    "ineurons",
-    "ipsc_other",
-    "cell_line",
-    "curated",
-)
+MODEL_SYSTEMS: tuple[str, ...] = tuple(_SHARED_SCHEMA["model_systems"])
 
-STAGES: tuple[str, ...] = (
-    "embryonic",
-    "fetal",
-    "postnatal",
-    "adult",
-    "larval",
-    "in_vitro",
-)
+STAGES: tuple[str, ...] = tuple(_SHARED_SCHEMA["stages"])
 
 # What kind of experiment produced a table's data — for perturbation studies,
 # how the genes were perturbed. One value per table: a table that mixes several
 # perturbation kinds (e.g. CRISPRa and shRNA arms in one DEG table) is
 # `multiple`. Order is the display order (e.g. /matrix "Group columns by").
-EXPERIMENT_TYPES: tuple[str, ...] = (
-    "crispr_ko",  # Cas9 knockout / loss-of-function edits, incl. mutant & crispant fish
-    "crispri",  # CRISPR interference (dCas9-KRAB)
-    "crispra",  # CRISPR activation
-    "knockdown",  # RNAi (shRNA/siRNA) or antisense-oligo knockdown
-    "overexpression",  # exogenous wild-type gene / tagged bait expression
-    "isogenic_variant",  # engineered disease variant vs wild-type, same background
-    "patient_lines",  # patient-derived cells / organoids vs control lines
-    "drug_treatment",  # pharmacological treatment
-    "multiple",  # one table combining several of the above
-    "observational",  # no manipulation: postmortem case vs control, markers, ...
-    "human_genetics",  # association statistics from human sequencing cohorts
-    "curated",  # databases and curated gene lists
-    "other",
-)
+EXPERIMENT_TYPES: tuple[str, ...] = tuple(_SHARED_SCHEMA["experiment_types"])
+
+STUDY_KINDS: tuple[str, ...] = tuple(_SHARED_SCHEMA["study_kinds"])
 
 # Model systems that do not need anatomy terms: non-experimental resources, and
 # immortalized cell lines (HEK293T etc. are not tissue — name the line in
 # `stage_detail` instead of tagging the organ it was derived from).
-ANATOMY_OPTIONAL_MODEL_SYSTEMS: frozenset[str] = frozenset({"curated", "cell_line"})
+ANATOMY_OPTIONAL_MODEL_SYSTEMS: frozenset[str] = frozenset(
+    _SHARED_SCHEMA["anatomy_optional_model_systems"]
+)
 
 # Display labels that replace the UBERON label in the stored {id, label} terms
 # (chips). Mirrored by ANATOMY_LABEL_OVERRIDES in web/lib/dataset-tags.ts.
-ANATOMY_LABEL_OVERRIDES: dict[str, str] = {
-    # Plain "brain" reads oddly on a site where everything is brain data.
-    "UBERON:0000955": "Whole brain",
-}
+ANATOMY_LABEL_OVERRIDES: dict[str, str] = dict(
+    _SHARED_SCHEMA["anatomy_label_overrides"]
+)
 
 # Keys accepted at both dataset and table level.
 TAG_KEYS: tuple[str, ...] = (
@@ -121,10 +99,11 @@ COARSE_REGIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("brain", ("UBERON:0000955",)),  # whole brain / unspecified brain region
 )
 WHOLE_ORGANISM = "UBERON:0000468"
-COARSE_REGION_KEYS: tuple[str, ...] = (
-    *(key for key, _ in COARSE_REGIONS),
-    "whole_organism",
-)
+COARSE_REGION_KEYS: tuple[str, ...] = tuple(_SHARED_SCHEMA["coarse_region_keys"])
+if (*[key for key, _ in COARSE_REGIONS], "whole_organism") != COARSE_REGION_KEYS:
+    raise RuntimeError(
+        "COARSE_REGIONS keys do not match shared_schema.json coarse_region_keys"
+    )
 
 _DEFAULT_UBERON_TSV = (
     Path(__file__).resolve().parents[3] / "data" / "ontology" / "uberon_terms.tsv"

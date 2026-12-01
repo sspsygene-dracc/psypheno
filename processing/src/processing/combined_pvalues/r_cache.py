@@ -25,7 +25,6 @@ from processing.file_perms import mkdir_group_writable
 from .collection import precollapse
 from .data import CollectedPvalues
 
-
 _DEFAULT_CACHE_DIR = (
     Path(__file__).resolve().parent.parent.parent.parent / "r-cache"
 )

@@ -25,12 +25,14 @@ export default function DatasetTagChips({
   tags,
   compact = false,
   maxRegions = 4,
+  expandable = true,
   style,
 }: {
   /** A table's tags, or a paper-level union (see `modelSystems`). */
   tags: Partial<DatasetTags> & { modelSystems?: string[] };
   compact?: boolean;
   maxRegions?: number;
+  expandable?: boolean;
   style?: CSSProperties;
 }) {
   const anatomy = tags.anatomy ?? [];
@@ -100,35 +102,45 @@ export default function DatasetTagChips({
           {t.label}
         </span>
       ))}
-      {overflow > 0 && (
-        <span
-          role="button"
-          tabIndex={0}
-          aria-expanded={expanded}
-          title={`${TAG_NAME.region}: ${expanded ? "show fewer regions" : `show all ${anatomy.length} regions`}`}
-          // A row can act on mousedown (the /full-datasets picker does, to beat
-          // the search box's blur): keep that from firing, and keep focus put.
-          onMouseDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onClick={toggle}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") toggle(e);
-          }}
-          style={{
-            ...chipBase,
-            ...size,
-            ...TAG.region,
-            cursor: "pointer",
-            fontWeight: 600,
-            textDecoration: "underline",
-            textUnderlineOffset: 2,
-          }}
-        >
-          {expanded ? "Show less" : `+${overflow} more`}
-        </span>
-      )}
+      {overflow > 0 &&
+        (expandable ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            title={`${TAG_NAME.region}: ${expanded ? "show fewer regions" : `show all ${anatomy.length} regions`}`}
+            // A row can act on mousedown (the /full-datasets picker does, to beat
+            // the search box's blur): keep that from firing, and keep focus put.
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onClick={toggle}
+            style={{
+              ...chipBase,
+              ...size,
+              ...TAG.region,
+              border: "none",
+              fontFamily: "inherit",
+              cursor: "pointer",
+              fontWeight: 600,
+              textDecoration: "underline",
+              textUnderlineOffset: 2,
+            }}
+          >
+            {expanded ? "Show less" : `+${overflow} more`}
+          </button>
+        ) : (
+          <span
+            style={{
+              ...chipBase,
+              ...size,
+              ...TAG.region,
+              fontWeight: 600,
+            }}
+          >
+            +{overflow} more
+          </span>
+        ))}
       {stage && (
         <span
           title={`${TAG_NAME.stage}: developmental stage / culture age`}

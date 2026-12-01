@@ -1,9 +1,9 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { escapeLike } from "@/lib/gene-query";
-import { SearchSuggestion } from "@/state/SearchSuggestion";
+import { splitCsv } from "@/lib/table-metadata";
+import type { SearchSuggestion } from "@/state/SearchSuggestion";
 
 const querySchema = z.object({
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
@@ -13,33 +13,26 @@ const querySchema = z.object({
   sortDir: z.enum(["asc", "desc"]).optional(),
 });
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "all-genes",
+  },
+  ({ query }) => {
+    const { page, pageSize, sortBy: sortByRaw, sortDir: sortDirRaw } = query;
+    const qRaw = query.q.trim();
+    const q = qRaw.toLowerCase();
+    const likePrefix = `${escapeLike(q)}%`;
 
-  const parse = querySchema.safeParse(req.query);
-  if (!parse.success) {
-    return res.status(400).json({ error: "Invalid request query" });
-  }
-  const { page, pageSize, sortBy: sortByRaw, sortDir: sortDirRaw } = parse.data;
-  const qRaw = parse.data.q.trim();
-  const q = qRaw.toLowerCase();
-  const likePrefix = `${escapeLike(q)}%`;
-
-  try {
     const db = getDb();
 
-    // Compose filters
     const filters: string[] = [
       "cg.num_datasets > 0",     // always require datasets
       "cg.kind = 'gene'",        // exclude controls from the gene browser
     ];
-    const params: any[] = [];
+    const params: string[] = [];
     if (q.length > 0) {
       filters.unshift(
         `(
@@ -53,13 +46,12 @@ export default async function handler(
             SELECT 1 FROM extra_mouse_symbols s
             WHERE s.central_gene_id = cg.id AND LOWER(s.symbol) LIKE ? ESCAPE '\\'
           )
-        )`
+        )`,
       );
       params.push(likePrefix, likePrefix, likePrefix, likePrefix);
     }
     const whereSql = filters.length > 0 ? `WHERE ${filters.join(" AND ")}` : "";
 
-    // Total count (only genes with at least one dataset)
     const countSql = `SELECT COUNT(*) as cnt
                       FROM central_gene cg
                       ${whereSql}`;
@@ -70,19 +62,25 @@ export default async function handler(
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const offset = (page - 1) * pageSize;
 
-    // Sort params
-    const VALID_SORT_COLUMNS: Record<string, { sql: string; defaultDir: "ASC" | "DESC" }> = {
+    const VALID_SORT_COLUMNS: Record<
+      string,
+      { sql: string; defaultDir: "ASC" | "DESC" }
+    > = {
       human_symbol: { sql: "cg.human_symbol", defaultDir: "ASC" },
       num_datasets: { sql: "cg.num_datasets", defaultDir: "DESC" },
     };
     const sortEntry = VALID_SORT_COLUMNS[sortByRaw];
-    const sortDir = sortDirRaw === "asc" ? "ASC" : sortDirRaw === "desc" ? "DESC" : sortEntry.defaultDir;
-    // Blanks always sort to the bottom, in both directions (matches
-    // buildOrderByClause and DataTable's client-side sort).
+    const sortDir =
+      sortDirRaw === "asc"
+        ? "ASC"
+        : sortDirRaw === "desc"
+          ? "DESC"
+          : sortEntry.defaultDir;
     const nullsLast = "NULLS LAST";
-    const tiebreaker = sortByRaw === "human_symbol"
-      ? ", cg.num_datasets DESC"
-      : ", cg.human_symbol ASC";
+    const tiebreaker =
+      sortByRaw === "human_symbol"
+        ? ", cg.num_datasets DESC"
+        : ", cg.human_symbol ASC";
 
     const dataSql = `SELECT cg.id,
                      cg.human_symbol,
@@ -105,32 +103,20 @@ export default async function handler(
     }>;
 
     const genes: SearchSuggestion[] = rows.map((r) => {
-      const mouseSymbols = r.mouse_symbols
-        ? r.mouse_symbols.split(",").filter(Boolean)
-        : null;
+      const mouseSymbols = r.mouse_symbols ? splitCsv(r.mouse_symbols) : null;
       return {
         centralGeneId: r.id,
         searchQuery: "",
         displayLabel: r.human_symbol ?? mouseSymbols?.[0] ?? null,
         humanSymbol: r.human_symbol,
         mouseSymbols,
-        humanSynonyms: r.human_synonyms
-          ? r.human_synonyms.split(",").filter(Boolean)
-          : null,
-        mouseSynonyms: r.mouse_synonyms
-          ? r.mouse_synonyms.split(",").filter(Boolean)
-          : null,
+        humanSynonyms: r.human_synonyms ? splitCsv(r.human_synonyms) : null,
+        mouseSynonyms: r.mouse_synonyms ? splitCsv(r.mouse_synonyms) : null,
         datasetCount: r.dataset_count,
-        kind: "gene",  // /api/all-genes filters to kind='gene' above
+        kind: "gene",
       };
     });
 
-    setReadCacheHeaders(res);
-    return res
-      .status(200)
-      .json({ genes, page, pageSize, total, totalPages, query: qRaw });
-  } catch (err) {
-    console.error("all-genes handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { genes, page, pageSize, total, totalPages, query: qRaw };
+  },
+);

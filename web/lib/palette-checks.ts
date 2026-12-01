@@ -3,6 +3,9 @@
  * that must meet WCAG AA. Shared by scripts/check-palette.ts (prints a report)
  * and lib/__tests__/palette.test.ts (fails the build on a regression).
  */
+import fs from "node:fs";
+import path from "node:path";
+import ts from "typescript";
 import {
   VISIONS,
   contrastRatio,
@@ -17,9 +20,11 @@ import {
   COVERAGE_BINS,
   DIRECTION,
   ERROR_TEXT,
+  HIGHLIGHT,
   IN_VITRO,
   LINK,
   NAV_ACTIVE,
+  PRIMARY_BUTTON,
   RAMP_BREADTH,
   RAMP_DIRECTION_MUTED,
   RAMP_DIVERGING,
@@ -238,6 +243,8 @@ export function runContrastChecks(): ContrastCheck[] {
   pairs.push(["body text on significant row", TEXT.body, SIGNIFICANT_ROW.background]);
   pairs.push(["error text", ERROR_TEXT, WHITE]);
   pairs.push(["toggle on", TOGGLE_ON.color, TOGGLE_ON.background]);
+  pairs.push(["primary button", PRIMARY_BUTTON.color, PRIMARY_BUTTON.background]);
+  pairs.push(["highlight mark", HIGHLIGHT.color, HIGHLIGHT.background]);
   for (const b of COVERAGE_BINS) pairs.push([`region label on bin ${b.label}`, b.ink, b.fill]);
   pairs.push(["region label on in-vitro-only fill", TEXT.body, IN_VITRO.fillOnly]);
   // Non-text UI marks: WCAG 1.4.11 asks 3:1.
@@ -248,4 +255,212 @@ export function runContrastChecks(): ContrastCheck[] {
     const ratio = contrastRatio(fg, bg);
     return { name, fg, bg, ratio, min, ok: ratio >= min };
   });
+}
+
+export type HexViolation = { file: string; line: number; hex: string };
+
+/** Neutral UI chrome & canvas greys allowed outside `lib/palette.ts`. */
+export const NEUTRAL_HEXES = new Set<string>([
+  "#ffffff",
+  "#fff",
+  "#fafbfc",
+  "#fafafa",
+  "#f9fafb",
+  "#f8fafc",
+  "#f3f4f6",
+  "#f1f3f5",
+  "#eef2f7",
+  "#e5e7eb",
+  "#d1d5db",
+  "#cbd5e1",
+  "#9ca3af",
+  "#6b7280",
+  "#4b5563",
+  "#374151",
+  "#1f2937",
+  "#111827",
+  "#000000",
+  "#000",
+  // Canvas cool greys (web/lib/matrix-canvas.ts)
+  "#fcfcfd",
+  "#ecedf0",
+  "#e9ebef",
+]);
+
+const HEX_LITERAL_RE =
+  /(?<![a-zA-Z0-9_-])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-fA-F_-])/g;
+const HTTP_URL_RE = /https?:\/\/[^\s"'`<>)]*/g;
+
+function countNewlines(s: string): number {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) === 10) n++;
+  }
+  return n;
+}
+
+function collectHexesInText(
+  text: string,
+  baseLine: number,
+  allowed: Set<string>,
+  relFile: string,
+  out: HexViolation[],
+): void {
+  // Mask http(s):// URLs without altering line offsets so fragments never trigger.
+  const sanitized = text.replace(HTTP_URL_RE, (m) => " ".repeat(m.length));
+  HEX_LITERAL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = HEX_LITERAL_RE.exec(sanitized)) !== null) {
+    const hex = match[0];
+    if (!allowed.has(hex.toLowerCase())) {
+      const line = baseLine + countNewlines(sanitized.slice(0, match.index));
+      out.push({ file: relFile, line, hex });
+    }
+  }
+}
+
+function scanCssContent(
+  content: string,
+  relFile: string,
+  allowed: Set<string>,
+  out: HexViolation[],
+): void {
+  // Strip /* ... */ comments while preserving newlines so line numbers stay exact.
+  const stripped = content.replace(/\/\*[\s\S]*?\*\//g, (m) =>
+    m.replace(/[^\n]/g, " "),
+  );
+
+  // Walk CSS declarations (segments ending in `;` or `}`, ignoring selector/at-rule headers before `{`).
+  let segStart = 0;
+  let segStartLine = 1;
+  let currentLine = 1;
+  let quote: string | null = null;
+
+  for (let i = 0; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (ch === "\n") {
+      currentLine++;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\" && i + 1 < stripped.length) {
+        if (stripped[i + 1] === "\n") currentLine++;
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") {
+      segStart = i + 1;
+      segStartLine = currentLine;
+    } else if (ch === ";" || ch === "}") {
+      const seg = stripped.slice(segStart, i);
+      const colonIdx = seg.indexOf(":");
+      if (colonIdx !== -1) {
+        const prop = seg.slice(0, colonIdx).trim();
+        if (prop && !prop.startsWith("@")) {
+          const val = seg.slice(colonIdx + 1);
+          const valLine = segStartLine + countNewlines(seg.slice(0, colonIdx + 1));
+          collectHexesInText(val, valLine, allowed, relFile, out);
+        }
+      }
+      segStart = i + 1;
+      segStartLine = currentLine;
+    }
+  }
+}
+
+function scanJsTsContent(
+  content: string,
+  filePath: string,
+  relFile: string,
+  allowed: Set<string>,
+  out: HexViolation[],
+): void {
+  const ext = path.extname(filePath).toLowerCase();
+  const scriptKind =
+    ext === ".tsx"
+      ? ts.ScriptKind.TSX
+      : ext === ".ts"
+        ? ts.ScriptKind.TS
+        : ts.ScriptKind.JS;
+  const sf = ts.createSourceFile(
+    filePath,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind,
+  );
+
+  function visit(node: ts.Node): void {
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      const start = node.getStart(sf);
+      const raw = content.slice(start, node.getEnd());
+      const baseLine = sf.getLineAndCharacterOfPosition(start).line + 1;
+      collectHexesInText(raw, baseLine, allowed, relFile, out);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  }
+
+  visit(sf);
+}
+
+/**
+ * Scan `webDir` (`pages`, `components`, `lib`, `styles`, `scripts`) for
+ * non-neutral hex colour literals outside `lib/palette.ts`.
+ */
+export function scanSemanticHexViolations(webDir: string): HexViolation[] {
+  const scanRoots = ["pages", "components", "lib", "styles", "scripts"];
+  const skipDirs = new Set(["node_modules", ".next", "public", "__tests__"]);
+  const allowedExts = new Set([".ts", ".tsx", ".css", ".mjs", ".js"]);
+  const cssAllowed = new Set([
+    ...NEUTRAL_HEXES,
+    LINK.color.toLowerCase(),
+    LINK.hover.toLowerCase(),
+  ]);
+  const violations: HexViolation[] = [];
+
+  function walk(dir: string): void {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!skipDirs.has(entry.name)) walk(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!allowedExts.has(ext)) continue;
+      if (/\.test\./.test(entry.name)) continue;
+
+      const relFile = path.relative(webDir, fullPath).split(path.sep).join("/");
+      if (relFile === "lib/palette.ts") continue;
+
+      const content = fs.readFileSync(fullPath, "utf-8");
+      if (ext === ".css") {
+        scanCssContent(content, relFile, cssAllowed, violations);
+      } else {
+        scanJsTsContent(content, fullPath, relFile, NEUTRAL_HEXES, violations);
+      }
+    }
+  }
+
+  for (const sub of scanRoots) {
+    walk(path.join(webDir, sub));
+  }
+
+  violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+  return violations;
 }

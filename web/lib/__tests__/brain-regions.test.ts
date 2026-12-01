@@ -23,9 +23,11 @@ import {
   studyKind,
   type BrainView,
   type RegionDataset,
+  type StudyKind,
 } from "@/lib/brain-regions";
 import {
   REGION_GROUPS,
+  STUDY_KINDS,
   fullDatasetsRegionHref,
   matchesRegionFilter,
   parseRegionFilterParam,
@@ -93,6 +95,23 @@ function tablesWithModelSystem(ms: string): string[] {
   return out.sort();
 }
 const allConfigTables = () => configs.flatMap((t) => Array.from(t.matchAll(/^\s*-\s*table:\s*(\S+)/gm), (m) => m[1]));
+
+/** Explicit `study_kind` per table parsed from dataset configs (top-level or per-table). */
+function configStudyKinds(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const text of configs) {
+    const topKindMatch = /^study_kind:\s*(\S+)/m.exec(text);
+    const topKind = topKindMatch ? topKindMatch[1] : null;
+    const tableBlocks = text.split(/^\s*-\s*table:\s*/m).slice(1);
+    for (const block of tableBlocks) {
+      const table = /^(\S+)/.exec(block)?.[1];
+      if (!table) continue;
+      const tableKind = /^\s+study_kind:\s*(\S+)/m.exec(block)?.[1] ?? topKind;
+      if (tableKind) out.set(table, tableKind);
+    }
+  }
+  return out;
+}
 
 const HUMAN_LOBES = ["frontal", "parietal", "temporal", "occipital", "cingulate"];
 const region = (view: BrainView, key: string) => REGIONS[view].find((r) => r.key === key)!;
@@ -436,6 +455,73 @@ describe("study kind", () => {
     expect(
       studyKind(ds([], { model_system: "organoid", experiment_type: "observational", table_name: "fleck_2023_organoid_grn" })),
     ).toBe("observational");
+  });
+
+  it("prefers explicit d.study_kind when valid before falling back to overrides and rules", () => {
+    expect(
+      studyKind(
+        ds([], {
+          table_name: "wamsley_2024_cluster_markers",
+          model_system: "postmortem",
+          experiment_type: "observational",
+          study_kind: "perturbation",
+        }),
+      ),
+    ).toBe("perturbation");
+
+    expect(
+      studyKind(
+        ds([], {
+          table_name: "some_new_table",
+          model_system: "postmortem",
+          experiment_type: "observational",
+          study_kind: "age_association",
+        }),
+      ),
+    ).toBe("age_association");
+
+    // null / undefined / invalid study_kind falls back to STUDY_KIND_OVERRIDES and rules
+    expect(
+      studyKind(
+        ds([], {
+          table_name: "wamsley_2024_cluster_markers",
+          model_system: "postmortem",
+          experiment_type: "observational",
+          study_kind: null,
+        }),
+      ),
+    ).toBe("cell_type_reference");
+
+    expect(
+      studyKind(
+        ds([], {
+          table_name: "unknown_table",
+          model_system: "in_vivo",
+          experiment_type: "crispr_ko",
+          study_kind: "invalid_kind" as StudyKind,
+        }),
+      ),
+    ).toBe("perturbation");
+  });
+
+  it("aligns STUDY_KIND_OVERRIDES with data/datasets/*/config.yaml", () => {
+    const yamlKinds = configStudyKinds();
+    for (const [table, kind] of yamlKinds.entries()) {
+      expect(STUDY_KINDS, `${table} study_kind=${kind}`).toContain(kind);
+      if (table in STUDY_KIND_OVERRIDES) {
+        expect(STUDY_KIND_OVERRIDES[table], table).toBe(kind);
+      }
+      expect(studyKind(ds([], { table_name: table, study_kind: kind as StudyKind })), table).toBe(kind);
+    }
+    for (const [table, overrideKind] of Object.entries(STUDY_KIND_OVERRIDES)) {
+      const yamlKind = yamlKinds.get(table);
+      if (yamlKind !== undefined) {
+        expect(overrideKind, table).toBe(yamlKind);
+      }
+      if (table in POSTMORTEM_KINDS) {
+        expect(overrideKind, table).toBe(POSTMORTEM_KINDS[table]);
+      }
+    }
   });
 });
 

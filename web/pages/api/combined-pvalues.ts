@@ -1,28 +1,56 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb, getMetaStatus, tableExists } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { getOrthologNotes } from "@/lib/orthologs";
 import {
   sanitizeIdentifier,
   parseLinkTablesForDirection,
   buildBestOfColumnsExpr,
 } from "@/lib/gene-query";
+import { splitCsv } from "@/lib/table-metadata";
 
-const bodySchema = z.object({
-  centralGeneId: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-  direction: z.enum(["target", "perturbed"]).optional(),
-  regulation: z.enum(["any", "up", "down"]).optional(),
+function requiredQueryInt(min: number, max = Number.MAX_SAFE_INTEGER) {
+  return z.preprocess(
+    (v) => {
+      if (typeof v !== "string" || !/^-?\d+$/.test(v)) return v;
+      const n = Number(v);
+      return Number.isSafeInteger(n) ? n : v;
+    },
+    z.number().int().min(min).max(max),
+  );
+}
+
+function queryBool(defaultVal: boolean) {
+  return z.preprocess(
+    (v) => {
+      if (v === undefined) return defaultVal;
+      if (v === "true") return true;
+      if (v === "false") return false;
+      return v;
+    },
+    z.boolean(),
+  );
+}
+
+const optionalFacet = z.preprocess(
+  (v) => (v === undefined || v === "" ? null : v),
+  z.string().max(64).regex(/^[a-z0-9_]+$/).nullable(),
+);
+
+const querySchema = z.object({
+  centralGeneId: requiredQueryInt(0),
+  direction: z.enum(["target", "perturbed"]).default("target"),
+  regulation: z.enum(["any", "up", "down"]).default("any"),
   // Dataset-restrictor facets (assay/condition/organism) the breakdown should
   // subset to. Null = "All" for that facet. Applied on both the home page and
   // /most-significant.
-  assayFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().optional(),
-  conditionFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().optional(),
-  organismFilter: z.string().max(64).regex(/^[a-z0-9_]+$/).nullable().optional(),
+  assayFilter: optionalFacet,
+  conditionFilter: optionalFacet,
+  organismFilter: optionalFacet,
   // When true (the /most-significant gene expansion), the breakdown is further
   // restricted to the datasets that actually fed the meta-analysis for the
   // selected group, and the combined number comes from that group's table.
-  metaAnalysisOnly: z.boolean().optional(),
+  metaAnalysisOnly: queryBool(false),
 });
 
 function combinedTableFor(
@@ -35,29 +63,24 @@ function combinedTableFor(
   return `meta.gene_combined_pvalues_${direction}${suffix}`;
 }
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "combined-pvalues",
+  },
+  ({ query }) => {
+    const {
+      centralGeneId,
+      direction,
+      regulation,
+      assayFilter,
+      conditionFilter,
+      organismFilter,
+      metaAnalysisOnly,
+    } = query;
 
-  const parse = bodySchema.safeParse(req.body);
-  if (!parse.success) {
-    return res.status(400).json({ error: "Invalid request body" });
-  }
-
-  const centralGeneId = parse.data.centralGeneId;
-  const direction = parse.data.direction ?? "target";
-  const regulation = parse.data.regulation ?? "any";
-  const assayFilter = parse.data.assayFilter ?? null;
-  const conditionFilter = parse.data.conditionFilter ?? null;
-  const organismFilter = parse.data.organismFilter ?? null;
-  const metaAnalysisOnly = parse.data.metaAnalysisOnly ?? false;
-
-  try {
     const db = getDb();
 
     // Resolve which combined-pvalue group this breakdown reflects.
@@ -78,7 +101,7 @@ export default async function handler(
           .prepare(
             `SELECT table_name, source_table_names FROM meta.combined_pvalue_groups
              WHERE assay_filter IS ? AND condition_filter IS ? AND organism_filter IS ?
-             AND direction = ? AND regulation = ?`
+             AND direction = ? AND regulation = ?`,
           )
           .get(
             assayFilter,
@@ -92,12 +115,7 @@ export default async function handler(
         combinedTable = grp?.table_name
           ? `meta.${sanitizeIdentifier(grp.table_name)}`
           : null;
-        metaSourceSet = new Set(
-          (grp?.source_table_names ?? "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
-        );
+        metaSourceSet = new Set(splitCsv(grp?.source_table_names));
       } catch (err) {
         console.error("combined-pvalues group lookup failed", err);
         // Group lookup failed (meta DB shape mismatch) — fall back to the
@@ -127,7 +145,7 @@ export default async function handler(
             `SELECT fisher_pvalue, fisher_fdr,
                     cauchy_pvalue, cauchy_fdr, hmp_pvalue, hmp_fdr,
                     num_tables, num_pvalues
-             FROM ${combinedTable} WHERE central_gene_id = ?`
+             FROM ${combinedTable} WHERE central_gene_id = ?`,
           )
           .get(centralGeneId) as CombinedRow | undefined;
       } catch (err) {
@@ -143,23 +161,23 @@ export default async function handler(
                 link_tables, field_labels, assay, condition, organism_key, effect_column
          FROM data_tables
          WHERE pvalue_column IS NOT NULL OR fdr_column IS NOT NULL
-         ORDER BY id ASC`
+         ORDER BY id ASC`,
       )
       .all() as Array<{
-        table_name: string;
-        short_label: string | null;
-        medium_label: string | null;
-        long_label: string | null;
-        description: string | null;
-        pvalue_column: string | null;
-        fdr_column: string | null;
-        link_tables: string | null;
-        field_labels: string | null;
-        assay: string | null;
-        condition: string | null;
-        organism_key: string | null;
-        effect_column: string | null;
-      }>;
+      table_name: string;
+      short_label: string | null;
+      medium_label: string | null;
+      long_label: string | null;
+      description: string | null;
+      pvalue_column: string | null;
+      fdr_column: string | null;
+      link_tables: string | null;
+      field_labels: string | null;
+      assay: string | null;
+      condition: string | null;
+      organism_key: string | null;
+      effect_column: string | null;
+    }>;
 
     // Does this table pass the current restrictor facets? (home-page path)
     const facetMatch = (t: {
@@ -167,12 +185,10 @@ export default async function handler(
       condition: string | null;
       organism_key: string | null;
     }): boolean => {
-      const split = (v: string | null) =>
-        v ? v.split(",").map((s) => s.trim()).filter(Boolean) : [];
-      if (assayFilter && !split(t.assay).includes(assayFilter)) return false;
-      if (conditionFilter && !split(t.condition).includes(conditionFilter))
+      if (assayFilter && !splitCsv(t.assay).includes(assayFilter)) return false;
+      if (conditionFilter && !splitCsv(t.condition).includes(conditionFilter))
         return false;
-      if (organismFilter && !split(t.organism_key).includes(organismFilter))
+      if (organismFilter && !splitCsv(t.organism_key).includes(organismFilter))
         return false;
       return true;
     };
@@ -225,27 +241,17 @@ export default async function handler(
         const baseTable = sanitizeIdentifier(t.table_name);
 
         // Build aggregate query for count, best p-value, best FDR
-        const pvalCols = t.pvalue_column
-          ? t.pvalue_column
-              .split(",")
-              .map((c) => c.trim())
-              .filter(Boolean)
-              .map(sanitizeIdentifier)
-          : [];
-        const fdrCols = t.fdr_column
-          ? t.fdr_column
-              .split(",")
-              .map((c) => c.trim())
-              .filter(Boolean)
-              .map(sanitizeIdentifier)
-          : [];
+        const pvalCols = splitCsv(t.pvalue_column).map(sanitizeIdentifier);
+        const fdrCols = splitCsv(t.fdr_column).map(sanitizeIdentifier);
 
-        const minPvalExpr = pvalCols.length > 0
-          ? `MIN(${buildBestOfColumnsExpr(pvalCols)})`
-          : null;
-        const minFdrExpr = fdrCols.length > 0
-          ? `MIN(${buildBestOfColumnsExpr(fdrCols)})`
-          : null;
+        const minPvalExpr =
+          pvalCols.length > 0
+            ? `MIN(${buildBestOfColumnsExpr(pvalCols)})`
+            : null;
+        const minFdrExpr =
+          fdrCols.length > 0
+            ? `MIN(${buildBestOfColumnsExpr(fdrCols)})`
+            : null;
 
         const selectParts = ["COUNT(*) as cnt"];
         if (minPvalExpr) selectParts.push(`${minPvalExpr} as best_pval`);
@@ -264,7 +270,7 @@ export default async function handler(
 
         const row = db
           .prepare(
-            `SELECT ${selectParts.join(", ")} FROM ${baseTable} WHERE id IN (${idSubquery})${signClause}`
+            `SELECT ${selectParts.join(", ")} FROM ${baseTable} WHERE id IN (${idSubquery})${signClause}`,
           )
           .get(...params) as Record<string, unknown>;
 
@@ -281,13 +287,14 @@ export default async function handler(
             rowCount: cnt,
             bestPvalue: minPvalExpr ? (row.best_pval as number | null) : null,
             bestFdr: minFdrExpr ? (row.best_fdr as number | null) : null,
-            assay: t.assay
-              ? t.assay.split(",").map((s) => s.trim()).filter(Boolean)
-              : null,
+            assay: t.assay ? splitCsv(t.assay) : null,
           });
         }
       } catch (err) {
-        console.error(`combined-pvalues query failed for table ${t.table_name}`, err);
+        console.error(
+          `combined-pvalues query failed for table ${t.table_name}`,
+          err,
+        );
       }
     }
 
@@ -296,7 +303,7 @@ export default async function handler(
       try {
         const descRow = db
           .prepare(
-            "SELECT description FROM gene_descriptions WHERE central_gene_id = ?"
+            "SELECT description FROM gene_descriptions WHERE central_gene_id = ?",
           )
           .get(centralGeneId) as { description: string } | undefined;
         geneDescription = descRow?.description ?? null;
@@ -315,14 +322,16 @@ export default async function handler(
       try {
         const llmRow = db
           .prepare(
-            "SELECT pubmed_links, summary, status, search_date FROM llm_gene_results WHERE central_gene_id = ?"
+            "SELECT pubmed_links, summary, status, search_date FROM llm_gene_results WHERE central_gene_id = ?",
           )
-          .get(centralGeneId) as {
-          pubmed_links: string | null;
-          summary: string | null;
-          status: string;
-          search_date: string;
-        } | undefined;
+          .get(centralGeneId) as
+          | {
+              pubmed_links: string | null;
+              summary: string | null;
+              status: string;
+              search_date: string;
+            }
+          | undefined;
         if (llmRow) {
           llmResult = {
             pubmedLinks: llmRow.pubmed_links,
@@ -336,8 +345,7 @@ export default async function handler(
       }
     }
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({
+    return {
       centralGeneId,
       combinedPvalues: combined
         ? {
@@ -355,9 +363,6 @@ export default async function handler(
       geneDescription,
       llmResult,
       orthologNotes: getOrthologNotes(db, centralGeneId),
-    });
-  } catch (err) {
-    console.error("combined-pvalues handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    };
+  },
+);

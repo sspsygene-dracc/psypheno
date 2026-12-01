@@ -15,7 +15,6 @@ from .data import (
     SourceTableRow,
 )
 
-
 # All regulation modes enumerated by the builder. "any" preserves the legacy
 # behavior; "up"/"down" produce new sibling tables filtered by effect-size
 # sign at row collection time.

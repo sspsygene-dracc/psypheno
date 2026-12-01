@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Single entry point for SSPsyGene's local test suites. Run before pushing.
 #
-#   scripts/test.sh             fast suites (pytest unit + tsc + vitest)
+#   scripts/test.sh             fast suites (ruff + pyright + pytest unit +
+#                               eslint + tsc + vitest + check-palette)
 #   scripts/test.sh all         everything, including e2e and db
 #   scripts/test.sh server      everything except e2e (deploy uses this on
 #                               psygene, where playwright browsers aren't
-#                               installed)
-#   scripts/test.sh python      pytest unit only
-#   scripts/test.sh web         tsc + vitest
+#                               installed; skips ruff/pyright with a warning
+#                               if absent in the server conda env)
+#   scripts/test.sh python      ruff + pyright + pytest unit only
+#   scripts/test.sh web         eslint + tsc + vitest + check-palette
 #   scripts/test.sh e2e         playwright (requires a dev server on :3000,
 #                               or set $E2E_BASE_URL)
 #   scripts/test.sh db          quick sanity check of the built DB
@@ -33,6 +35,40 @@ if [[ -z "$PYTEST" ]]; then
   exit 2
 fi
 
+RUFF="${RUFF:-$REPO_ROOT/processing/.venv-claude/bin/ruff}"
+if [[ ! -x "$RUFF" ]]; then
+  RUFF="$(command -v ruff || true)"
+fi
+
+PYRIGHT="${PYRIGHT:-$REPO_ROOT/processing/.venv-claude/bin/pyright}"
+if [[ ! -x "$PYRIGHT" ]]; then
+  PYRIGHT="$(command -v pyright || true)"
+fi
+
+PYTHON_BIN="${PYTHON_BIN:-$REPO_ROOT/processing/.venv-claude/bin/python}"
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  PYTHON_BIN="$(command -v python3 || true)"
+fi
+
+target="${1:-fast}"
+
+case "$target" in
+  fast|""|all|python)
+    if [[ -z "$RUFF" ]]; then
+      echo "no ruff found — set \$RUFF or install ruff (pip install -e '.[dev]')" >&2
+      exit 2
+    fi
+    if [[ -z "$PYRIGHT" ]]; then
+      echo "no pyright found — set \$PYRIGHT or install pyright (pip install -e '.[dev]')" >&2
+      exit 2
+    fi
+    if [[ -z "$PYTHON_BIN" ]]; then
+      echo "no python3 found — set \$PYTHON_BIN or put python3 on PATH" >&2
+      exit 2
+    fi
+    ;;
+esac
+
 # Run pytest from the worktree's processing/src so worktrees don't silently
 # pick up the main checkout's editable install.
 export PYTHONPATH="$REPO_ROOT/processing/src${PYTHONPATH:+:$PYTHONPATH}"
@@ -44,11 +80,34 @@ export PYTHONPATH="$REPO_ROOT/processing/src${PYTHONPATH:+:$PYTHONPATH}"
 
 # ---- Suite definitions ------------------------------------------------------
 
+run_python_lint() {
+  if [[ -z "$RUFF" ]]; then
+    echo "WARN: ruff not found in environment — skipping python lint on server" >&2
+    return 0
+  fi
+  echo ">>> python lint (ruff)"
+  ( cd "$REPO_ROOT/processing" && "$RUFF" check src tests scripts )
+}
+
+run_python_typecheck() {
+  if [[ -z "$PYRIGHT" || -z "$PYTHON_BIN" ]]; then
+    echo "WARN: pyright or python not found in environment — skipping python typecheck on server" >&2
+    return 0
+  fi
+  echo ">>> python typecheck (pyright)"
+  ( cd "$REPO_ROOT/processing" && "$PYRIGHT" --pythonpath "$PYTHON_BIN" )
+}
+
 run_python_unit() {
   echo ">>> python unit (pytest, excluding built_db)"
   "$PYTEST" "$REPO_ROOT/processing/tests" \
     --ignore="$REPO_ROOT/processing/tests/built_db" \
     -q
+}
+
+run_web_lint() {
+  echo ">>> web lint (eslint)"
+  ( cd "$REPO_ROOT/web" && npm run lint )
 }
 
 run_web_tsc() {
@@ -59,6 +118,11 @@ run_web_tsc() {
 run_web_unit() {
   echo ">>> web vitest (npm run test:run)"
   ( cd "$REPO_ROOT/web" && npm run test:run --silent )
+}
+
+run_web_palette() {
+  echo ">>> web palette (check-palette.ts)"
+  ( cd "$REPO_ROOT/web" && npx vite-node scripts/check-palette.ts )
 }
 
 run_e2e() {
@@ -121,16 +185,18 @@ EOF
 
 # ---- Dispatch ---------------------------------------------------------------
 
-target="${1:-fast}"
-
 # Map suite name -> the one-liner the user should re-run on failure.
 rerun_for() {
   case "$1" in
-    python)    echo "scripts/test.sh python" ;;
-    web-tsc)   echo "(cd web && npx tsc --noEmit)" ;;
-    web-unit)  echo "(cd web && npm run test:run)" ;;
-    e2e)       echo "scripts/test.sh e2e" ;;
-    *)         echo "scripts/test.sh $1" ;;
+    python-lint)      echo "(cd processing && ruff check src tests scripts)" ;;
+    python-typecheck) echo "(cd processing && pyright --pythonpath .venv-claude/bin/python)" ;;
+    python)           echo "scripts/test.sh python" ;;
+    web-lint)         echo "(cd web && npm run lint)" ;;
+    web-tsc)          echo "(cd web && npx tsc --noEmit)" ;;
+    web-unit)         echo "(cd web && npm run test:run)" ;;
+    web-palette)      echo "(cd web && npx vite-node scripts/check-palette.ts)" ;;
+    e2e)              echo "scripts/test.sh e2e" ;;
+    *)                echo "scripts/test.sh $1" ;;
   esac
 }
 
@@ -146,32 +212,48 @@ run_suite() {
 
 case "$target" in
   fast|"")
-    run_suite python   run_python_unit
-    run_suite web-tsc  run_web_tsc
-    run_suite web-unit run_web_unit
+    run_suite python-lint      run_python_lint
+    run_suite python-typecheck run_python_typecheck
+    run_suite python           run_python_unit
+    run_suite web-lint         run_web_lint
+    run_suite web-tsc          run_web_tsc
+    run_suite web-unit         run_web_unit
+    run_suite web-palette      run_web_palette
     ;;
   all)
-    run_suite python    run_python_unit
-    run_suite web-tsc   run_web_tsc
-    run_suite web-unit  run_web_unit
-    run_suite e2e       run_e2e
-    run_suite db        run_db
+    run_suite python-lint      run_python_lint
+    run_suite python-typecheck run_python_typecheck
+    run_suite python           run_python_unit
+    run_suite web-lint         run_web_lint
+    run_suite web-tsc          run_web_tsc
+    run_suite web-unit         run_web_unit
+    run_suite web-palette      run_web_palette
+    run_suite e2e              run_e2e
+    run_suite db               run_db
     ;;
   server)
     # Everything that doesn't need a browser. Used by `sspsygene deploy
     # --run-tests` on psygene; the e2e suite runs separately from the
     # developer laptop afterwards.
-    run_suite python    run_python_unit
-    run_suite web-tsc   run_web_tsc
-    run_suite web-unit  run_web_unit
-    run_suite db        run_db
+    run_suite python-lint      run_python_lint
+    run_suite python-typecheck run_python_typecheck
+    run_suite python           run_python_unit
+    run_suite web-lint         run_web_lint
+    run_suite web-tsc          run_web_tsc
+    run_suite web-unit         run_web_unit
+    run_suite web-palette      run_web_palette
+    run_suite db               run_db
     ;;
   python)
-    run_suite python run_python_unit
+    run_suite python-lint      run_python_lint
+    run_suite python-typecheck run_python_typecheck
+    run_suite python           run_python_unit
     ;;
   web)
-    run_suite web-tsc  run_web_tsc
-    run_suite web-unit run_web_unit
+    run_suite web-lint         run_web_lint
+    run_suite web-tsc          run_web_tsc
+    run_suite web-unit         run_web_unit
+    run_suite web-palette      run_web_palette
     ;;
   e2e)
     run_suite e2e run_e2e

@@ -5,6 +5,15 @@
 // No server imports here: the pages import this module client-side.
 
 import { closureHits } from "@/lib/brain-regions";
+import sharedSchema from "@/lib/shared-schema.json";
+
+export const MODEL_SYSTEMS: readonly string[] = sharedSchema.model_systems;
+export const STAGES: readonly string[] = sharedSchema.stages;
+export const EXPERIMENT_TYPES: readonly string[] = sharedSchema.experiment_types;
+export const ANATOMY_OPTIONAL_MODEL_SYSTEMS: readonly string[] =
+  sharedSchema.anatomy_optional_model_systems;
+export const COARSE_REGION_KEYS: readonly string[] = sharedSchema.coarse_region_keys;
+export const STUDY_KINDS: readonly string[] = sharedSchema.study_kinds;
 
 export type AnatomyTerm = { id: string; label: string };
 
@@ -200,9 +209,8 @@ export function tagSelectSql(hasColumn: (column: string) => boolean): string {
  * ANATOMY_LABEL_OVERRIDES in dataset_tags.py, applied here too so a DB built
  * before the override reads the same.
  */
-export const ANATOMY_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
-  "UBERON:0000955": "Whole brain",
-};
+export const ANATOMY_LABEL_OVERRIDES: Readonly<Record<string, string>> =
+  sharedSchema.anatomy_label_overrides;
 
 export function parseAnatomy(raw: string | null | undefined): AnatomyTerm[] {
   if (!raw) return [];

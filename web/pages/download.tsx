@@ -1,22 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import Head from "next/head";
 import Link from "next/link";
-import Header from "@/components/Header";
-import Footer from "@/components/Footer";
+import PageLayout from "@/components/PageLayout";
 import DatasetDescription from "@/components/DatasetDescription";
 import DatasetLinkAnchor from "@/components/DatasetLinkAnchor";
 import DatasetToc, { useAssayGroups, type TocItem } from "@/components/DatasetToc";
 import DestinationBadge from "@/components/DestinationBadge";
 import type { Dataset } from "@/components/DatasetItem";
-import { ERROR_TEXT, TAG } from "@/lib/palette";
+import { datasetHref, datasetLabel } from "@/lib/dataset-format";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { ERROR_TEXT, LINK, PRIMARY_BUTTON, TAG } from "@/lib/palette";
 
 type DatasetsResponse = { datasets: Dataset[] };
-
-function datasetTitle(d: Dataset): string {
-  if (d.medium_label) return d.medium_label;
-  if (d.short_label) return d.short_label;
-  return d.table_name.replace(/_/g, " ");
-}
 
 function parseCsvList(s: string | null): string[] {
   if (!s) return [];
@@ -38,9 +32,9 @@ const downloadBtn: React.CSSProperties = {
 
 const primaryDownloadBtn: React.CSSProperties = {
   ...downloadBtn,
-  background: "#2563eb",
-  borderColor: "#2563eb",
-  color: "#ffffff",
+  background: PRIMARY_BUTTON.background,
+  borderColor: PRIMARY_BUTTON.border,
+  color: PRIMARY_BUTTON.color,
 };
 
 const RSnippet = `# In R
@@ -61,7 +55,7 @@ export default function DownloadPage() {
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showToc, setShowToc] = useState(false);
+  const showToc = useMediaQuery("(min-width: 900px)");
 
   useEffect(() => {
     Promise.all([
@@ -84,15 +78,6 @@ export default function DownloadPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  // Match GeneResults: only show the side TOC on wide enough viewports.
-  useEffect(() => {
-    const mql = window.matchMedia("(min-width: 900px)");
-    setShowToc(mql.matches);
-    const handler = (e: MediaQueryListEvent) => setShowToc(e.matches);
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
-  }, []);
-
   const tocItems: TocItem[] = useMemo(
     () =>
       datasets.map((d) => ({
@@ -112,36 +97,18 @@ export default function DownloadPage() {
   );
 
   return (
-    <>
-      <Head>
-        <title>Downloads &mdash; SSPsyGene</title>
-      </Head>
-      <div
-        style={{
-          minHeight: "100vh",
-          background: "#ffffff",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        <Header />
-        <main
-          style={{
-            maxWidth: "1200px",
-            width: "100%",
-            margin: "0 auto",
-            padding: "32px 16px",
-            flex: 1,
-          }}
-        >
-          <h1 style={{ color: "#1f2937", fontSize: 32, fontWeight: 700, marginBottom: 8 }}>
-            Downloads
-          </h1>
+    <PageLayout
+      title="Downloads — SSPsyGene"
+      mainStyle={{ padding: "32px 16px" }}
+    >
+      <h1 style={{ color: "#1f2937", fontSize: 32, fontWeight: 700, marginBottom: 8 }}>
+        Downloads
+      </h1>
           <p style={{ color: "#4b5563", marginBottom: 24, lineHeight: 1.5 }}>
             Bulk downloads of the SSPsyGene Knowledge Base data for offline
             analysis. Gene identifiers have been resolved to gene symbols (HGNC
             for human, MGI for mouse) where mappings exist (
-            <Link href="/gene-parser" style={{ color: "#2563eb" }}>
+            <Link href="/gene-parser" style={{ color: LINK.color }}>
               how does this work?
             </Link>
             ).
@@ -227,15 +194,15 @@ export default function DownloadPage() {
               }}
             >
               <p style={{ marginTop: 0 }}>
-                Each dataset's <em>Preprocessing (YAML)</em> file lists every
-                action the data wrangler's <code>preprocess.py</code> script
+                Each dataset&apos;s <em>Preprocessing (YAML)</em> file lists every
+                action the data wrangler&apos;s <code>preprocess.py</code> script
                 applied to the raw data — gene-symbol rescues, dropped rows,
                 renamed columns, custom transforms — in the order they
                 executed. Read it to audit how a published table was turned
                 into the table you can search and download here.
               </p>
               <p style={{ marginBottom: 0 }}>
-                Common fields you'll see:
+                Common fields you&apos;ll see:
               </p>
               <ul style={{ marginTop: 6, marginBottom: 0, paddingLeft: 20 }}>
                 <li>
@@ -254,7 +221,7 @@ export default function DownloadPage() {
                   the cleaner could not resolve (kept as-is). The first ~10
                   unresolved values appear in <code>sample_unresolved</code>{" "}
                   for inspection. See{" "}
-                  <Link href="/gene-parser" style={{ color: "#2563eb" }}>
+                  <Link href="/gene-parser" style={{ color: LINK.color }}>
                     the gene-parser doc
                   </Link>{" "}
                   for what each rescue step does.
@@ -290,7 +257,7 @@ export default function DownloadPage() {
                 — <code>passed_through</code>, <code>rescued_excel</code>,
                 <code>unresolved</code>, etc.). Cross-reference those with
                 the YAML to investigate any specific row. Full walkthrough:{" "}
-                <Link href="/gene-parser" style={{ color: "#2563eb" }}>
+                <Link href="/gene-parser" style={{ color: LINK.color }}>
                   how the gene parser works
                 </Link>
                 .
@@ -364,20 +331,14 @@ export default function DownloadPage() {
               </div>
             </div>
           )}
-        </main>
-        <Footer />
-      </div>
-    </>
+    </PageLayout>
   );
 }
 
 function DatasetRow({ dataset }: { dataset: Dataset }) {
   const sourceLinks = dataset.links;
   const tn = dataset.table_name;
-  const title = datasetTitle(dataset);
-  const slug = dataset.short_label
-    ? dataset.short_label.replace(/\s+/g, "_")
-    : tn;
+  const title = datasetLabel(dataset);
 
   return (
     <div
@@ -401,7 +362,7 @@ function DatasetRow({ dataset }: { dataset: Dataset }) {
       >
         <div style={{ flex: "1 1 280px", minWidth: 0 }}>
           <Link
-            href={`/full-datasets?open=${encodeURIComponent(slug)}`}
+            href={datasetHref(dataset, "open")}
             style={{
               fontSize: 15,
               fontWeight: 600,

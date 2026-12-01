@@ -11,10 +11,10 @@ into a searchable gene-centric interface.
 
 ```
 data/
-  datasets/     Per-dataset configs, data files, and preprocessing scripts
-  homology/     Gene homology mapping files (HGNC, MGI, ZFIN, Alliance)
-  db/           Generated SQLite database (not in git)
-processing/     Python pipeline — loads datasets into SQLite (Click CLI)
+  datasets/     Per-dataset configs and preprocessing scripts (data files are gitignored)
+  homology/     Gene homology mapping files (HGNC, MGI, ZFIN, Alliance; gitignored)
+  db/           Generated SQLite databases (`sspsygene.db`, `-meta.db`, `-overview.db`) and `exports/` (not in git)
+processing/     Python pipeline — loads datasets and derived DBs into SQLite (Click CLI)
 web/            Next.js web application (React, TypeScript, better-sqlite3)
 docs/           Documentation
 ```
@@ -30,8 +30,9 @@ docs/           Documentation
 ## Quick Start
 
 ```bash
-# Install Python pipeline
-conda create -n sspsygene python=3.13 && conda activate sspsygene
+# Install Python pipeline (use Python 3.12: pinned pandas==2.2.1 has prebuilt wheels
+# for 3.12; pyproject.toml allows >=3.11)
+conda create -n sspsygene python=3.12 && conda activate sspsygene
 cd processing && pip install -e . && cd ..
 
 # Set environment variables
@@ -39,9 +40,23 @@ export SSPSYGENE_DATA_DIR="$(pwd)/data"
 export SSPSYGENE_CONFIG_JSON="processing/src/processing/config.json"
 export SSPSYGENE_DATA_DB="$(pwd)/data/db/sspsygene.db"
 
-# Build database and start web app
-sspsygene load-db
-cd web && npm install && npm run dev
+# Pull gitignored homology files and dataset payloads (fresh checkout)
+sspsygene pull-data
+
+# Build the 3-DB architecture + static exports, then start the web app
+sspsygene load-db           # -> sspsygene.db + exports/
+sspsygene meta-analysis     # -> sspsygene-meta.db (combined p-values; optional)
+sspsygene overview-matrix   # -> sspsygene-overview.db (overview matrix; optional)
+cd web && npm ci && npm run dev
 ```
 
-See [docs/development.md](docs/development.md) for full setup instructions.
+## Testing and Linting
+
+Run the canonical local check script before pushing:
+
+```bash
+./scripts/test.sh           # fast: Python (ruff, pyright, pytest) + Web (eslint, tsc, vitest, palette check)
+./scripts/test.sh all       # fast + Playwright e2e (requires dev server on :3000) + built-DB check
+```
+
+See [docs/development.md](docs/development.md) for full setup, 3-DB architecture, and testing instructions.

@@ -9,12 +9,13 @@ operation. The transfer itself needs a live server and isn't unit-tested.
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from processing.pull_data import (
-    PROGRESS_MIN_FILE_BYTES,
     _PROGRESS_RE,
+    PROGRESS_MIN_FILE_BYTES,
     _progress_total,
     _rsync_supports_progress,
     _TransferBar,

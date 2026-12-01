@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class MGIAcessionID:
+class MGIAccessionID:
     mgi_accession_id: str
 
     def __post_init__(self):

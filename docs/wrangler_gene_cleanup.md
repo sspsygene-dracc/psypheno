@@ -2,7 +2,7 @@
 
 > **Audience:** SSPsyGene data wranglers (William, team). This is a living document — items will be added/removed as the cleanup work proceeds.
 >
-> **Status:** the architecture rewrite has landed (commit `15edd3d`, ticket [#121](https://github.com/sspsygene-dracc/psypheno/issues/121)). All datasets that used the old `ignore_missing` / `replace` / `to_upper` knobs have been migrated. The OO preprocessing library + tracked-action provenance are also now in ([#149](https://github.com/sspsygene-dracc/psypheno/issues/149), [#150](https://github.com/sspsygene-dracc/psypheno/issues/150)) — `preprocess.py` is now a `Pipeline` of tracked steps that emit a sibling `preprocessing.yaml`. This doc lists what's changed for you, what's still owed, and what to keep an eye on.
+> **Status:** the architecture rewrite has landed (commit `15edd3d`, ticket [#121](https://github.com/sspsygene-dracc/psypheno/issues/121)). All datasets that used the old `ignore_missing` / `replace` / `to_upper` knobs have been migrated. The OO preprocessing library + tracked-action provenance are also now in ([#149](https://github.com/sspsygene-dracc/psypheno/issues/149), [#150](https://github.com/sspsygene-dracc/psypheno/issues/150)) — `preprocess.py` is now a `Pipeline` of tracked steps that auto-emit a per-output `<output>.preprocessing.yaml` sidecar (#158). This doc lists what's changed for you, what's still owed, and what to keep an eye on.
 
 ---
 
@@ -13,16 +13,16 @@ The per-mapping `gene_mappings:` block in each dataset's `config.yaml` got a new
 | Old knob | New home | Notes |
 |---|---|---|
 | `ignore_missing:` | split into `non_resolving.control_values:` (perturbation controls — kind='control' stub, searchable but excluded from aggregates) and `non_resolving.record_values:` (`manually_added=1` stub, no warn) | The old form silently orphaned rows AND skipped the central_gene insert — that's now explicit. |
-| `non_resolving.drop_values:` | `non_resolving.control_values:` (controls), `non_resolving.record_values:` (predicted genes you want kept as stubs), or `.filter_rows()` in `preprocess.py` (placeholders / true row drops, tracked in `preprocessing.yaml`) | Removed from the schema. The old behaviour orphaned a link silently at load-db time — incompatible with #149/#150. |
+| `non_resolving.drop_values:` | `non_resolving.control_values:` (controls), `non_resolving.record_values:` (predicted genes you want kept as stubs), or `.filter_rows()` in `preprocess.py` (placeholders / true row drops, tracked in `<output>.preprocessing.yaml`) | Removed from the schema. The old behaviour orphaned a link silently at load-db time — incompatible with #149/#150. |
 | `non_resolving.drop_patterns:` | `non_resolving.record_patterns:` in nearly every case; or `.filter_rows()` in `preprocess.py` if the rows truly shouldn't load | Removed from the schema. |
-| `replace:` (str → str) | `clean_gene_column(manual_aliases=...)` in your `preprocess.py`, OR a plain pandas op | Removed from the YAML schema. |
-| `to_upper:` | `df[col] = df[col].str.upper()` in your `preprocess.py` | Removed from the YAML schema. |
+| `replace:` (str → str) | `Pipeline(...).clean_gene(..., manual_aliases=...)` in your `preprocess.py`, OR a plain `.transform_column(...)` | Removed from the YAML schema. |
+| `to_upper:` | `df[col] = df[col].str.upper()` in your `preprocess.py` (note mouse symbols already resolve case-insensitively) | Removed from the YAML schema. |
 
 The retired keys **hard-error** in load-db now — if you (or a colleague) puts `ignore_missing:` or `drop_values:` into a YAML, the build fails fast with a message pointing at the new home.
 
 `multi_gene_separator:` and `ignore_empty:` are unchanged.
 
-`preprocess.py` itself also changed: instead of free-function calls to `clean_gene_column(...)` plus loose `df.dropna(...)` / `df.drop_columns(...)` ops, you now build a **`Pipeline`** of tracked **`Step`s** that each record what they did into a `Tracker`. At the end of `main()` the tracker writes a sibling `preprocessing.yaml` so downstream users (and future-you) can audit exactly which manual cleanup was applied. See §2 for the cheat sheet, §3.5 for the provenance file.
+`preprocess.py` itself also changed: instead of free-function calls to `clean_gene_column(...)` plus loose `df.dropna(...)` / `df.drop_columns(...)` ops, you now build a **`Pipeline`** of tracked **`Step`s** (`Pipeline(...).clean_gene(...)`, etc.) that each record what they did into a `Tracker`. At the end of `Pipeline.run()`, the tracker automatically emits a per-output `<output>.preprocessing.yaml` sidecar next to the cleaned file (#158) so downstream users (and future-you) can audit exactly which manual cleanup was applied. See §2 for the cheat sheet, §3.5 for the provenance file.
 
 ---
 
@@ -56,7 +56,7 @@ gene_mappings:
       record_patterns: [contig, gencode_clone, genbank_accession]
 ```
 
-> **Placeholder rows** (`not_available`, `none identified`, etc.) — drop them in `preprocess.py` via a tracked `.filter_rows(...)` step, NOT in `config.yaml`. The dropped count gets recorded in `preprocessing.yaml`. See `data/datasets/brain_organoid_atlas/preprocess.py` for an example.
+> **Placeholder rows** (`not_available`, `none identified`, etc.) — drop them in `preprocess.py` via a tracked `.filter_rows(...)` step, NOT in `config.yaml`. The dropped count gets recorded in `<output>.preprocessing.yaml`. See `data/datasets/brain_organoid_atlas/preprocess.py` for an example.
 
 ### Reference loci: values HGNC doesn't name
 
@@ -100,7 +100,7 @@ def main() -> None:
         .write_csv(DIR / "cleaned.csv")
         .run()
     )
-    tracker.write(DIR / "preprocessing.yaml")
+    # Sidecar cleaned.csv.preprocessing.yaml is auto-emitted by .run() (#158).
 ```
 
 `MANUAL_ALIASES_HUMAN` is exported from `processing.preprocessing` and contains the 5-symbol human cross-dataset superset (`NOV→CCN3, MUM1→PWWP3A, QARS→QARS1, SARS→SARS1, TAZ→TAFAZZIN`). For per-dataset additions, merge a dict on top: `manual_aliases={**MANUAL_ALIASES_HUMAN, "FOO": "BAR"}`.
@@ -172,7 +172,7 @@ Each dataset migration can shift row counts:
 
 - `record_values:` / `record_patterns:` entries → +N stubs in `central_gene` (kind='gene', `manually_added=1`) per unique value seen. Searchable.
 - `control_values:` entries → +N stubs in `central_gene` with `kind='control'`. Searchable but excluded from per-gene aggregates.
-- `.filter_rows()` in `preprocess.py` → rows are removed pre-load; `preprocessing.yaml` records the dropped count.
+- `.filter_rows()` in `preprocess.py` → rows are removed pre-load; `<output>.preprocessing.yaml` records the dropped count.
 - `manual_aliases:` (e.g. NOV → CCN3) → row stays, links to the existing CCN3 row → no stub created.
 
 Spot-check after a rebuild:
@@ -189,42 +189,50 @@ SELECT * FROM central_gene WHERE human_symbol = 'NOV';
 -- Expect: 0 rows
 ```
 
-### 3.5 The new sibling `preprocessing.yaml`
+### 3.5 The per-output sidecar `<output>.preprocessing.yaml`
 
-Every dataset that ships a `Pipeline`-based `preprocess.py` also writes a sibling `preprocessing.yaml` capturing every action: read, gene-clean, dropna, filter_rows, transform_column, rename, drop_columns, write. **It is gitignored — do not commit it** (its `generated:` timestamp churns every run). It's regenerated locally with `sspsygene preprocess` (and on the server by deploy `--preprocess`), and load-db reads it when present.
+Every dataset that ships a `Pipeline`-based `preprocess.py` automatically writes
+a per-output sidecar `<output>.preprocessing.yaml` next to each cleaned file (#158)
+capturing every action: read, gene-clean, dropna, filter_rows, transform_column,
+rename, drop_columns, write. **It is gitignored — do not commit it** (its
+`generated:` timestamp churns every run). It's regenerated locally with
+`sspsygene preprocess` (and on the server by deploy `--preprocess`), and `load-db`
+reads it when present.
 
-Shape (abbreviated):
+Shape (abbreviated, e.g. `deg_cleaned.txt.preprocessing.yaml`):
 
 ```yaml
 generated: '2026-05-04T10:49:25Z'
+output: deg_cleaned.txt
 inputs:
 - deg.txt
-tables:
-  deg_cleaned.txt:
-  - step: read_csv
-    source: deg.txt
-    rows: 1627
-    columns: [Gene, logFC, ...]
-  - step: clean_gene_column
-    column: Gene
-    species: mouse
-    flags: {excel_demangle: true}
-    counts: {passed_through: 1622, rescued_excel: 3, unresolved: 2}
-    dropped_rows: 0
-    sample_unresolved: [Gm16091, Gm42864]
-  - step: write_csv
-    destination: deg_cleaned.txt
-    rows: 1627
+actions:
+- step: read_csv
+  source: deg.txt
+  rows: 1627
+  columns: [Gene, logFC, ...]
+- step: clean_gene_column
+  column: Gene
+  species: mouse
+  flags: {excel_demangle: true}
+  counts: {passed_through: 1622, rescued_excel: 3, unresolved: 2}
+  dropped_rows: 0
+  sample_unresolved: [Gm16091, Gm42864]
+- step: write_csv
+  destination: deg_cleaned.txt
+  rows: 1627
 ```
 
-`load-db` slices this down to the per-table actions and stores them as JSON on `data_tables.preprocessing`. The web app surfaces a "Preprocessing (YAML)" download button next to the existing "Metadata (YAML)" button on `/download`.
+`load-db` stores these actions on `data_tables.preprocessing` (and writes them
+to `exports/preprocessing/`). The web app surfaces a "Preprocessing (YAML)"
+download button next to the existing "Metadata (YAML)" button on `/download`.
 
 Use this when:
 - A user asks "why is row N missing the gene I expected?" — find the `_<col>_resolution` tag in the cleaned TSV, cross-reference with `counts` and `sample_unresolved` in the YAML.
-- A reviewer wants to know what manual cleanup you did — regenerate `preprocessing.yaml` (`sspsygene preprocess`) and read it, rather than re-eyeballing the script. (It's gitignored, so there's no PR diff to point at.)
+- A reviewer wants to know what manual cleanup you did — regenerate `<output>.preprocessing.yaml` (`sspsygene preprocess`) and read it, rather than re-eyeballing the script. (It's gitignored, so there's no PR diff to point at.)
 - You're adding a new rescue helper (e.g. a new pattern category) — the rescue-tier counts in the YAML let you measure impact across all datasets at once.
 
-**You don't need to write this file by hand, and you don't commit it.** As long as your `preprocess.py` calls `tracker.write(DIR / "preprocessing.yaml")` at the end of `main()`, it's regenerated every run; it's gitignored, so leave it out of your commits.
+**You don't need to write this file by hand, and you don't commit it.** `Pipeline.run()` auto-emits `<output>.preprocessing.yaml` next to the output file (no explicit `tracker.write(...)` call needed; multi-sheet `pd.concat` scripts call `tracker.write_concat(...)`); it's gitignored, so leave it out of your commits.
 
 ### 3.6 Controls and the `control` search keyword
 
@@ -277,7 +285,7 @@ Many have known successors:
 In `SFARI-Gene_animal-rescues_07-08-2025release_10-03-2025export.csv`, the `model-symbol` column is configured as `species: human` — but `Slc30a3` is a mouse symbol. Looks like the animal-rescues file mixes model organisms per row and the YAML's blanket `species: human` isn't right for all of them.
 
 **Action:** check the file. Likely fixes:
-1. Upper-case `model-symbol` in a sfari `preprocess.py` (currently no preprocess.py for sfari) — the human normalizer has a case-insensitive mouse-fallback, so `SLC30A3` would resolve.
+1. Upper-case `model-symbol` in `data/datasets/sfari/preprocess.py` (which currently preprocesses only the `ensembl-id` table) — the human normalizer has a case-insensitive mouse-fallback, so `SLC30A3` would resolve.
 2. OR change the `species:` to per-row driven by another column.
 3. OR the simplest: `record_values: [Slc30a3]` and call it a day if there's only the one offender.
 
@@ -297,7 +305,7 @@ When you do the per-dataset rollout of `non_resolving:` (currently 6 datasets ne
 | `gencode_clone` (incl. all the new prefixes: `ABC7-`, `EM:`, `yR`, `XX-DJ`, `XX-FW`, `CITF`, `GHc-`, `SC22CB-`, `bP-`) | `record_patterns:` | Same as contig — clones map to specific loci. |
 | `genbank_accession` | `record_patterns:` | Same — the accession identifies a specific deposited sequence. |
 | `ensembl_human` / `ensembl_mouse` | `record_patterns:` for now | Same. After #119's preprocess-time ENSG → symbol resolution, most of these collapse into real symbols anyway. |
-| `rna_family` | filter the rows out in `preprocess.py` via `.filter_rows()` | RNA family labels (`Y_RNA`, `SNOR*`, `MIR*`, `U6`, `Vault`, `7SK`, `Metazoa_SRP`) are FAMILY annotations, not specific loci. The genome contains 100s–1000s of distinct paralogs sharing the label; a `record_patterns` stub would create a single `manually_added=1` central_gene entry that conflates all of them. Searching `Y_RNA` in the web app would return ~2,000+ rows from polygenic-risk-20 alone, all behaving as if they're one gene. Misleading. The retired `drop_patterns:` knob used to silently orphan these at load-db; under #149/#150 the equivalent is a tracked `.filter_rows(...)` step in `preprocess.py` so the dropped count lands in `preprocessing.yaml`. |
+| `rna_family` | filter the rows out in `preprocess.py` via `.filter_rows()` | RNA family labels (`Y_RNA`, `SNOR*`, `MIR*`, `U6`, `Vault`, `7SK`, `Metazoa_SRP`) are FAMILY annotations, not specific loci. The genome contains 100s–1000s of distinct paralogs sharing the label; a `record_patterns` stub would create a single `manually_added=1` central_gene entry that conflates all of them. Searching `Y_RNA` in the web app would return ~2,000+ rows from polygenic-risk-20 alone, all behaving as if they're one gene. Misleading. The retired `drop_patterns:` knob used to silently orphan these at load-db; under #149/#150 the equivalent is a tracked `.filter_rows(...)` step in `preprocess.py` so the dropped count lands in `<output>.preprocessing.yaml`. |
 
 **TL;DR (config.yaml):**
 
@@ -330,13 +338,13 @@ def _drop_rna_family(df: pd.DataFrame) -> pd.Series:
 If you're spinning up a new wrangle, the workflow is the same as before *except*:
 
 1. **Build a `Pipeline`, not free-function calls.** `from processing.preprocessing import Pipeline, Tracker, GeneSymbolNormalizer` — see `data/datasets/mouse-perturb-4tf/preprocess.py` for the simplest template, or `hsc-autism-organoid-m5/preprocess.py` for a multi-sheet Excel one. The chainable builder methods (`read_csv`, `clean_gene`, `dropna`, `filter_rows`, `transform_column`, `rename`, `drop_columns`, `write_csv`) cover everything; `pipeline.add(MyCustomStep(...))` is the escape hatch.
-2. **Call `tracker.write(DIR / "preprocessing.yaml")` at the end of `main()`.** Every step records into the tracker; this line persists it. The file is gitignored (regenerated every run) — don't commit it.
+2. **No explicit `tracker.write(...)` needed.** `Pipeline.run()` automatically emits `<output>.preprocessing.yaml` next to each cleaned output (#158); for multi-sheet `pd.concat` scripts, call `tracker.write_concat(out_path, inputs=[...], **summary)` once after `to_csv`. The file is gitignored (regenerated every run) — don't commit it.
 3. **Don't use `ignore_missing` / `replace` / `to_upper`** — they're gone. Use `non_resolving:` and `manual_aliases` instead.
 4. **Check `<col>_raw` doesn't already exist** in your input frame. The cleaner raises `KeyError` if it does. If you have a column literally named `target_gene_raw` already, rename it before calling `clean_gene`.
 5. **Don't drop rows outside the pipeline.** If you `dropna` or filter, do it via `.dropna(...)` / `.filter_rows(predicate, description=...)` — that way the YAML records the action and the row counts before/after.
 6. **Decide your `record_patterns:` upfront.** If the dataset has raw ENSG IDs / contigs / GENCODE clones (which most large RNA-seq tables do), add `record_patterns: [contig, gencode_clone, genbank_accession]` to that mapping. Otherwise you'll spam the load-db log with non-symbol-identifier warnings.
 7. **For mouse datasets:** if your gene column has Ensembl mouse IDs, opt in via `record_patterns: [ensembl_mouse]`.
-8. **For datasets with raw RNA family labels** (Y_RNA, U6, SNORD42, MIR123, etc.): drop those rows in `preprocess.py` via a tracked `.filter_rows(...)` step (see §4.5 for a template). These are family labels, not loci — orphan-via-config used to be `drop_patterns: [rna_family]`, but that knob is retired; the equivalent now lives in preprocess so the count is recorded in `preprocessing.yaml`.
+8. **For datasets with raw RNA family labels** (Y_RNA, U6, SNORD42, MIR123, etc.): drop those rows in `preprocess.py` via a tracked `.filter_rows(...)` step (see §4.5 for a template). These are family labels, not loci — orphan-via-config used to be `drop_patterns: [rna_family]`, but that knob is retired; the equivalent now lives in preprocess so the count is recorded in `<output>.preprocessing.yaml`.
 
 ---
 
@@ -372,11 +380,16 @@ If you're spinning up a new wrangle, the workflow is the same as before *except*
 | Tag | Meaning |
 |---|---|
 | `passed_through` | Resolved via the normalizer (or empty/NaN). |
+| `rescued_hgnc_id` | `HGNC:NNNNN` literal resolved. |
+| `rescued_id_<kind>` | Sibling `id_columns` fallback resolved (`rescued_id_hgnc_id`, `rescued_id_entrez_id`, `rescued_id_ensembl_id`). |
 | `rescued_excel` | Excel-mangled name (`9-Sep` → `SEPTIN9`). |
 | `rescued_make_unique` | R `make.unique` `.N` suffix stripped. |
 | `rescued_symbol_ensg` | `<symbol>_ENSG…` composite split. |
-| `rescued_hgnc_id` | `HGNC:NNNNN` literal resolved. |
 | `rescued_manual_alias` | Wrangler-supplied successor map hit. |
+| `rescued_ensembl_map` | `ENSG…` / `ENSMUSG…` resolved to an approved symbol via Ensembl map. |
+| `rescued_gencode_clone_hgnc_symbol` | Legacy GENCODE/HAVANA clone name resolved to its current HGNC symbol. |
+| `rescued_gencode_clone_current_ensg` | Legacy GENCODE/HAVANA clone name resolved to its current ENSG ID. |
+| `rescued_gencode_clone_current_ac_accession` | Legacy GENCODE/HAVANA clone name resolved to its current AC/AL/AP accession. |
 | `non_symbol_<category>` | Matched a `NON_SYMBOL_CATEGORIES` predicate. |
 | `unresolved` | Genuinely unknown; falls into the load-db `non_resolving.fallback` path. |
 

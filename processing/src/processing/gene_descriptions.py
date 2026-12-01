@@ -11,7 +11,6 @@ Two-stage workflow:
 """
 
 import gzip
-import os
 import sqlite3
 import urllib.request
 from contextlib import closing
@@ -22,7 +21,12 @@ import click
 from Bio import SeqIO
 
 from processing.file_perms import chmod_if_owned, mkdir_group_writable
-
+from processing.ops.db_swap import (
+    build_context,
+    checkpoint_and_swap,
+    cleanup_staging,
+    staging_path,
+)
 
 _GBFF_URL = (
     "https://ftp.ncbi.nlm.nih.gov/refseq/H_sapiens/annotation/"
@@ -91,52 +95,41 @@ def build_descriptions_db(data_dir: Path) -> Path:
 
     db_path = data_dir / "db" / "gene_descriptions.db"
     mkdir_group_writable(db_path.parent)
-    staging = db_path.with_name(db_path.name + ".new")
-    for leftover in (
-        staging,
-        staging.with_name(staging.name + "-wal"),
-        staging.with_name(staging.name + "-shm"),
-    ):
-        leftover.unlink(missing_ok=True)
+    with build_context(db_path):
+        staging = staging_path(db_path)
 
-    count = 0
-    seen_entrez: set[int] = set()
-    try:
-        with closing(sqlite3.connect(str(staging))) as conn:
-            conn.execute(
-                "CREATE TABLE gene_descriptions_source "
-                "(entrez_gene_id INTEGER PRIMARY KEY, description TEXT)"
-            )
+        count = 0
+        seen_entrez: set[int] = set()
+        try:
+            with closing(sqlite3.connect(str(staging))) as conn:
+                conn.execute(
+                    "CREATE TABLE gene_descriptions_source "
+                    "(entrez_gene_id INTEGER PRIMARY KEY, description TEXT)"
+                )
 
-            click.echo("  Parsing RefSeq GenBank file (this may take a few minutes)...")
-            with gzip.open(gbff_path, "rt") as f:
-                for record in SeqIO.parse(f, "genbank"):  # type: ignore[attr-defined]
-                    entrez_id = _parse_entrez_gene_id(record)
-                    if entrez_id is None or entrez_id in seen_entrez:
-                        continue
-                    summary = _parse_summary(record)
-                    if not summary:
-                        continue
-                    seen_entrez.add(entrez_id)
-                    conn.execute(
-                        "INSERT OR IGNORE INTO gene_descriptions_source VALUES (?, ?)",
-                        (entrez_id, summary),
-                    )
-                    count += 1
-                    if count % 1000 == 0:
-                        click.echo(f"\r  Parsed {count} gene summaries...", nl=False)
+                click.echo("  Parsing RefSeq GenBank file (this may take a few minutes)...")
+                with gzip.open(gbff_path, "rt") as f:
+                    for record in SeqIO.parse(f, "genbank"):  # type: ignore[attr-defined]
+                        entrez_id = _parse_entrez_gene_id(record)
+                        if entrez_id is None or entrez_id in seen_entrez:
+                            continue
+                        summary = _parse_summary(record)
+                        if not summary:
+                            continue
+                        seen_entrez.add(entrez_id)
+                        conn.execute(
+                            "INSERT OR IGNORE INTO gene_descriptions_source VALUES (?, ?)",
+                            (entrez_id, summary),
+                        )
+                        count += 1
+                        if count % 1000 == 0:
+                            click.echo(f"\r  Parsed {count} gene summaries...", nl=False)
 
-            conn.commit()
-        os.chmod(staging, 0o664)
-        staging.replace(db_path)
-    except BaseException:
-        for leftover in (
-            staging,
-            staging.with_name(staging.name + "-wal"),
-            staging.with_name(staging.name + "-shm"),
-        ):
-            leftover.unlink(missing_ok=True)
-        raise
+                conn.commit()
+            checkpoint_and_swap(staging, db_path)
+        except BaseException:
+            cleanup_staging(staging)
+            raise
 
     click.echo(f"\n  Wrote {count} human gene descriptions to {db_path}")
     return db_path
@@ -179,11 +172,9 @@ def copy_gene_descriptions(
         "WHERE cg.human_entrez_gene IS NOT NULL"
     )
     count = conn.execute("SELECT COUNT(*) FROM gene_descriptions").fetchone()[0]
-    if not no_index:
-        conn.execute(
-            "CREATE INDEX gene_descriptions_idx "
-            "ON gene_descriptions (central_gene_id)"
-        )
+    # central_gene_id is an INTEGER PRIMARY KEY (SQLite rowid alias), so no
+    # separate B-tree index is needed.
+    _ = no_index
     conn.commit()
     conn.execute("DETACH DATABASE desc_db")
     click.echo(f"  Copied descriptions for {click.style(str(count), bold=True)} genes")

@@ -1,10 +1,10 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import InfoTooltip from "@/components/InfoTooltip";
 import SignificanceLegend from "@/components/SignificanceLegend";
 import { formatCellValue } from "@/lib/format-number";
-import { SIGNIFICANT_ROW } from "@/lib/palette";
+import { LINK, SIGNIFICANT_ROW, TEXT } from "@/lib/palette";
 
 function normalizeColName(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, "_");
@@ -119,6 +119,13 @@ export default function DataTable({
   currentTargetSymbol?: string | null;
 }) {
   const router = useRouter();
+  const pairNavAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      pairNavAbortRef.current?.abort();
+      pairNavAbortRef.current = null;
+    };
+  }, []);
   // (download buttons are rendered by callers — see full-datasets.tsx and
   // GeneResults.tsx — this component only owns the table itself.)
   const isControlled = onSort !== undefined;
@@ -136,7 +143,7 @@ export default function DataTable({
 
   const scalarSet = useMemo(() => {
     return new Set(scalarColumns ?? []);
-  }, [scalarColumns, columns]);
+  }, [scalarColumns]);
 
   // Reset sort when data changes (uncontrolled mode only)
   useEffect(() => {
@@ -242,33 +249,69 @@ export default function DataTable({
             <tr style={{ background: "#f9fafb" }}>
               {effectiveColumns.map((col) => {
                 const active = isActive(col);
+                const ariaSort: "ascending" | "descending" | "none" = !active
+                  ? "none"
+                  : effectiveSortMode === "asc" || effectiveSortMode === "asc_abs"
+                    ? "ascending"
+                    : effectiveSortMode === "desc" || effectiveSortMode === "desc_abs"
+                      ? "descending"
+                      : "none";
                 return (
                   <th
                     key={col}
-                    onClick={() => handleHeaderClick(col)}
+                    scope="col"
+                    aria-sort={ariaSort}
                     style={{
                       padding: "12px 16px",
                       textAlign: "left",
-                      color: active ? "#1f2937" : "#6b7280",
+                      color: active ? TEXT.body : TEXT.muted,
                       fontWeight: 600,
                       borderTop: "1px solid #e5e7eb",
                       whiteSpace: "nowrap",
-                      cursor: "pointer",
-                      userSelect: "none",
                     }}
                   >
-                    {headerText(col)}
-                    {fieldLabels?.[col] && (
-                      <InfoTooltip text={fieldLabels[col]} size={13} />
-                    )}
                     <span
                       style={{
-                        fontSize: active ? 12 : 18,
-                        marginLeft: 4,
-                        color: active ? "#1f2937" : "#9ca3af",
+                        display: "inline-flex",
+                        alignItems: "center",
                       }}
                     >
-                      {sortIndicator(active ? effectiveSortMode : "none")}
+                      <button
+                        type="button"
+                        onClick={() => handleHeaderClick(col)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          padding: 0,
+                          margin: 0,
+                          font: "inherit",
+                          color: "inherit",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          textAlign: "left",
+                          userSelect: "none",
+                        }}
+                      >
+                        {headerText(col)}
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            fontSize: active ? 12 : 18,
+                            marginLeft: 4,
+                            color: active ? TEXT.body : TEXT.muted,
+                          }}
+                        >
+                          {sortIndicator(active ? effectiveSortMode : "none")}
+                        </span>
+                      </button>
+                      {fieldLabels?.[col] && (
+                        <InfoTooltip
+                          text={fieldLabels[col]}
+                          size={13}
+                          label={`Column info: ${headerText(col)}`}
+                        />
+                      )}
                     </span>
                   </th>
                 );
@@ -376,19 +419,23 @@ export default function DataTable({
                           `/?perturbed=${encodeURIComponent(perturbedSymbol!)}` +
                           `&target=${encodeURIComponent(targetSymbol!)}`;
                         let exists = false;
+                        pairNavAbortRef.current?.abort();
+                        const ctrl = new AbortController();
+                        pairNavAbortRef.current = ctrl;
+                        let timer: ReturnType<typeof setTimeout> | undefined;
                         try {
-                          const ctrl = new AbortController();
-                          const timer = setTimeout(() => ctrl.abort(), 1500);
-                          const res = await fetch("/api/gene-pair-exists", {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              perturbedSymbol,
-                              targetSymbol,
-                            }),
-                            signal: ctrl.signal,
-                          });
-                          clearTimeout(timer);
+                          timer = setTimeout(() => ctrl.abort(), 1500);
+                          const params = new URLSearchParams();
+                          if (perturbedSymbol) {
+                            params.set("perturbedSymbol", perturbedSymbol);
+                          }
+                          if (targetSymbol) {
+                            params.set("targetSymbol", targetSymbol);
+                          }
+                          const res = await fetch(
+                            `/api/gene-pair-exists?${params}`,
+                            { signal: ctrl.signal },
+                          );
                           if (res.ok) {
                             const data = (await res.json()) as {
                               exists?: boolean;
@@ -397,7 +444,10 @@ export default function DataTable({
                           }
                         } catch {
                           exists = false;
+                        } finally {
+                          if (timer !== undefined) clearTimeout(timer);
                         }
+                        if (pairNavAbortRef.current !== ctrl) return;
                         router.push(exists ? combinedHref : singleHref);
                       }
                     : undefined;
@@ -421,7 +471,7 @@ export default function DataTable({
                           prefetch={false}
                           onClick={handleClick}
                           style={{
-                            color: "#2563eb",
+                            color: LINK.color,
                             textDecoration: "none",
                             fontWeight: 500,
                           }}

@@ -22,7 +22,6 @@ import yaml
 
 from processing.exports import resolve_exports_dir, write_exports
 
-
 _DATA_TABLES_DDL = """
 CREATE TABLE data_tables (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -440,5 +439,146 @@ def test_stream_table_rows_rejects_unsafe_identifiers(tmp_path: Path) -> None:
             list(_stream_table_rows(conn, "bad]table", ["id"]))
         with pytest.raises(ValueError, match="Invalid SQL identifier"):
             list(_stream_table_rows(conn, "tiny_table", ["id;DROP TABLE x"]))
+    finally:
+        conn.close()
+
+
+def test_write_exports_swap_failure_leaves_db_and_old_exports_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import processing.exports as exports_mod
+
+    db = tmp_path / "tiny.db"
+    _seed_minimal_db(db)
+    write_exports(db)
+
+    exports_dir = tmp_path / "exports"
+    tsv_path = exports_dir / "tables" / "tiny_table.tsv"
+    old_tsv = tsv_path.read_text(encoding="utf-8")
+    old_ino = tsv_path.stat().st_ino
+
+    conn = sqlite3.connect(db)
+    try:
+        old_rows = conn.execute(
+            "SELECT path, size, sha256 FROM export_files ORDER BY path"
+        ).fetchall()
+        conn.execute("INSERT INTO tiny_table VALUES (3, 'Tcf4', 2.5)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("swap failed")
+
+    monkeypatch.setattr(exports_mod, "swap_exports_dir", boom)
+
+    with pytest.raises(RuntimeError, match="swap failed"):
+        write_exports(db)
+
+    assert tsv_path.read_text(encoding="utf-8") == old_tsv
+    assert tsv_path.stat().st_ino == old_ino
+    assert not (tmp_path / "exports.new").exists()
+    assert not (tmp_path / "exports.prev").exists()
+
+    conn = sqlite3.connect(db)
+    try:
+        assert (
+            conn.execute(
+                "SELECT path, size, sha256 FROM export_files ORDER BY path"
+            ).fetchall()
+            == old_rows
+        )
+    finally:
+        conn.close()
+
+
+def test_write_exports_rejects_symlinked_exports_dir_before_touching_db(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    db = tmp_path / "tiny.db"
+    _seed_minimal_db(db)
+    write_exports(db)
+
+    conn = sqlite3.connect(db)
+    try:
+        old_rows = conn.execute(
+            "SELECT path, size, sha256 FROM export_files ORDER BY path"
+        ).fetchall()
+        conn.execute("INSERT INTO tiny_table VALUES (3, 'Tcf4', 2.5)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    exports_dir = tmp_path / "exports"
+    real_target = tmp_path / "real_exports"
+    shutil.move(str(exports_dir), str(real_target))
+    exports_dir.symlink_to(real_target)
+
+    with pytest.raises(RuntimeError, match="symlinked exports dir"):
+        write_exports(db)
+
+    assert exports_dir.is_symlink()
+    assert not (tmp_path / "exports.new").exists()
+
+    conn = sqlite3.connect(db)
+    try:
+        assert (
+            conn.execute(
+                "SELECT path, size, sha256 FROM export_files ORDER BY path"
+            ).fetchall()
+            == old_rows
+        )
+    finally:
+        conn.close()
+
+
+def test_write_exports_commit_failure_rolls_back_db_and_restores_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import processing.exports as exports_mod
+
+    db = tmp_path / "tiny.db"
+    _seed_minimal_db(db)
+    write_exports(db)
+
+    exports_dir = tmp_path / "exports"
+    tsv_path = exports_dir / "tables" / "tiny_table.tsv"
+    old_tsv = tsv_path.read_text(encoding="utf-8")
+    old_ino = tsv_path.stat().st_ino
+
+    conn = sqlite3.connect(db)
+    try:
+        old_rows = conn.execute(
+            "SELECT path, size, sha256 FROM export_files ORDER BY path"
+        ).fetchall()
+        conn.execute("INSERT INTO tiny_table VALUES (3, 'Tcf4', 2.5)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    def fail_after_ddl(c: sqlite3.Connection, _entries: object) -> None:
+        exports_mod._ensure_export_files_table(c)
+        raise RuntimeError("sqlite record failed")
+
+    monkeypatch.setattr(exports_mod, "_record_export_files", fail_after_ddl)
+
+    with pytest.raises(RuntimeError, match="sqlite record failed"):
+        write_exports(db)
+
+    assert tsv_path.read_text(encoding="utf-8") == old_tsv
+    assert tsv_path.stat().st_ino == old_ino
+    assert not (tmp_path / "exports.new").exists()
+    assert not (tmp_path / "exports.prev").exists()
+
+    conn = sqlite3.connect(db)
+    try:
+        assert (
+            conn.execute(
+                "SELECT path, size, sha256 FROM export_files ORDER BY path"
+            ).fetchall()
+            == old_rows
+        )
     finally:
         conn.close()

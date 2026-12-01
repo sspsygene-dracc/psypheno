@@ -1,7 +1,6 @@
-import { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
 import { fetchGeneSuggestions } from "@/lib/suggestions";
 import {
   ALL_CONTROLS_SENTINEL_ID,
@@ -10,9 +9,14 @@ import {
   type SearchDirection,
 } from "@/lib/gene-query";
 
-const bodySchema = z.object({
-  perturbedSymbol: z.string().max(128).nullable(),
-  targetSymbol: z.string().max(128).nullable(),
+const optionalSymbol = z.preprocess(
+  (v) => (v === undefined || v === "" ? null : v),
+  z.string().max(128).nullable(),
+);
+
+const querySchema = z.object({
+  perturbedSymbol: optionalSymbol,
+  targetSymbol: optionalSymbol,
 });
 
 // Resolve a user-entered symbol to a central_gene_id, mirroring
@@ -41,32 +45,23 @@ function resolveSymbolToId(
   return pick?.centralGeneId ?? null;
 }
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse,
-) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    querySchema,
+    errorLabel: "gene-pair-exists",
+  },
+  ({ query }) => {
+    const { perturbedSymbol, targetSymbol } = query;
+    if (!perturbedSymbol || !targetSymbol) {
+      return { exists: false };
+    }
 
-  const parsed = bodySchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid request body" });
-  }
-
-  const { perturbedSymbol, targetSymbol } = parsed.data;
-  if (!perturbedSymbol || !targetSymbol) {
-    setReadCacheHeaders(res);
-    return res.status(200).json({ exists: false });
-  }
-
-  try {
     const perturbedId = resolveSymbolToId(perturbedSymbol, "perturbed");
     const targetId = resolveSymbolToId(targetSymbol, "target");
     if (perturbedId == null || targetId == null) {
-      setReadCacheHeaders(res);
-      return res.status(200).json({ exists: false });
+      return { exists: false };
     }
 
     const db = getDb();
@@ -101,16 +96,10 @@ export default async function handler(
         LIMIT 1`;
       const hit = db.prepare(sql).get(...pertParams, ...targParams);
       if (hit) {
-        setReadCacheHeaders(res);
-        return res.status(200).json({ exists: true });
+        return { exists: true };
       }
     }
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({ exists: false });
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error("gene-pair-exists handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { exists: false };
+  },
+);

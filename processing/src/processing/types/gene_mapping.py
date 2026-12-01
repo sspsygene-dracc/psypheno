@@ -1,18 +1,23 @@
+import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import click
 import pandas as pd
+
 from processing.central_gene_table import get_central_gene_table
-from processing.my_logger import get_sspsygene_logger
 from processing.preprocessing.helpers import (
     NON_SYMBOL_CATEGORIES,
     is_non_symbol_identifier,
 )
 from processing.types.link_table import LinkTable, PerturbedOrTarget
 
+if TYPE_CHECKING:
+    from processing.central_gene_table import CentralGeneTable
+
+logger = logging.getLogger(__name__)
 
 _KNOWN_NON_RESOLVING_KEYS = {
     "control_values",
@@ -221,6 +226,7 @@ class GeneMapping:
         primary_table_name: str,
         data: pd.DataFrame,
         in_path: Path,
+        central_gene_table: "CentralGeneTable | None" = None,
     ) -> LinkTable:
         assert "id" in data.columns, "id column not found in data"
         id_column: list[int] = data["id"].tolist()
@@ -235,7 +241,12 @@ class GeneMapping:
             in_column = data[self.column_name].tolist()
         total_rows = len(id_column)
         data_id_to_central_gene_id: list[tuple[int, int | None]] = []
-        species_map = get_central_gene_table().get_species_map(
+        table = (
+            central_gene_table
+            if central_gene_table is not None
+            else get_central_gene_table()
+        )
+        species_map = table.get_species_map(
             species=self.species,
         )
         affected_row_ids: set[int] = set()
@@ -253,7 +264,7 @@ class GeneMapping:
         n_control = 0
         n_fallback = 0
         n_empty = 0
-        for row_id, elem in zip(id_column, in_column):
+        for row_id, elem in zip(id_column, in_column, strict=True):
             if self.ignore_empty and (pd.isna(elem) or not elem):
                 data_id_to_central_gene_id.append((row_id, None))
                 n_empty += 1
@@ -291,7 +302,7 @@ class GeneMapping:
                 # not a per-dataset stub. Human only, and only ever reached
                 # when the value resolved against nothing else.
                 if self.species == "human":
-                    ref_entry = get_central_gene_table().add_reference_entry(
+                    ref_entry = table.add_reference_entry(
                         gene_val, primary_table_name
                     )
                     if ref_entry is not None:
@@ -317,7 +328,7 @@ class GeneMapping:
                 # Controls get kind='control' so per-gene aggregates can
                 # filter them out; record/fallback stay as ordinary genes.
                 kind = "control" if disposition == "control" else "gene"
-                new_entry = get_central_gene_table().add_species_entry(
+                new_entry = table.add_species_entry(
                     species=self.species,
                     symbol=gene_val,
                     dataset=primary_table_name,
@@ -396,7 +407,7 @@ class GeneMapping:
             parts.append(f"unresolved {n_fallback}")
         if n_empty:
             parts.append(f"empty {n_empty}")
-        get_sspsygene_logger().info(
+        logger.info(
             "  %s.%s [%s]: %d row(s) — %s",
             primary_table_name,
             self._source_label(),
@@ -430,4 +441,4 @@ class GeneMapping:
         )
         if pct > 3.0:
             msg = click.style(msg, fg="red", bold=True)
-        get_sspsygene_logger().warning(msg)
+        logger.warning(msg)

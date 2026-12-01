@@ -14,14 +14,27 @@ Outputs:
     boggess_2026_cropseq_deg.tsv
 """
 
+from __future__ import annotations
+
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
+
+from processing.preprocessing import (
+    EnsemblToSymbolMapper,
+    GencodeCloneIndex,
+    GeneSymbolNormalizer,
+    Pipeline,
+    Tracker,
+)
 
 DIR = Path(__file__).resolve().parent
 
 S5_FILE = DIR / "boggess_s5.xlsx"
 SOURCE_DATA_FILE = DIR / "boggess_source_data.xlsx"
+SCREEN_OUT = DIR / "boggess_2026_screen.tsv"
+CROPSEQ_OUT = DIR / "boggess_2026_cropseq_deg.tsv"
 
 # Conditions to include and their human-readable labels.
 # Skipping replicate A/B (redundant with primary) and iPSC controls
@@ -36,9 +49,52 @@ CONDITIONS = {
     "survival":              "Survival screen",
 }
 
+SCREEN_OUTPUT_COLS = [
+    "gene",
+    "condition",
+    "log2FC",
+    "pvalue",
+    "fdr",
+    "phenotype_score",
+    "gene_raw",
+    "_gene_resolution",
+]
 
-def make_screen() -> None:
-    df = pd.read_excel(S5_FILE)
+CROPSEQ_RENAME = {
+    "log2FoldChange": "log2FC",
+    "lfcSE": "log2FC_SE",
+}
+CROPSEQ_SCHEMA_COLS = [
+    "knockdown",
+    "gene",
+    "log2FC",
+    "pvalue",
+    "padj",
+    "log2FC_SE",
+    "stat",
+    "baseMean",
+]
+CROPSEQ_OUTPUT_COLS = [
+    *CROPSEQ_SCHEMA_COLS,
+    "knockdown_raw",
+    "_knockdown_resolution",
+    "gene_raw",
+    "_gene_resolution",
+]
+CROPSEQ_SHEETS = ("Figure6c", "Figure6f")
+
+
+def make_screen(
+    *,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+    in_path: Path = S5_FILE,
+    out_path: Path = SCREEN_OUT,
+) -> pd.DataFrame:
+    df = pd.read_excel(in_path, dtype={"gene": str})
+    tracker.note_input(in_path.name)
 
     rows = []
     for cond_key, cond_label in CONDITIONS.items():
@@ -50,35 +106,95 @@ def make_screen() -> None:
         chunk["phenotype_score"] = df[f"{cond_key}.phenotype_score"]
         rows.append(chunk)
 
-    out = pd.concat(rows, ignore_index=True)
-    out = out[["gene", "condition", "log2FC", "pvalue", "fdr", "phenotype_score"]]
-    out = out.sort_values(["gene", "condition"]).reset_index(drop=True)
+    melted = cast(
+        pd.DataFrame,
+        pd.concat(rows, ignore_index=True)[
+            ["gene", "condition", "log2FC", "pvalue", "fdr", "phenotype_score"]
+        ],
+    )
+    melted = melted.sort_values(["gene", "condition"]).reset_index(drop=True)
 
-    out.to_csv(DIR / "boggess_2026_screen.tsv", sep="\t", index=False)
-    print(f"Wrote {len(out)} rows to boggess_2026_screen.tsv")
+    out = (
+        Pipeline(
+            out_path.name,
+            tracker=tracker,
+            normalizer=normalizer,
+            ensembl_mapper=ensembl_mapper,
+            gencode_clone_index=gencode_clone_index,
+        )
+        .from_dataframe(melted, label=in_path.name)
+        .clean_gene("gene", species="human")
+        .reorder(SCREEN_OUTPUT_COLS)
+        .write_tsv(out_path)
+        .run()
+    )
+    print(f"Wrote {len(out)} rows to {out_path.name}")
+    return out
 
 
-def make_cropseq_deg() -> None:
-    xl = pd.ExcelFile(SOURCE_DATA_FILE)
-    trip12 = pd.read_excel(xl, sheet_name="Figure6c")
-    pten = pd.read_excel(xl, sheet_name="Figure6f")
+def make_cropseq_deg(
+    *,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+    in_path: Path = SOURCE_DATA_FILE,
+    out_path: Path = CROPSEQ_OUT,
+) -> pd.DataFrame:
+    xl = pd.ExcelFile(in_path)
+    sheets = {
+        name: pd.read_excel(xl, sheet_name=name, dtype={"knockdown": str, "gene": str})
+        for name in CROPSEQ_SHEETS
+    }
+    schema_set = set(CROPSEQ_SCHEMA_COLS)
+    extra_cols = sorted(
+        {
+            CROPSEQ_RENAME.get(str(col), str(col))
+            for sheet_df in sheets.values()
+            for col in sheet_df.columns
+            if CROPSEQ_RENAME.get(str(col), str(col)) not in schema_set
+        }
+    )
 
-    out = pd.concat([trip12, pten], ignore_index=True)
-    out = out.rename(columns={"log2FoldChange": "log2FC", "lfcSE": "log2FC_SE"})
-    out = out[["knockdown", "gene", "log2FC", "pvalue", "padj", "log2FC_SE", "stat", "baseMean"]]
-    # Drop rows without a resolvable gene symbol (DESeq2 outputs unnamed transcripts as "nan-INDEX")
-    out = out[~out["gene"].astype(str).str.startswith("nan-")]
-    # Drop self-referential rows where the knockdown gene is also the target gene
-    out = out[out["knockdown"] != out["gene"]]
-    out = out.sort_values(["knockdown", "padj"]).reset_index(drop=True)
+    def _post_concat(p: Pipeline) -> Pipeline:
+        p = p.rename(CROPSEQ_RENAME)
+        if extra_cols:
+            p = p.drop_columns(extra_cols, errors="ignore")
+        return (
+            p.filter_rows(
+                lambda d: ~d["gene"].astype(str).str.startswith("nan-"),
+                description="Drop unnamed DESeq2 transcripts (nan-*)",
+            )
+            .filter_rows(
+                lambda d: d["knockdown"] != d["gene"],
+                description="Drop self-referential rows where knockdown == gene",
+            )
+            .clean_gene("knockdown", species="human")
+            .clean_gene("gene", species="human")
+            .reorder(CROPSEQ_OUTPUT_COLS)
+        )
 
-    out.to_csv(DIR / "boggess_2026_cropseq_deg.tsv", sep="\t", index=False)
-    print(f"Wrote {len(out)} rows to boggess_2026_cropseq_deg.tsv")
+    out = Pipeline.concat_sheets(
+        out_path,
+        tracker=tracker,
+        sheets=sheets,
+        build=lambda p, _sheet_key: p,
+        inputs=[in_path.name],
+        normalizer=normalizer,
+        ensembl_mapper=ensembl_mapper,
+        gencode_clone_index=gencode_clone_index,
+        sep="\t",
+        post_concat=_post_concat,
+    )
+    print(f"Wrote {len(out)} rows to {out_path.name}")
+    return out
 
 
 def main() -> None:
-    make_screen()
-    make_cropseq_deg()
+    tracker = Tracker()
+    normalizer = GeneSymbolNormalizer.from_env()
+    make_screen(tracker=tracker, normalizer=normalizer)
+    make_cropseq_deg(tracker=tracker, normalizer=normalizer)
 
 
 if __name__ == "__main__":

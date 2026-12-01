@@ -1,0 +1,167 @@
+.hero {
+  text-align: center;
+  color: #1f2937;
+  margin-bottom: 32px;
+}
+
+.logoWrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.logoImg {
+  width: min(240px, 60%);
+  height: auto;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.35));
+  border-radius: 12px;
+}
+
+.tagline {
+  opacity: 0.85;
+  margin-top: 8px;
+}
+
+.homeNews {
+  width: min(720px, 92%);
+  box-sizing: border-box;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.newsList {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+
+.newsMore {
+  margin-top: 6px;
+}
+
+.newsLink {
+  color: #2563eb;
+  text-decoration: underline;
+  font-weight: 600;
+}
+
+.newsLink:hover {
+  color: #1e40af;
+}
+
+.pairGrid {
+  width: min(720px, 92%);
+  box-sizing: border-box;
+  margin-top: 16px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.fieldHeader {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+  padding: 4px 6px 6px;
+}
+
+.intro {
+  width: min(720px, 92%);
+  box-sizing: border-box;
+  margin-top: 24px;
+  color: #4b5563;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.introLink {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.introLink:hover {
+  color: #1e40af;
+  text-decoration: underline;
+}
+
+.resultsWrap {
+  width: 100%;
+}
+
+.restrictorCard {
+  width: min(1100px, 96%);
+  margin: 24px auto 0;
+  box-sizing: border-box;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.restrictorHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.clearRestrictionBtn {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 12px;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #6b7280;
+}
+
+.clearRestrictionBtn:hover {
+  background: #f3f4f6;
+  color: #1f2937;
+}
+
+.emptyFilterBox {
+  width: min(1100px, 96%);
+  margin: 20px auto 0;
+  box-sizing: border-box;
+  padding: 16px 20px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.clearBtnWrap {
+  min-height: 22px;
+  padding: 4px 6px 0;
+  text-align: right;
+}
+
+.clearBtn {
+  background: none;
+  border: none;
+  color: #2563eb;
+  font-size: 12px;
+  padding: 2px 4px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.clearBtn:hover {
+  color: #1e40af;
+}
+
+@media (max-width: 640px) {
+  .pairGrid {
+    grid-template-columns: 1fr;
+  }
+}

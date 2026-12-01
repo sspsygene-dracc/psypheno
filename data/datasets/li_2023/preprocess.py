@@ -15,37 +15,98 @@ Output:
     li_2023_deg.tsv
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 
 import pandas as pd
 
+from processing.preprocessing import (
+    EnsemblToSymbolMapper,
+    GencodeCloneIndex,
+    GeneSymbolNormalizer,
+    Pipeline,
+    Tracker,
+)
+
 DIR = Path(__file__).resolve().parent
+SOURCE_FILE = DIR / "li_suppl_data2.txt"
+OUT_FILE = DIR / "li_2023_deg.tsv"
+
+RENAME_MAP = {
+    "feature": "gene",
+    "gRNA": "perturbed_gene",
+    "p_val": "pvalue",
+    "avg_log2FC": "log2FC",
+    "pct.1": "pct_perturbed",
+    "pct.2": "pct_control",
+    "p_val_adj": "padj",
+}
+SCHEMA_COLS = [
+    "perturbed_gene",
+    "gene",
+    "lineage",
+    "log2FC",
+    "pvalue",
+    "padj",
+    "pct_perturbed",
+    "pct_control",
+]
+OUTPUT_COLS = [
+    *SCHEMA_COLS,
+    "perturbed_gene_raw",
+    "_perturbed_gene_resolution",
+    "gene_raw",
+    "_gene_resolution",
+]
+
+
+def process_li(
+    *,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+    in_path: Path = SOURCE_FILE,
+    out_path: Path = OUT_FILE,
+) -> pd.DataFrame:
+    raw_cols = list(pd.read_csv(in_path, sep="\t", nrows=0).columns)
+    schema_set = set(SCHEMA_COLS)
+    extra_cols = [
+        RENAME_MAP.get(str(c), str(c))
+        for c in raw_cols
+        if RENAME_MAP.get(str(c), str(c)) not in schema_set
+    ]
+
+    pipe = (
+        Pipeline(
+            out_path.name,
+            tracker=tracker,
+            normalizer=normalizer,
+            ensembl_mapper=ensembl_mapper,
+            gencode_clone_index=gencode_clone_index,
+        )
+        .read_tsv(in_path)
+        .rename(RENAME_MAP)
+    )
+    if extra_cols:
+        pipe = pipe.drop_columns(extra_cols, errors="ignore")
+
+    out = (
+        pipe.clean_gene("perturbed_gene", species="human")
+        .clean_gene("gene", species="human")
+        .reorder(OUTPUT_COLS)
+        .write_tsv(out_path)
+        .run()
+    )
+    print(f"Wrote {len(out)} rows to {out_path.name}")
+    return out
 
 
 def main() -> None:
-    df = pd.read_csv(DIR / "li_suppl_data2.txt", sep="\t")
-
-    df = df.rename(columns={
-        "feature":     "gene",
-        "gRNA":        "perturbed_gene",
-        "p_val":       "pvalue",
-        "avg_log2FC":  "log2FC",
-        "pct.1":       "pct_perturbed",
-        "pct.2":       "pct_control",
-        "p_val_adj":   "padj",
-    })
-
-    col_order = [
-        "perturbed_gene", "gene", "lineage",
-        "log2FC", "pvalue", "padj",
-        "pct_perturbed", "pct_control",
-    ]
-    df = df[col_order]
-    df = df.sort_values(["perturbed_gene", "lineage", "padj"]).reset_index(drop=True)
-
-    out = DIR / "li_2023_deg.tsv"
-    df.to_csv(out, sep="\t", index=False)
-    print(f"Wrote {len(df)} rows to {out.name}")
+    tracker = Tracker()
+    normalizer = GeneSymbolNormalizer.from_env()
+    process_li(tracker=tracker, normalizer=normalizer)
 
 
 if __name__ == "__main__":

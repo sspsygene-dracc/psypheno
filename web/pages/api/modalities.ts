@@ -1,6 +1,6 @@
-import { NextApiRequest, NextApiResponse } from "next";
+import { withApiHandler } from "@/lib/api-handler";
 import { getDb, tableExists } from "@/lib/db";
-import { setReadCacheHeaders } from "@/lib/cache-headers";
+import { parseJsonStringArray } from "@/lib/table-metadata";
 
 // Modality taxonomy for the collated overview matrix (psypheno #211). The
 // `modalities` table is written by load-db from data/datasets/globals.yaml.
@@ -15,16 +15,13 @@ export interface Modality {
   alwaysShow: boolean;
 }
 
-export default async function handler(
-  req: NextApiRequest,
-  res: NextApiResponse
-) {
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-
-  try {
+export default withApiHandler(
+  {
+    methods: ["GET"],
+    cache: "read",
+    errorLabel: "modalities",
+  },
+  () => {
     const db = getDb();
 
     let modalities: Modality[] = [];
@@ -33,7 +30,7 @@ export default async function handler(
         const rows = db
           .prepare(
             "SELECT key, label, assay_types, always_show FROM modalities " +
-              "ORDER BY sort_order ASC"
+              "ORDER BY sort_order ASC",
           )
           .all() as Array<{
           key: string;
@@ -44,7 +41,7 @@ export default async function handler(
         modalities = rows.map((row) => ({
           key: row.key,
           label: row.label,
-          assayTypes: JSON.parse(row.assay_types) as string[],
+          assayTypes: parseJsonStringArray(row.assay_types),
           alwaysShow: Boolean(row.always_show),
         }));
       } catch (err) {
@@ -53,10 +50,6 @@ export default async function handler(
       }
     }
 
-    setReadCacheHeaders(res);
-    return res.status(200).json({ modalities });
-  } catch (err) {
-    console.error("modalities handler error", err);
-    return res.status(500).json({ error: "Internal server error" });
-  }
-}
+    return { modalities };
+  },
+);

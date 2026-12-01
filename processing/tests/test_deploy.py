@@ -17,9 +17,10 @@ Network-free guards for the two deploy fixes that are easy to regress:
 
 from __future__ import annotations
 
-import pytest
-
 import subprocess
+from pathlib import Path
+
+import pytest
 
 from processing import deploy
 from processing.deploy import (
@@ -490,3 +491,94 @@ def test_sqlite_probes_handle_special_paths_empty_scalar_and_bad_table(
     assert deploy._read_build_uuid(True, str(db), "build_info", "build_uuid", desc="uuid") == "u123"
     with pytest.raises(ValueError, match="Invalid SQL identifier"):
         deploy._read_build_uuid(True, str(db), "bad;table", "build_uuid", desc="bad")
+
+
+def test_step_deploy_site_build_uses_npm_ci_not_npm_install(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ssh_cmds: list[str] = []
+    monkeypatch.setattr(
+        deploy,
+        "_run_ssh",
+        lambda _host, cmd, **_kw: ssh_cmds.append(cmd)
+        or subprocess.CompletedProcess(["ssh"], 0, stdout="", stderr=""),
+    )
+    deploy._step_deploy_site("/hive/custom", label="CUSTOM", load_db=False, build=True)
+
+    assert any("npm ci" in c for c in ssh_cmds)
+    assert not any("npm install" in c for c in ssh_cmds)
+    assert any("npm run build" in c for c in ssh_cmds)
+
+
+def test_deploy_facade_exports_and_ops_wiring() -> None:
+    """Verify backward-compatible facade exports and clean ops/ imports."""
+    import ast
+    import inspect
+
+    required_deploy_symbols = [
+        "PSYGENE",
+        "PSYGENE_PROXY_JUMP",
+        "PSYGENE_SSH_HOST",
+        "DEV_PATH",
+        "INT_PATH",
+        "PROD_PATH",
+        "INSTANCE_PATHS",
+        "DEPLOY_REPO",
+        "DeployError",
+        "PushResult",
+        "_run_ssh",
+        "_ssh_command",
+        "_preflight_checks",
+        "_step_push",
+        "_github_repo_slug",
+        "_find_deploy_remote",
+        "_step_pull_all",
+        "_step_deploy_site",
+        "_step_restart_psygene",
+        "_site_sspsygene_cmd",
+        "_verify_promoted",
+        "_confirm_prod_db_rebuild",
+        "_run_promote",
+        "_resolve_promote_local",
+        "_run_build_pipeline",
+        "run_deploy",
+        "run_deploy_meta_analysis",
+        "run_deploy_overview",
+        "run_restart",
+        "run_promote_dev_to",
+        "run_promote_dev_to_prod",
+        "run_promote_dev_to_int",
+        "_detect_missing_dependency",
+        "_detect_missing_input_file",
+        "subprocess",
+    ]
+    for sym in required_deploy_symbols:
+        assert hasattr(deploy, sym), f"processing.deploy missing {sym}"
+
+    # _verify_promoted dropped unused target_path while preserving exports_dir.
+    sig = inspect.signature(deploy._verify_promoted)
+    assert "target_path" not in sig.parameters
+    assert "exports_dir" in sig.parameters
+
+    # push_data, pull_data, and preprocess_local must not import from deploy
+    # (and push_data must not import from pull_data) nor reference my_logger.
+    src_root = Path(deploy.__file__).resolve().parent
+    for rel, forbidden_modules in [
+        ("push_data.py", {"processing.deploy", "processing.pull_data"}),
+        ("pull_data.py", {"processing.deploy"}),
+        ("preprocess_local.py", {"processing.deploy"}),
+        ("deploy.py", set()),
+        ("deploy_ops/git_ops.py", set()),
+        ("deploy_ops/site_steps.py", set()),
+        ("deploy_ops/restart.py", set()),
+        ("deploy_ops/promote.py", set()),
+    ]:
+        source = (src_root / rel).read_text(encoding="utf-8")
+        assert "my_logger" not in source, f"{rel} still references my_logger"
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in forbidden_modules:
+                raise AssertionError(
+                    f"{rel} must not import from {node.module}"
+                )
+

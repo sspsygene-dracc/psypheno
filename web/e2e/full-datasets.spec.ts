@@ -23,7 +23,10 @@ test("full-datasets: selecting a dataset renders its data table", async ({
   // that the dev DB consistently has at least one dataset for.
   await picker.click();
   await picker.fill("CRISPR");
-  const firstOption = page.getByRole("option").first();
+  const firstOption = page
+    .getByRole("listbox", { name: "Datasets" })
+    .getByRole("option")
+    .first();
   await expect(firstOption).toBeVisible();
   await firstOption.click();
 

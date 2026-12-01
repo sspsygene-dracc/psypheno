@@ -35,7 +35,7 @@ import time
 import zipfile
 from contextlib import closing
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator
+from typing import Any, BinaryIO, Iterator, cast
 
 import yaml
 
@@ -160,6 +160,18 @@ def swap_exports_dir(
         _rmtree_if_exists(prev)
         return None
     return prev
+
+
+def restore_exports_dir(target: Path, prev: Path | None) -> None:
+    """Restore ``target`` from ``prev`` after a failed paired swap.
+
+    If ``prev`` exists, removes the newly-swapped ``target`` and moves ``prev``
+    back into place. If ``prev`` does not exist (there was no prior
+    ``target`` before the swap), removes the newly-swapped ``target``.
+    """
+    _rmtree_if_exists(target)
+    if prev is not None and prev.exists():
+        prev.replace(target)
 
 
 def _link_or_copy(src: Path, dst: Path) -> tuple[int, int]:
@@ -366,7 +378,7 @@ def _stream_table_tsv_to_file(
     count = 0
     with open(out_path, "wb") as raw_fh:
         hash_writer = _HashingBinaryWriter(raw_fh)
-        tw = io.TextIOWrapper(hash_writer, encoding="utf-8", newline="")
+        tw = io.TextIOWrapper(cast(BinaryIO, hash_writer), encoding="utf-8", newline="")
         try:
             writer = csv.writer(
                 tw, delimiter="\t", quoting=csv.QUOTE_MINIMAL, lineterminator="\n"
@@ -398,7 +410,7 @@ def _stream_ensembl_symbol_tsv(
     count = 0
     with open(out_path, "wb") as raw_fh:
         hash_writer = _HashingBinaryWriter(raw_fh)
-        tw = io.TextIOWrapper(hash_writer, encoding="utf-8", newline="")
+        tw = io.TextIOWrapper(cast(BinaryIO, hash_writer), encoding="utf-8", newline="")
         try:
             writer = csv.writer(
                 tw, delimiter="\t", quoting=csv.QUOTE_MINIMAL, lineterminator="\n"
@@ -622,16 +634,20 @@ def _content_type_for(path: str) -> str:
 
 
 def _ensure_export_files_table(conn: sqlite3.Connection) -> None:
-    conn.executescript(
+    # Use transactional DDL (not executescript, which auto-commits) so a
+    # recording or commit failure rolls back to the previous export_files table.
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    conn.execute("DROP TABLE IF EXISTS export_files")
+    conn.execute(
         """
-        DROP TABLE IF EXISTS export_files;
         CREATE TABLE export_files (
             path TEXT PRIMARY KEY,
             content_type TEXT NOT NULL,
             size INTEGER NOT NULL,
             sha256 TEXT NOT NULL,
             last_modified INTEGER NOT NULL
-        ) WITHOUT ROWID;
+        ) WITHOUT ROWID
         """
     )
 
@@ -793,11 +809,11 @@ def _record_export_files(
 
 
 def write_exports(
-    db_path: object,
-    exports_dir: object | None = None,
+    db_path: Path | str,
+    exports_dir: Path | str | None = None,
     *,
-    prev_exports_dir: object | None = None,
-    prev_db_path: object | None = None,
+    prev_exports_dir: Path | str | None = None,
+    prev_db_path: Path | str | None = None,
     swap: bool | None = None,
 ) -> None:
     """Write static download artifacts to disk and metadata into ``export_files``.
@@ -814,12 +830,19 @@ def write_exports(
 
     if exports_dir is None:
         target_dir = resolve_exports_dir(db_p)
-        stage_dir = staging_exports_path(target_dir)
     else:
         target_dir = Path(exports_dir)
-        stage_dir = (
-            staging_exports_path(target_dir) if do_swap else target_dir
+
+    if do_swap and target_dir.is_symlink():
+        raise RuntimeError(
+            f"Refusing to swap over symlinked exports dir: {target_dir}"
         )
+
+    stage_dir = (
+        staging_exports_path(target_dir)
+        if (exports_dir is None or do_swap)
+        else target_dir
+    )
 
     if prev_exports_dir is not None:
         p_dir = Path(prev_exports_dir)
@@ -1004,12 +1027,24 @@ def write_exports(
                 stage_dir, entries, resolved_prev_dir, prev_meta, now
             )
 
-            # 5. Record lightweight metadata in SQLite
-            _record_export_files(conn, entries)
-            conn.commit()
-
-        if do_swap:
-            swap_exports_dir(stage_dir, target_dir)
+            # 5. Swap staged exports into place before committing SQLite metadata
+            # so a swap failure never leaves export_files pointing at unswapped
+            # files, and roll back both if recording/commit fails.
+            prev_backup: Path | None = None
+            if do_swap:
+                prev_backup = swap_exports_dir(
+                    stage_dir, target_dir, keep_prev=True
+                )
+            try:
+                _record_export_files(conn, entries)
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                if do_swap:
+                    restore_exports_dir(target_dir, prev_backup)
+                raise
+            if prev_backup is not None:
+                _rmtree_if_exists(prev_backup)
     except BaseException:
         if exports_dir is None or do_swap:
             _rmtree_if_exists(stage_dir)

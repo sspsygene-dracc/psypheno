@@ -12,7 +12,12 @@ from types import SimpleNamespace
 import pytest
 
 from processing import gene_descriptions
-from processing.gene_descriptions import build_descriptions_db, copy_gene_descriptions
+from processing.gene_descriptions import (
+    _parse_entrez_gene_id,
+    _parse_summary,
+    build_descriptions_db,
+    copy_gene_descriptions,
+)
 
 
 def _write_gbff_gz(path: Path, records_text: str) -> None:
@@ -151,3 +156,108 @@ def test_copy_gene_descriptions_handles_special_chars_in_path(tmp_path: Path) ->
     finally:
         conn.close()
     assert rows == [(1, "Tumor protein p53")]
+
+
+def test_parse_summary_handles_multiline_and_missing() -> None:
+    single = SimpleNamespace(annotations={"comment": "Summary: Single line."})
+    assert _parse_summary(single) == "Single line."
+
+    multiline = SimpleNamespace(
+        annotations={
+            "comment": (
+                "REVIEWED REFSEQ: metadata\n"
+                "Summary: First sentence.\n"
+                "Second line [provided by RefSeq, Jul 2008].\n"
+                "Publication Note: Should not be included."
+            )
+        }
+    )
+    assert (
+        _parse_summary(multiline)
+        == "First sentence. Second line [provided by RefSeq, Jul 2008]."
+    )
+
+    no_summary = SimpleNamespace(annotations={"comment": "REVIEWED REFSEQ: no summary"})
+    assert _parse_summary(no_summary) is None
+
+    empty = SimpleNamespace(annotations={})
+    assert _parse_summary(empty) is None
+
+
+def test_parse_entrez_gene_id_extracts_from_gene_feature() -> None:
+    cds_only = SimpleNamespace(
+        features=[SimpleNamespace(type="CDS", qualifiers={"db_xref": ["GeneID:999"]})]
+    )
+    assert _parse_entrez_gene_id(cds_only) is None
+
+    bad_and_good = SimpleNamespace(
+        features=[
+            SimpleNamespace(type="CDS", qualifiers={"db_xref": ["GeneID:111"]}),
+            SimpleNamespace(
+                type="gene",
+                qualifiers={"db_xref": ["HGNC:HGNC:11998", "GeneID:bad", "GeneID:7157"]},
+            ),
+        ]
+    )
+    assert _parse_entrez_gene_id(bad_and_good) == 7157
+
+
+def test_copy_gene_descriptions_joins_matching_genes_and_skips_when_absent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1. Graceful skip when gene_descriptions.db does not exist
+    conn_skip = sqlite3.connect(":memory:")
+    try:
+        conn_skip.execute(
+            "CREATE TABLE central_gene (id INTEGER PRIMARY KEY, human_entrez_gene INTEGER)"
+        )
+        copy_gene_descriptions(conn_skip, tmp_path)
+        exists = conn_skip.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='gene_descriptions'"
+        ).fetchone()
+        assert exists is None
+    finally:
+        conn_skip.close()
+    assert "No gene_descriptions.db found" in capsys.readouterr().out
+
+    # 2. Happy path copies only matching human_entrez_gene rows and builds index
+    desc_db = tmp_path / "db" / "gene_descriptions.db"
+    desc_db.parent.mkdir(parents=True)
+    src = sqlite3.connect(desc_db)
+    src.execute(
+        "CREATE TABLE gene_descriptions_source "
+        "(entrez_gene_id INTEGER PRIMARY KEY, description TEXT)"
+    )
+    src.executemany(
+        "INSERT INTO gene_descriptions_source VALUES (?, ?)",
+        [(7157, "TP53 summary"), (999999, "Unmatched summary")],
+    )
+    src.commit()
+    src.close()
+
+    main_db = tmp_path / "main.db"
+    conn = sqlite3.connect(f"{main_db.resolve().as_uri()}?mode=rwc", uri=True)
+    try:
+        conn.execute(
+            "CREATE TABLE central_gene (id INTEGER PRIMARY KEY, human_entrez_gene INTEGER)"
+        )
+        conn.executemany(
+            "INSERT INTO central_gene VALUES (?, ?)",
+            [(1, 7157), (2, None), (3, 12345)],
+        )
+        copy_gene_descriptions(conn, tmp_path, no_index=False)
+        rows = conn.execute(
+            "SELECT central_gene_id, description FROM gene_descriptions"
+        ).fetchall()
+        idx = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name='gene_descriptions_idx'"
+        ).fetchone()
+        pk_col = conn.execute(
+            "SELECT name, pk FROM pragma_table_info('gene_descriptions') WHERE pk > 0"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    assert rows == [(1, "TP53 summary")]
+    assert idx is None
+    assert pk_col == [("central_gene_id", 1)]

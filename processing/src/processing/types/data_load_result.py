@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import pandas as pd
-from processing.types.entrez_gene import EntrezGene
+
 from processing.types.link_table import LinkTable
 
 
@@ -14,4 +14,3 @@ class DataLoadResult:
     gene_species: Literal["human", "mouse", "zebrafish"]
     display_columns: list[str]
     scalar_columns: list[str]
-    used_entrez_ids: set[EntrezGene]

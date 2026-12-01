@@ -8,8 +8,14 @@
  * et al. 2009), and the WCAG contrast ratio of every text/background pair.
  * Exits 1 if any check fails. The same checks run in `npm test`.
  */
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { VISIONS } from "../lib/colour-vision";
-import { runContrastChecks, runPairChecks } from "../lib/palette-checks";
+import {
+  runContrastChecks,
+  runPairChecks,
+  scanSemanticHexViolations,
+} from "../lib/palette-checks";
 
 const pad = (s: string, n: number) => (s.length >= n ? s : s + " ".repeat(n - s.length));
 const fmt = (n: number) => n.toFixed(1).padStart(6);
@@ -47,6 +53,18 @@ console.log("\nWCAG contrast:");
 for (const c of runContrastChecks()) {
   if (!c.ok) failed++;
   console.log(`  ${pad(c.name, 44)} ${pad(`${c.fg} on ${c.bg}`, 22)} ${c.ratio.toFixed(2).padStart(6)}:1  (≥${c.min})  ${c.ok ? "ok" : "FAIL"}`);
+}
+
+const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const hexViolations = scanSemanticHexViolations(webDir);
+console.log("\nSemantic hex scan:");
+if (hexViolations.length === 0) {
+  console.log("  0 violations");
+} else {
+  failed += hexViolations.length;
+  for (const v of hexViolations) {
+    console.log(`  FAIL ${v.file}:${v.line}  ${v.hex}`);
+  }
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll checks pass");

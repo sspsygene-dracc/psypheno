@@ -7,7 +7,6 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Literal
 
-
 # Regulation axis: "any" preserves the legacy behavior (all rows), while
 # "up" / "down" filter to rows where the table's effect_column is positive /
 # negative before combining.

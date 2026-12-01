@@ -9,7 +9,6 @@ from processing import central_gene_table as cgt_module
 from processing.central_gene_table import CentralGeneTable, CentralGeneTableEntry
 from processing.types.gene_mapping import GeneMapping, NonResolving
 
-
 # ---------------------------------------------------------------------------
 # NonResolving.from_json + classify
 # ---------------------------------------------------------------------------
@@ -310,7 +309,7 @@ def _fallback_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogReco
     return [
         r
         for r in caplog.records
-        if r.name == "sspsygene_logger" and r.levelno == logging.WARNING
+        if r.name == "processing.types.gene_mapping" and r.levelno == logging.WARNING
     ]
 
 
@@ -320,7 +319,7 @@ def test_dispatch_fallback_warns_and_records(
 ) -> None:
     # No non_resolving entry covers WEIRDGENE → fallback path: aggregated
     # warn + create stub + link.
-    caplog.set_level(logging.WARNING, logger="sspsygene_logger")
+    caplog.set_level(logging.WARNING, logger="processing.types.gene_mapping")
     cfg = _base_mapping()
     df = pd.DataFrame({"id": [1], "target_gene": ["WEIRDGENE"]})
     gm = GeneMapping.from_json(cfg)
@@ -343,7 +342,7 @@ def test_fallback_aggregates_per_column(
 ) -> None:
     # 100 rows, 5 distinct unresolvable values (counts: 1, 1, 1, 1, 1) →
     # 5/100 affected = 5%. Exactly one aggregate warning.
-    caplog.set_level(logging.WARNING, logger="sspsygene_logger")
+    caplog.set_level(logging.WARNING, logger="processing.types.gene_mapping")
     df = pd.DataFrame(
         {
             "id": list(range(100)),
@@ -365,7 +364,7 @@ def test_fallback_under_threshold_no_ansi(
     central_gene_stub: CentralGeneTable,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.WARNING, logger="sspsygene_logger")
+    caplog.set_level(logging.WARNING, logger="processing.types.gene_mapping")
     df = pd.DataFrame(
         {
             "id": list(range(100)),
@@ -385,7 +384,7 @@ def test_fallback_over_threshold_uses_red_bold_ansi(
     central_gene_stub: CentralGeneTable,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.WARNING, logger="sspsygene_logger")
+    caplog.set_level(logging.WARNING, logger="processing.types.gene_mapping")
     df = pd.DataFrame(
         {
             "id": list(range(100)),
@@ -405,7 +404,7 @@ def test_fallback_sample_capped_at_10(
     central_gene_stub: CentralGeneTable,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.WARNING, logger="sspsygene_logger")
+    caplog.set_level(logging.WARNING, logger="processing.types.gene_mapping")
     # 12 distinct unresolvable values, each appearing once.
     weird = [f"WEIRD{i}" for i in range(12)]
     df = pd.DataFrame(
@@ -428,7 +427,7 @@ def test_multi_gene_separator_counts_row_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # One row, three unresolvable genes inside it. Affected rows = 1, not 3.
-    caplog.set_level(logging.WARNING, logger="sspsygene_logger")
+    caplog.set_level(logging.WARNING, logger="processing.types.gene_mapping")
     cfg = _base_mapping()
     cfg["multi_gene_separator"] = ","
     df = pd.DataFrame({"id": [0], "target_gene": ["WEIRD1,WEIRD2,WEIRD3"]})

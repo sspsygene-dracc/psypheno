@@ -1,7 +1,20 @@
-import Head from "next/head";
 import Link from "next/link";
-import Header from "@/components/Header";
-import Footer from "@/components/Footer";
+import DocLayout, { type DocTocItem } from "@/components/DocLayout";
+import { LINK } from "@/lib/palette";
+
+const TOC_ITEMS: readonly DocTocItem[] = [
+  { id: "overview", label: "Overview & Pipeline" },
+  {
+    id: "precollapse",
+    label: "Pre-Collapse: Bonferroni Within-Table Correction",
+  },
+  { id: "fisher", label: "Fisher\u2019s Method" },
+  { id: "cauchy", label: "Cauchy Combination Test (CCT)" },
+  { id: "hmp", label: "Harmonic Mean P-Value (HMP)" },
+  { id: "uniformity", label: "A Note on the Uniform(0,1) Assumption" },
+  { id: "rationale", label: "Why These Three Methods?" },
+  { id: "volcano", label: "Volcano Plot Sampling" },
+];
 
 /* Reusable inline styles */
 const sectionStyle: React.CSSProperties = {
@@ -36,27 +49,6 @@ const codeStyle: React.CSSProperties = {
   background: "#f3f4f6",
   borderRadius: 3,
   padding: "1px 5px",
-};
-
-const preStyle: React.CSSProperties = {
-  background: "#1f2937",
-  color: "#e5e7eb",
-  borderRadius: 6,
-  padding: "12px 16px",
-  overflowX: "auto",
-  fontFamily: "monospace",
-  fontSize: 13,
-  lineHeight: 1.55,
-  margin: "10px 0",
-};
-
-const noteStyle: React.CSSProperties = {
-  background: "#f9fafb",
-  border: "1px solid #e5e7eb",
-  borderRadius: 6,
-  padding: "10px 14px",
-  margin: "10px 0",
-  fontSize: 14,
 };
 
 const refStyle: React.CSSProperties = {
@@ -108,81 +100,12 @@ function V({ children }: { children: React.ReactNode }) {
 
 export default function MethodsPage() {
   return (
-    <>
-      <Head>
-        <title>Methods — SSPsyGene</title>
-      </Head>
-      <Header />
-      <main
-        style={{
-          maxWidth: 800,
-          margin: "0 auto",
-          padding: "24px 16px",
-          color: "#1f2937",
-          fontSize: 15,
-          lineHeight: 1.7,
-        }}
-      >
-        <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 4 }}>
-          Combined P-Value Methods
-        </h1>
-        <p style={{ color: "#6b7280", fontSize: 14, marginBottom: 24 }}>
-          Statistical methods for aggregating evidence across datasets in
-          SSPsyGene
-        </p>
-
-        {/* Table of Contents */}
-        <nav
-          style={{
-            background: "#f9fafb",
-            border: "1px solid #e5e7eb",
-            borderRadius: 8,
-            padding: "14px 20px",
-            marginBottom: 32,
-          }}
-        >
-          <div
-            style={{
-              fontWeight: 600,
-              fontSize: 13,
-              color: "#6b7280",
-              textTransform: "uppercase",
-              marginBottom: 8,
-            }}
-          >
-            Contents
-          </div>
-          <ol style={{ paddingLeft: 20, margin: 0, fontSize: 14 }}>
-            {[
-              ["overview", "Overview & Pipeline"],
-              [
-                "precollapse",
-                "Pre-Collapse: Bonferroni Within-Table Correction",
-              ],
-              ["fisher", "Fisher\u2019s Method"],
-              ["cauchy", "Cauchy Combination Test (CCT)"],
-              ["hmp", "Harmonic Mean P-Value (HMP)"],
-              ["uniformity", "A Note on the Uniform(0,1) Assumption"],
-              ["rationale", "Why These Three Methods?"],
-              ["volcano", "Volcano Plot Sampling"],
-            ].map(([id, label]) => (
-              <li key={id} style={{ marginBottom: 2 }}>
-                <a
-                  href={`#sec-${id}`}
-                  style={{ color: "#2563eb", textDecoration: "none" }}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    document
-                      .getElementById(`sec-${id}`)
-                      ?.scrollIntoView({ behavior: "smooth" });
-                  }}
-                >
-                  {label}
-                </a>
-              </li>
-            ))}
-          </ol>
-        </nav>
+    <DocLayout
+      title="Methods — SSPsyGene"
+      heading="Combined P-Value Methods"
+      subtitle="Statistical methods for aggregating evidence across datasets in SSPsyGene"
+      toc={TOC_ITEMS}
+    >
 
         {/* 0. Overview */}
         <section
@@ -204,7 +127,7 @@ export default function MethodsPage() {
             <strong>What is combined?</strong> The cross-study ranking on the{" "}
             <Link
               href="/most-significant"
-              style={{ color: "#2563eb", textDecoration: "none", fontWeight: 600 }}
+              style={{ color: LINK.color, textDecoration: "none", fontWeight: 600 }}
             >
               Most Significant Genes
             </Link>{" "}
@@ -517,7 +440,7 @@ export default function MethodsPage() {
               href="https://doi.org/10.1080/01621459.2018.1554485"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: "#2563eb" }}
+              style={{ color: LINK.color }}
             >
               doi:10.1080/01621459.2018.1554485
             </a>
@@ -630,7 +553,7 @@ export default function MethodsPage() {
               href="https://doi.org/10.1073/pnas.1814092116"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: "#2563eb" }}
+              style={{ color: LINK.color }}
             >
               doi:10.1073/pnas.1814092116
             </a>
@@ -901,8 +824,6 @@ export default function MethodsPage() {
         <p style={{ marginTop: 36, textAlign: "right", fontFamily: "serif", fontSize: 16 }}>
           Johannes Birgmeier, using Claude Opus 4.6, March 3rd, 2026
         </p>
-      </main>
-      <Footer />
-    </>
+    </DocLayout>
   );
 }

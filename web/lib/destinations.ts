@@ -37,11 +37,6 @@ export function loadDestinations(
   return out;
 }
 
-/** Instance this web process is serving, from SSPSYGENE_INSTANCE (default dev). */
-export function currentInstance(): string {
-  return process.env.SSPSYGENE_INSTANCE || "dev";
-}
-
 // Re-exported for server-side callers; the definitions live in a
 // dependency-free module so client components can import them without
 // pulling better-sqlite3 into the browser bundle.

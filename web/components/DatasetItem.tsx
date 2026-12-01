@@ -4,8 +4,11 @@ import InfoTooltip from "@/components/InfoTooltip";
 import DatasetLinkAnchor from "@/components/DatasetLinkAnchor";
 import DestinationBadge from "@/components/DestinationBadge";
 import { type DatasetLink } from "@/lib/links";
+import { formatAuthors } from "@/lib/format-authors";
+import { datasetLabel } from "@/lib/dataset-format";
 import type { DatasetTags } from "@/lib/dataset-tags";
-import { COLUMN_TYPE, TAG, TAG_NAME } from "@/lib/palette";
+import { COLUMN_TYPE, LINK, TAG, TAG_NAME } from "@/lib/palette";
+import styles from "./DatasetItem.module.css";
 
 export type Dataset = {
   table_name: string;
@@ -50,11 +53,7 @@ type DatasetItemProps = {
 };
 
 export default function DatasetItem({ dataset, onSelect, assayTypeLabels = {}, id, showPublicationLink = false, compact = false }: DatasetItemProps) {
-  const prettifiedName = dataset.table_name
-    .replace(/_/g, " ")
-    .replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1));
-
-  const heading = dataset.medium_label ?? dataset.short_label ?? prettifiedName;
+  const heading = datasetLabel(dataset);
 
   const displayColumns = dataset.display_columns
     .split(",")
@@ -78,56 +77,14 @@ export default function DatasetItem({ dataset, onSelect, assayTypeLabels = {}, i
 
   const parsedLinks = dataset.links;
 
-  const authorText = (() => {
-    const first = dataset.publication_first_author;
-    const last = dataset.publication_last_author;
-
-    if (!first && !last) return "";
-
-    const count = dataset.publication_author_count;
-    if (first && last) {
-      if (first === last) {
-        return first;
-      }
-      return count != null && count > 2 ? `${first}, ..., ${last}` : `${first} & ${last}`;
-    }
-
-    if (first) {
-      return `${first} et al.`;
-    }
-
-    return last ?? "";
-  })();
+  const authorText = formatAuthors(
+    dataset.publication_first_author,
+    dataset.publication_last_author,
+    dataset.publication_author_count,
+  );
 
   return (
-    <div
-      id={id}
-      style={{
-        scrollMarginTop: 16,
-        width: "100%",
-        padding: "16px 20px",
-        borderTop: "1px solid #e5e7eb",
-        background: "transparent",
-        color: "#1f2937",
-        transition: "background 0.15s ease",
-        fontSize: 15,
-        userSelect: "text",
-        WebkitUserSelect: "text",
-        MozUserSelect: "text",
-        msUserSelect: "text",
-        display: "flex",
-        alignItems: "stretch",
-        justifyContent: "space-between",
-        boxSizing: "border-box",
-        maxWidth: "100%",
-      }}
-      onMouseEnter={(e) => {
-        (e.currentTarget as HTMLDivElement).style.background = "#f3f4f6";
-      }}
-      onMouseLeave={(e) => {
-        (e.currentTarget as HTMLDivElement).style.background = "transparent";
-      }}
-    >
+    <div id={id} className={styles.root}>
       <div
         style={{
           flex: 1,
@@ -313,7 +270,7 @@ export default function DatasetItem({ dataset, onSelect, assayTypeLabels = {}, i
                   href={`https://doi.org/${dataset.publication_doi}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ color: "#2563eb", textDecoration: "underline" }}
+                  style={{ color: LINK.color, textDecoration: "underline" }}
                 >
                   DOI: {dataset.publication_doi}
                 </a>
@@ -326,7 +283,7 @@ export default function DatasetItem({ dataset, onSelect, assayTypeLabels = {}, i
                   href={`/publications#pub-${encodeURIComponent(
                     dataset.publication_doi,
                   )}`}
-                  style={{ color: "#2563eb", textDecoration: "underline" }}
+                  style={{ color: LINK.color, textDecoration: "underline" }}
                 >
                   See on Publications page
                 </a>
@@ -365,17 +322,9 @@ export default function DatasetItem({ dataset, onSelect, assayTypeLabels = {}, i
           }}
         >
           <button
+            type="button"
             onClick={() => onSelect(dataset.table_name)}
-            style={{
-              background: "#ffffff",
-              color: "#1f2937",
-              border: "1px solid #d1d5db",
-              borderRadius: 8,
-              padding: "9px 16px",
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              fontSize: 14,
-            }}
+            className={styles.showDataBtn}
             aria-label={`Show data for ${dataset.table_name}`}
           >
             Show data
@@ -439,16 +388,7 @@ function ColumnsList({
           <button
             type="button"
             onClick={() => setExpanded((e) => !e)}
-            style={{
-              marginLeft: "auto",
-              background: "transparent",
-              border: "none",
-              color: "#2563eb",
-              cursor: "pointer",
-              fontSize: 13,
-              padding: 0,
-              fontWeight: 500,
-            }}
+            className={styles.toggleColsBtn}
           >
             {expanded ? "Show less" : `Show all ${total}`}
           </button>
@@ -489,16 +429,7 @@ function ColumnsList({
           <button
             type="button"
             onClick={() => setExpanded(true)}
-            style={{
-              fontSize: 12,
-              fontFamily: "inherit",
-              padding: "2px 8px",
-              borderRadius: 4,
-              background: "transparent",
-              color: "#6b7280",
-              border: "1px dashed #d1d5db",
-              cursor: "pointer",
-            }}
+            className={styles.moreColsBtn}
           >
             +{hidden} more
           </button>

@@ -11,30 +11,30 @@ import csv
 import shutil
 import sqlite3
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
+
 import pytest
 
-from processing.combined_pvalues.data import CollectedPvalues
-from processing.combined_pvalues.runner import (
-    MetaAnalysisRun,
-    compute_combined_pvalues,
-)
 from processing.combined_pvalues.collection import (
-    precollapse,
-    parse_link_tables_for_direction,
     filter_collected,
+    parse_link_tables_for_direction,
+    precollapse,
 )
-from processing.combined_pvalues.flags import _load_hgnc_gene_flags
+from processing.combined_pvalues.data import CollectedPvalues, GeneCombinedPvalues
+from processing.combined_pvalues.flags import GeneFlagger, _load_hgnc_gene_flags
+from processing.combined_pvalues.groups import ComputeGroupBuilder
 from processing.combined_pvalues.r_runner import (
     call_r_combine,
     parse_r_results,
     write_r_inputs,
 )
-from processing.combined_pvalues.data import GeneCombinedPvalues
-from processing.combined_pvalues.groups import ComputeGroupBuilder
-from processing.combined_pvalues.flags import GeneFlagger
+from processing.combined_pvalues.runner import (
+    MetaAnalysisRun,
+    compute_combined_pvalues,
+)
 
 # ---------------------------------------------------------------------------
 # R availability check
@@ -695,10 +695,13 @@ class TestPvalueCollection:
         )
         conn.commit()
 
+        lock = threading.Lock()
         captures: list[dict[int, list[float]]] = []
 
         def mock_r(pvalues: CollectedPvalues, use_cache: bool = True) -> dict[int, GeneCombinedPvalues]:
-            captures.append(dict(pvalues.all_pvalues))
+            snapshot = {gid: list(vals) for gid, vals in pvalues.all_pvalues.items()}
+            with lock:
+                captures.append(snapshot)
             return {}
 
         with patch(
@@ -706,12 +709,16 @@ class TestPvalueCollection:
         ):
             compute_combined_pvalues(conn)
 
-        # The legacy "global" group filters perturbed when both sides exist:
-        # gene 1 is collected via the target link, gene 2 is filtered out.
-        global_call = captures[0]
-        assert 1 in global_call
-        assert global_call[1] == [0.01]
-        assert 2 not in global_call
+        # Target and perturbed R jobs execute concurrently in ThreadPoolExecutor,
+        # so assert over the captured snapshots independent of completion order:
+        # gene 1 is collected only via the target link, gene 2 only via perturbed.
+        assert len(captures) == 2
+        assert {1: [0.01]} in captures
+        assert {2: [0.05]} in captures
+        target_calls = [c for c in captures if 1 in c]
+        assert len(target_calls) == 1
+        assert target_calls[0][1] == [0.01]
+        assert 2 not in target_calls[0]
 
 
 # ===================================================================
@@ -729,13 +736,15 @@ def _capture_runs():
     to writer dispatch order, we record per-call CollectedPvalues; tests then
     compare via the per-gene p-value lists.
     """
+    lock = threading.Lock()
     captures: list[dict[int, dict[str, list[float]]]] = []
 
     def mock_r(pvalues: CollectedPvalues, use_cache: bool = True) -> dict[int, GeneCombinedPvalues]:
         snapshot: dict[int, dict[str, list[float]]] = {}
         for gid, tbl_dict in pvalues.per_table.items():
             snapshot[gid] = {tbl: list(pvals) for tbl, pvals in tbl_dict.items()}
-        captures.append(snapshot)
+        with lock:
+            captures.append(snapshot)
         return {}
 
     return mock_r, captures
@@ -1554,6 +1563,7 @@ class TestRRunnerAndScriptHardening:
     ) -> None:
         import os
         import stat
+
         from processing.combined_pvalues import r_runner
 
         rlib = tmp_path / "r" / "lib"

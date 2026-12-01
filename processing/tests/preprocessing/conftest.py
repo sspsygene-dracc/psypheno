@@ -6,7 +6,6 @@ from processing.preprocessing import GeneSymbolNormalizer
 from processing.preprocessing.ensembl_index import EnsemblToSymbolMapper
 from processing.preprocessing.gencode_clone_index import GencodeCloneIndex
 
-
 FIXTURES = Path(__file__).parent / "fixtures"
 
 

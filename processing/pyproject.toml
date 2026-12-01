@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "sspsygene_processing"
 version = "1.0.0"
 description = "SSPsyGene Data Processing"
+# Server/conda deployments run Python 3.12 (pinned pandas==2.2.1 has prebuilt wheels for 3.12).
 requires-python = ">=3.11"
 dependencies = [
     "pandas==2.2.1",
@@ -37,6 +38,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "ruff>=0.9",
+    "pyright>=1.1",
+]
+scripts = [
+    "scipy>=1.11",
 ]
 
 [project.scripts]
@@ -49,7 +55,7 @@ where = ["src"]
 "" = "src"
 
 [tool.setuptools.package-data]
-processing = ["r/*.R"]
+processing = ["r/*.R", "shared_schema.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -58,3 +64,16 @@ addopts = "-q"
 filterwarnings = [
     "ignore::DeprecationWarning:pandas",
 ]
+
+[tool.ruff]
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E501"]
+
+[tool.pyright]
+include = ["src", "tests"]
+extraPaths = ["src", "scripts"]
+pythonVersion = "3.11"

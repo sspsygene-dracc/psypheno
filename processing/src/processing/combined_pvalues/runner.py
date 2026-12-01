@@ -13,6 +13,9 @@
 with `sq_load.py` and the test suite.
 """
 
+import datetime
+import json
+import logging
 import os
 import sqlite3
 import time
@@ -23,6 +26,15 @@ from typing import Any
 import click
 from tqdm import tqdm
 
+from processing.build_info import read_build_uuid
+from processing.file_perms import mkdir_group_writable
+from processing.new_sqlite3 import NewSqlite3
+from processing.ops.db_swap import (
+    build_context,
+    checkpoint_and_swap,
+    cleanup_staging,
+    staging_path,
+)
 from processing.sql_utils import quote_identifier, sanitize_identifier
 
 from . import r_runner
@@ -37,10 +49,11 @@ from .data import (
     SourceTableQuad,
     SourceTableRow,
 )
+from .fingerprint import compute_fingerprint, fingerprint_digest
 from .flags import GeneFlagger
 from .groups import ComputeGroupBuilder
+from .reuse import restamp_meta_db, reuse_decision
 from .writer import write_combined_results
-
 
 # Master scans are keyed by (direction, regulation) — 2 directions × 3
 # regulations = 6 scans, each producing one CollectedPvalues that derived
@@ -545,3 +558,198 @@ def load_meta_source_tables(
     return MetaAnalysisRun(
         conn, src_schema=src_schema, deg_assays=deg_assays
     )._load_source_tables()
+
+
+# Schema version of the meta DB layout. Bump if the combined_pvalue_groups /
+# per-group table shape changes in a way the web app must notice.
+#
+# 2 (#225): the source-DB fingerprint is a build UUID read from the main DB's
+# `build_info` table rather than the main DB file's (mtime, size).
+META_SCHEMA_VERSION = "2"
+
+
+def _write_meta_analysis_info(
+    conn: sqlite3.Connection,
+    deg_assays: set[str] | None,
+    fingerprint: dict[str, Any] | None = None,
+) -> None:
+    """Record provenance + a fingerprint of the source dataset DB into the meta
+    DB, so the web app can detect when the meta-analysis has drifted from the
+    underlying datasets and show a stale-meta banner (issue #176).
+
+    The fingerprint is the source DB's `build_info.build_uuid` (#225). It used
+    to be the source file's (mtime, size), which was wrong the moment we
+    started *copying* built DBs between instances: `cp` gives the target's main
+    DB a fresh mtime, so a correctly-promoted meta DB read as permanently
+    stale. The UUID is a property of the build, not the file, so it survives
+    both the promotion copy and `subset-db`.
+
+    Advisory only — the banner never blocks rendering, and a source DB with no
+    build_info (predating #225) records no fingerprint rather than failing.
+
+    `fingerprint` (combined_pvalues/fingerprint.py) describes the meta DB's
+    *inputs*; a later `meta-analysis` whose inputs match re-stamps this file
+    instead of recomputing it. Pass None when the run is incomplete (an R job
+    failed) so the next run recomputes rather than reuses."""
+    built_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    info: dict[str, str] = {
+        "schema_version": META_SCHEMA_VERSION,
+        "built_at": built_at,
+        "meta_assays": ",".join(sorted(deg_assays)) if deg_assays else "",
+    }
+    source_uuid = read_build_uuid(conn, "src")
+    if source_uuid is not None:
+        info["source_build_uuid"] = source_uuid
+    if fingerprint is not None:
+        info["input_fingerprint"] = fingerprint_digest(fingerprint)
+        info["input_fingerprint_detail"] = json.dumps(fingerprint, sort_keys=True)
+    conn.execute(
+        "CREATE TABLE meta_analysis_info (key TEXT PRIMARY KEY, value TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO meta_analysis_info (key, value) VALUES (?, ?)",
+        list(info.items()),
+    )
+    conn.commit()
+
+
+def run_meta_analysis(
+    main_db: Path,
+    meta_db: Path,
+    *,
+    hgnc_path: Path | None = None,
+    no_index: bool = False,
+    nimh_csv_path: Path | None = None,
+    tf_list_path: Path | None = None,
+    use_r_cache: bool = True,
+    deg_assays: set[str] | None = None,
+    force: bool = False,
+) -> None:
+    """Compute the combined-p-value meta-analysis into a standalone meta DB.
+
+    Reads the already-built dataset DB at `main_db` (ATTACHed read-only as
+    `src`), computes the combined p-values restricted to `deg_assays`, and
+    atomically swaps the result onto `meta_db`. Never touches `main_db`.
+
+    Unless `force`, first compares the inputs' fingerprint with the one the
+    existing meta DB records: if they match, the existing file is what a
+    rebuild would produce, so it is only re-stamped with the dataset DB's new
+    build UUID (seconds instead of a full rebuild).
+
+    The dataset DB must already exist — this is the second of the two
+    independent command chains in issue #176 (`load-db` then `meta-analysis`)."""
+    logger = logging.getLogger(__name__)
+    if not main_db.exists():
+        raise ValueError(
+            f"Dataset DB not found at {main_db}; run `sspsygene load-db` first."
+        )
+    t0 = time.monotonic()
+
+    def echo(msg: str, **style: Any) -> None:
+        click.echo(click.style(f"[{time.monotonic() - t0:7.1f}s] {msg}", **style))
+
+    def fingerprint_of(conn: sqlite3.Connection) -> dict[str, Any] | None:
+        source_tables = load_meta_source_tables(
+            conn, src_schema="src", deg_assays=deg_assays
+        )
+        return compute_fingerprint(
+            conn,
+            source_tables,
+            src_schema="src",
+            deg_assays=deg_assays,
+            hgnc_path=hgnc_path,
+            nimh_csv_path=nimh_csv_path,
+            tf_list_path=tf_list_path,
+            no_index=no_index,
+        )
+
+    # Fingerprint + build UUID read through one ATTACH, so they describe the
+    # same dataset DB file even if load-db swaps a new one in meanwhile.
+    probe = sqlite3.connect(":memory:", uri=True)
+    try:
+        probe.execute(
+            "ATTACH DATABASE ? AS src",
+            (f"{main_db.resolve().as_uri()}?mode=ro",),
+        )
+        fingerprint = fingerprint_of(probe)
+        fingerprint_uuid = read_build_uuid(probe, "src")
+    finally:
+        probe.close()
+    echo("Computed meta-analysis input fingerprint")
+
+    if force:
+        echo("--force: rebuilding the meta DB regardless of its inputs")
+    else:
+        reusable, reason = reuse_decision(meta_db, fingerprint, META_SCHEMA_VERSION)
+        if reusable:
+            with build_context(meta_db):
+                changed = restamp_meta_db(
+                    meta_db,
+                    fingerprint_uuid,
+                    staging_path=staging_path,
+                    checkpoint_and_swap=checkpoint_and_swap,
+                )
+            echo(
+                "Meta-analysis inputs unchanged — "
+                + (
+                    f"re-stamped {meta_db} for dataset build {fingerprint_uuid}"
+                    if changed
+                    else f"{meta_db} is already current"
+                )
+                + " (no recomputation; use --force to rebuild)",
+                fg="green",
+                bold=True,
+            )
+            return
+        echo(f"Rebuilding the meta DB: {reason}")
+
+    mkdir_group_writable(meta_db.parent)
+    with build_context(meta_db):
+        staging = staging_path(meta_db)
+        try:
+            with NewSqlite3(staging, logger) as new_sqlite3:
+                conn = new_sqlite3.conn
+                # ATTACH the dataset DB read-only so the meta build can read its tables
+                # without ever locking or mutating the file the web app serves. URI
+                # attach is honored because NewSqlite3 opens the connection with uri=True.
+                conn.execute(
+                    "ATTACH DATABASE ? AS src",
+                    (f"{main_db.resolve().as_uri()}?mode=ro",),
+                )
+                if read_build_uuid(conn, "src") != fingerprint_uuid:
+                    # The dataset DB was swapped since the probe: fingerprint the file
+                    # this build actually reads.
+                    fingerprint = fingerprint_of(conn)
+                complete = compute_combined_pvalues(
+                    conn,
+                    hgnc_path=hgnc_path,
+                    no_index=no_index,
+                    nimh_csv_path=nimh_csv_path,
+                    tf_list_path=tf_list_path,
+                    use_r_cache=use_r_cache,
+                    src_schema="src",
+                    deg_assays=deg_assays,
+                )
+                if not complete:
+                    echo(
+                        "Some R jobs produced no result — not recording an input "
+                        "fingerprint, so the next run recomputes instead of reusing "
+                        "this meta DB.",
+                        fg="yellow",
+                        bold=True,
+                    )
+                # Must run while `src` is still ATTACHed — it reads the source's
+                # build_info.build_uuid through it.
+                _write_meta_analysis_info(
+                    conn, deg_assays, fingerprint if complete else None
+                )
+                # Detach before the context manager's PRAGMA optimize / commit so those
+                # never reach across into the read-only source DB.
+                conn.execute("DETACH DATABASE src")
+                echo("Optimizing meta DB")
+
+            checkpoint_and_swap(staging, meta_db)
+        except BaseException:
+            cleanup_staging(staging)
+            raise
+    echo(f"Wrote meta-analysis to {meta_db}", fg="green", bold=True)

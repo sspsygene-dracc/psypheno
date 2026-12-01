@@ -13,7 +13,10 @@ test.describe("full-datasets dataset picker", () => {
     const picker = page.getByLabel("Find a dataset");
     await picker.click();
     await picker.fill("CRISPR");
-    const firstOption = page.getByRole("option").first();
+    const firstOption = page
+      .getByRole("listbox", { name: "Datasets" })
+      .getByRole("option")
+      .first();
     await expect(firstOption).toBeVisible();
     // Press Enter on the highlighted (first) option.
     await picker.press("Enter");
@@ -100,7 +103,10 @@ test.describe("full-datasets data table", () => {
     const picker = page.getByLabel("Find a dataset");
     await picker.click();
     await picker.fill("nebula");
-    const firstOption = page.getByRole("option").first();
+    const firstOption = page
+      .getByRole("listbox", { name: "Datasets" })
+      .getByRole("option")
+      .first();
     await firstOption.click();
     // Wait for the URL slug to change and the summary to update.
     await expect

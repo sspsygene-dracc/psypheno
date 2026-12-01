@@ -112,6 +112,7 @@ describe("RotatingLog", () => {
       await new Promise((r) => setTimeout(r, 50));
 
       expect(fs.existsSync(`${rotFile}.1`)).toBe(true);
+      expect(fs.statSync(`${rotFile}.1`).mode & 0o777).toBe(0o664);
     } finally {
       fs.rmSync(rotDir, { recursive: true, force: true });
     }

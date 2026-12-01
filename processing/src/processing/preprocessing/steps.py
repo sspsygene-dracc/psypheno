@@ -166,7 +166,7 @@ class CleanGeneColumnStep(Step):
         # for human inspection without ballooning its size.
         unresolved_mask = [r == "unresolved" for r in report.resolutions]
         unresolved_values: list[str] = []
-        for resolved, raw in zip(unresolved_mask, df[self.column].tolist()):
+        for resolved, raw in zip(unresolved_mask, df[self.column].tolist(), strict=True):
             if resolved and raw not in ("", None) and not isinstance(raw, float):
                 unresolved_values.append(str(raw))
                 if len(unresolved_values) >= self.sample_unresolved_size:
