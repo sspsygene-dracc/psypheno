@@ -28,8 +28,10 @@ def test_load_db_full_run(mini_fixture: Path) -> None:
     runner = CliRunner()
     result = runner.invoke(cli, ["load-db", *_FAST_FLAGS])
     assert result.exit_code == 0, result.output
+    assert "SSPSYGENE_EXPORTS_DIR" in result.output
     out_db = _out_db(mini_fixture)
     assert out_db.exists()
+    assert (out_db.parent / "exports" / "all-tables.zip").is_file()
 
     # The expected dynamic table is present.
     conn = sqlite3.connect(out_db)
@@ -133,6 +135,14 @@ def test_load_db_export_only_stages_swaps_and_sets_perms(
     assert stat.S_IMODE(out_db.parent.stat().st_mode) == 0o2775
     assert not out_db.with_name(out_db.name + ".new").exists()
 
+    exports_dir = out_db.parent / "exports"
+    assert exports_dir.is_dir()
+    assert stat.S_IMODE(exports_dir.stat().st_mode) == 0o2775
+    assert stat.S_IMODE((exports_dir / "tables").stat().st_mode) == 0o2775
+    assert stat.S_IMODE((exports_dir / "all-tables.zip").stat().st_mode) == 0o664
+    assert not exports_dir.with_name("exports.new").exists()
+    assert not exports_dir.with_name("exports.prev").exists()
+
 
 def test_load_db_export_only_cleans_staging_and_preserves_db_on_failure(
     mini_fixture: Path, monkeypatch
@@ -142,10 +152,12 @@ def test_load_db_export_only_cleans_staging_and_preserves_db_on_failure(
     assert res1.exit_code == 0, res1.output
 
     out_db = _out_db(mini_fixture)
+    exports_dir = out_db.parent / "exports"
     before_bytes = out_db.read_bytes()
     inode_before = out_db.stat().st_ino
+    zip_inode_before = (exports_dir / "all-tables.zip").stat().st_ino
 
-    def boom(_path: Path) -> None:
+    def boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("export error")
 
     monkeypatch.setattr("processing.exports.write_exports", boom)
@@ -153,4 +165,6 @@ def test_load_db_export_only_cleans_staging_and_preserves_db_on_failure(
     assert res2.exit_code != 0
     assert out_db.stat().st_ino == inode_before
     assert out_db.read_bytes() == before_bytes
+    assert (exports_dir / "all-tables.zip").stat().st_ino == zip_inode_before
     assert not out_db.with_name(out_db.name + ".new").exists()
+    assert not exports_dir.with_name("exports.new").exists()

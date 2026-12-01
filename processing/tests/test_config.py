@@ -240,6 +240,7 @@ def test_config_resolves_paths_relative_to_data_dir(
 
     assert config.base_dir == mini_fixture
     assert config.out_db == mini_fixture / "db" / "mini.db"
+    assert config.exports_dir == mini_fixture / "db" / "exports"
     assert isinstance(config.gene_map_config, GeneMapConfig)
     assert (
         config.gene_map_config.hgnc_file
@@ -405,3 +406,16 @@ def test_wang_2026_config_uses_comppass_rank_wd_spelling() -> None:
     ppi = next(t for t in cfg.tables if t.table == "wang_2026_ppi")
     assert "comppass_rank_wd" in ppi.field_labels
     assert "comppas_rank_wd" not in ppi.field_labels
+
+
+def test_config_exports_dir_respects_env_override(
+    mini_fixture: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    custom = tmp_path / "custom_exports"
+    monkeypatch.setenv("SSPSYGENE_EXPORTS_DIR", str(custom))
+    get_sspsygene_config.cache_clear()
+    try:
+        cfg = get_sspsygene_config()
+        assert cfg.exports_dir == custom
+    finally:
+        get_sspsygene_config.cache_clear()

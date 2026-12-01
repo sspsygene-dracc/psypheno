@@ -623,3 +623,103 @@ def test_promote_rolls_back_when_the_post_swap_check_fails(
     assert not hive["prod_overview"].exists()
     assert not list(hive["prod_db_dir"].glob("*.new"))
     assert not list(hive["prod_db_dir"].glob("*.prev"))
+
+
+def test_promote_hardlinks_exports_builds_filtered_zip_and_sets_perms(
+    hive: dict[str, Path],
+) -> None:
+    import os
+    import stat
+    import zipfile
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["dev_main"], LABELS)
+    write_exports(hive["dev_main"])
+    dev_exports = hive["dev"] / "data" / "db" / "exports"
+    dev_public_inode = (dev_exports / "tables" / f"{PUBLIC}.tsv").stat().st_ino
+
+    old_umask = os.umask(0o022)
+    try:
+        run_promote_dev_to_prod(local=True, include_meta_analysis=False)
+    finally:
+        os.umask(old_umask)
+
+    prod_exports = hive["prod_db_dir"] / "exports"
+    assert prod_exports.is_dir()
+    assert stat.S_IMODE(prod_exports.stat().st_mode) == 0o2775
+    assert stat.S_IMODE((prod_exports / "tables").stat().st_mode) == 0o2775
+    assert stat.S_IMODE((prod_exports / "tables" / f"{PUBLIC}.tsv").stat().st_mode) == 0o664
+    assert stat.S_IMODE((prod_exports / "all-tables.zip").stat().st_mode) == 0o664
+
+    # Hardlinked all the way from dev -> subset -> prod.
+    assert (prod_exports / "tables" / f"{PUBLIC}.tsv").stat().st_ino == dev_public_inode
+    assert not (prod_exports / "tables" / f"{EMBARGOED}.tsv").exists()
+    assert not (hive["prod_db_dir"] / "exports.prev").exists()
+    assert not (hive["prod_db_dir"] / "exports.new").exists()
+
+    with zipfile.ZipFile(prod_exports / "all-tables.zip") as zf:
+        members = zf.namelist()
+    assert f"tables/{PUBLIC}.tsv" in members
+    assert not any(EMBARGOED in m for m in members)
+
+
+def test_promote_falls_back_to_copy_when_hardlink_raises_permission_error(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["dev_main"], LABELS)
+    write_exports(hive["dev_main"])
+    dev_exports = hive["dev"] / "data" / "db" / "exports"
+    dev_public_inode = (dev_exports / "tables" / f"{PUBLIC}.tsv").stat().st_ino
+
+    real_run_promote = deploy._run_promote
+
+    def fake_run_promote(local: bool, cmd: str, **kw: object):
+        if "stage exports" in str(kw.get("desc", "")):
+            # Inject PermissionError on os.link inside the Step 3 staging script.
+            prefix = (
+                "import os as _os; "
+                "_os.link = lambda *_a, **_k: (_ for _ in ()).throw(PermissionError()); "
+            )
+            cmd = cmd.replace("import os, shutil, stat, sys", prefix + "import os, shutil, stat, sys")
+        return real_run_promote(local, cmd, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(deploy, "_run_promote", fake_run_promote)
+    run_promote_dev_to_prod(local=True, include_meta_analysis=False)
+
+    prod_tsv = hive["prod_db_dir"] / "exports" / "tables" / f"{PUBLIC}.tsv"
+    assert prod_tsv.is_file()
+    assert prod_tsv.stat().st_ino != dev_public_inode
+
+
+def test_promote_abort_and_rollback_preserve_existing_prod_exports(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["dev_main"], LABELS)
+    write_exports(hive["dev_main"])
+    run_promote_dev_to_prod(local=True, include_meta_analysis=False)
+
+    prod_exports = hive["prod_db_dir"] / "exports"
+    sentinel_file = prod_exports / "tables" / f"{PUBLIC}.tsv"
+    orig_inode = sentinel_file.stat().st_ino
+
+    # 1. Step 4 guard abort leaves prod exports untouched.
+    _write_configs(hive["dev_datasets"], {"public": ["dev"], "secret": ["dev"]})
+    with pytest.raises(DeployError, match="PROMOTION ABORTED"):
+        run_promote_dev_to_prod(local=True, include_meta_analysis=False)
+    assert sentinel_file.stat().st_ino == orig_inode
+
+    # 2. Restore configs, fail at Step 5 -> rollback restores prod exports from .prev.
+    _write_configs(hive["dev_datasets"], LABELS)
+
+    def fail_step5(*_a: object, **_k: object) -> None:
+        raise DeployError("Destination check FAILED after the swap")
+
+    monkeypatch.setattr(deploy, "_verify_promoted", fail_step5)
+    with pytest.raises(DeployError, match="rolled back"):
+        run_promote_dev_to_prod(local=True, include_meta_analysis=False)
+    assert sentinel_file.stat().st_ino == orig_inode
+    assert not (hive["prod_db_dir"] / "exports.prev").exists()

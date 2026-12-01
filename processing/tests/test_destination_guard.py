@@ -12,6 +12,7 @@ so a test can plant exactly one thing and nothing else moves.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import sqlite3
 import zipfile
@@ -564,3 +565,217 @@ def test_verify_destination_handles_hash_and_question_mark_in_path(
     _make_meta(db.with_name("sspsygene-meta.db"), MEMBER, "test-uuid")
 
     verify_destination(db, "prod", config_root=config_root)
+
+
+# ── M2C static exports directory + disk zip verification ─────────────────────
+
+
+def _make_static_export_fixture(
+    root: Path,
+    *,
+    tables: list[str],
+    labels: dict[str, list[str]],
+    db_name: str = "prod.db",
+) -> tuple[Path, Path, Path]:
+    config_root = _write_configs(root / "datasets")
+    db = root / db_name
+    exports_dir = root / "exports"
+    (exports_dir / "tables").mkdir(parents=True)
+    (exports_dir / "metadata").mkdir(parents=True)
+
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE data_tables (table_name TEXT, dataset TEXT, link_tables TEXT);
+        CREATE TABLE dataset_destinations (
+            dataset TEXT, table_name TEXT, destination TEXT);
+        CREATE TABLE changelog_entries (table_name TEXT, date TEXT, message TEXT);
+        CREATE TABLE central_gene (id INTEGER PRIMARY KEY, dataset_names TEXT);
+        CREATE TABLE central_gene_usage (
+            central_gene_id INTEGER, table_name TEXT, species TEXT,
+            matched_name TEXT);
+        CREATE TABLE export_files (
+            path TEXT PRIMARY KEY, content_type TEXT NOT NULL,
+            size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+            last_modified INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE TABLE build_info (key TEXT PRIMARY KEY, value TEXT);
+        """
+    )
+
+    files_to_record: dict[str, tuple[str, bytes]] = {}
+    manifest_lines = ["table_name\trow_count"]
+    for table in tables:
+        conn.execute(
+            "INSERT INTO data_tables (table_name, dataset, link_tables) VALUES (?,?,?)",
+            (table, table.split("_")[0], ""),
+        )
+        conn.execute(f'CREATE TABLE "{table}" (id INTEGER)')
+        conn.execute(
+            "INSERT INTO changelog_entries VALUES (?, '2026-01-01', 'note')",
+            (table,),
+        )
+        conn.execute(
+            "INSERT INTO central_gene_usage VALUES (1, ?, 'human', 'TCF4')",
+            (table,),
+        )
+        tsv_bytes = b"id\tgene\n1\tTCF4\n"
+        yaml_bytes = f"table: {table}\n".encode("utf-8")
+        (exports_dir / "tables" / f"{table}.tsv").write_bytes(tsv_bytes)
+        (exports_dir / "metadata" / f"{table}.yaml").write_bytes(yaml_bytes)
+        files_to_record[f"tables/{table}.tsv"] = (
+            "text/tab-separated-values; charset=utf-8",
+            tsv_bytes,
+        )
+        files_to_record[f"metadata/{table}.yaml"] = (
+            "application/x-yaml; charset=utf-8",
+            yaml_bytes,
+        )
+        manifest_lines.append(f"{table}\t1")
+
+    for dataset, destinations in labels.items():
+        table = MEMBER if dataset == "public" else EMBARGOED
+        for destination in destinations:
+            conn.execute(
+                "INSERT INTO dataset_destinations VALUES (?, ?, ?)",
+                (dataset, table, destination),
+            )
+    conn.execute("INSERT INTO central_gene VALUES (1, ?)", (",".join(tables),))
+    conn.execute("INSERT INTO build_info VALUES ('build_uuid', 'test-uuid')")
+
+    manifest_bytes = ("\n".join(manifest_lines) + "\n").encode("utf-8")
+    (exports_dir / "manifest.tsv").write_bytes(manifest_bytes)
+    files_to_record["manifest.tsv"] = (
+        "text/tab-separated-values; charset=utf-8",
+        manifest_bytes,
+    )
+
+    zip_path = exports_dir / "all-tables.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        for rel in sorted(files_to_record):
+            zf.writestr(rel, files_to_record[rel][1])
+    files_to_record["all-tables.zip"] = ("application/zip", zip_path.read_bytes())
+
+    for rel, (ctype, raw) in sorted(files_to_record.items()):
+        conn.execute(
+            "INSERT INTO export_files VALUES (?, ?, ?, ?, 1)",
+            (rel, ctype, len(raw), hashlib.sha256(raw).hexdigest()),
+        )
+    conn.commit()
+    conn.close()
+    return db, config_root, exports_dir
+
+
+@pytest.fixture
+def clean_static(tmp_path: Path) -> tuple[Path, Path, Path]:
+    return _make_static_export_fixture(
+        tmp_path, tables=[MEMBER], labels={"public": ["dev", "prod"]}
+    )
+
+
+def test_static_exports_clean_passes(
+    clean_static: tuple[Path, Path, Path],
+) -> None:
+    db, config_root, exports_dir = clean_static
+    verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+
+def test_static_exports_missing_dir_fails_closed(
+    clean_static: tuple[Path, Path, Path],
+) -> None:
+    import shutil
+
+    db, config_root, exports_dir = clean_static
+    shutil.rmtree(exports_dir)
+    with pytest.raises(DestinationGuardError, match="exports directory missing"):
+        verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+
+def test_static_exports_planted_embargoed_file_and_untracked_file_fail(
+    clean_static: tuple[Path, Path, Path],
+) -> None:
+    db, config_root, exports_dir = clean_static
+    (exports_dir / "tables" / f"{EMBARGOED}.tsv").write_text("id\n1\n")
+    _expect_leak(db, config_root, "untracked file")
+
+    (exports_dir / "tables" / f"{EMBARGOED}.tsv").unlink()
+    (exports_dir / "extra.txt").write_text("oops\n")
+    with pytest.raises(DestinationGuardError, match="untracked file"):
+        verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+
+def test_static_exports_symlink_escape_fails_closed(
+    clean_static: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    db, config_root, exports_dir = clean_static
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret\n")
+    (exports_dir / "escape.txt").symlink_to(outside)
+    with pytest.raises(DestinationGuardError, match="symlink not allowed"):
+        verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+
+def test_static_exports_size_mismatch_and_missing_file_fail(
+    clean_static: tuple[Path, Path, Path],
+) -> None:
+    db, config_root, exports_dir = clean_static
+    tsv = exports_dir / "tables" / f"{MEMBER}.tsv"
+    tsv.write_text("tampered\n")
+    with pytest.raises(DestinationGuardError, match="size mismatch"):
+        verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+    tsv.unlink()
+    with pytest.raises(DestinationGuardError, match="missing file"):
+        verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+
+def test_static_exports_corrupt_or_leaky_zip_and_manifest_fail(
+    clean_static: tuple[Path, Path, Path],
+) -> None:
+    db, config_root, exports_dir = clean_static
+    zip_path = exports_dir / "all-tables.zip"
+    orig_zip = zip_path.read_bytes()
+
+    # Corrupt zip
+    zip_path.write_bytes(b"not-a-zip")
+    with pytest.raises(DestinationGuardError, match="not a readable zip"):
+        verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+    # Embargoed member in zip
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(f"tables/{MEMBER}.tsv", "a\n")
+        zf.writestr(f"tables/{EMBARGOED}.tsv", "b\n")
+    _expect_leak(db, config_root, "all-tables.zip")
+
+    # Traversal entry in zip
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("../evil.tsv", "x\n")
+    with pytest.raises(DestinationGuardError, match="unsafe member path"):
+        verify_destination(db, "prod", config_root=config_root, exports_dir=exports_dir)
+
+    # Restore valid zip, plant embargoed row in manifest.tsv
+    zip_path.write_bytes(orig_zip)
+    (exports_dir / "manifest.tsv").write_text(
+        f"table_name\trow_count\n{MEMBER}\t1\n{EMBARGOED}\t1\n"
+    )
+    _expect_leak(db, config_root, "manifest.tsv")
+
+
+def test_staged_main_db_prefers_staged_exports_dir(
+    clean_static: tuple[Path, Path, Path],
+) -> None:
+    import shutil
+
+    db, config_root, exports_dir = clean_static
+    staged_db = db.with_name(db.name + ".new")
+    db.rename(staged_db)
+    staged_exports = exports_dir.with_name(exports_dir.name + ".new")
+    shutil.copytree(exports_dir, staged_exports)
+
+    # Break live exports_dir, keep staged_exports clean -> staged DB passes
+    shutil.rmtree(exports_dir)
+    verify_destination(staged_db, "prod", config_root=config_root)
+
+    # Corrupt staged_exports -> staged DB fails
+    (staged_exports / "all-tables.zip").write_bytes(b"corrupt")
+    with pytest.raises(DestinationGuardError, match="not a readable zip"):
+        verify_destination(staged_db, "prod", config_root=config_root)

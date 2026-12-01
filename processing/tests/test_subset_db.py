@@ -12,8 +12,10 @@ same thing as building only the prod datasets from scratch. That is what makes
 
 from __future__ import annotations
 
-import io
+import os
+import shutil
 import sqlite3
+import stat
 import zipfile
 from pathlib import Path
 
@@ -63,29 +65,33 @@ def _scalar(db: Path, sql: str):
         conn.close()
 
 
-# Built-superset bytes, cached for the module. `load_db` against the mini
-# fixture costs ~13s — almost all of it parsing the real HGNC / MGI / Alliance
-# homology files, which are identical on every call here. Rebuilding it per
-# test made this module alone ~140s of a ~280s suite. The inputs are fixed, so
-# one build and a file copy per test is equivalent and ~100x cheaper.
-_SUPERSET_BYTES: bytes | None = None
+@pytest.fixture(scope="session")
+def _superset_cache_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("subset-superset-cache")
 
 
 @pytest.fixture
-def superset(mini_fixture: Path) -> tuple[Path, Path]:
+def superset(
+    mini_fixture: Path, _superset_cache_dir: Path
+) -> tuple[Path, Path]:
     """(built superset DB, dataset config root).
 
     `mini_fixture` stays function-scoped — it owns the SSPSYGENE_* env and the
     module-cache resets, which tests do depend on being fresh. Only the
-    expensive build result is reused.
+    expensive build result (DB + exports/) is reused.
     """
-    global _SUPERSET_BYTES
     config = get_sspsygene_config()
-    if _SUPERSET_BYTES is None:
+    cached_db = _superset_cache_dir / "mini.db"
+    cached_exports = _superset_cache_dir / "exports"
+    if not cached_db.exists():
         _build_superset(config)
-        _SUPERSET_BYTES = config.out_db.read_bytes()
+        shutil.copy2(config.out_db, cached_db)
+        if config.exports_dir.exists():
+            shutil.copytree(config.exports_dir, cached_exports)
     else:
-        config.out_db.write_bytes(_SUPERSET_BYTES)
+        shutil.copy2(cached_db, config.out_db)
+        if cached_exports.exists():
+            shutil.copytree(cached_exports, config.exports_dir)
     return config.out_db, config.base_dir / "datasets"
 
 
@@ -272,27 +278,57 @@ def test_subset_matches_a_from_scratch_prod_only_build(
 def test_exports_are_regenerated_without_the_dev_only_dataset(
     superset: tuple[Path, Path], tmp_path: Path
 ) -> None:
-    """write_exports scopes itself to the file's own data_tables, so the
-    subset's download bundle needs no filtering logic — but the zip is what a
-    user actually receives, so assert on it directly."""
+    """Subset exports hardlink allowed per-table artifacts from dev, rebuild
+    filtered manifest / ensembl_to_symbol / all-tables.zip, and enforce 02775/0664."""
     src, config_root = superset
     out = tmp_path / "prod.db"
-    subset_db(src, out, "prod", config_root=config_root)
+    old_umask = os.umask(0o022)
+    try:
+        subset_db(src, out, "prod", config_root=config_root)
+    finally:
+        os.umask(old_umask)
 
     paths = {p for (p,) in _rows(out, "SELECT path FROM export_files")}
     assert f"tables/{MEMBER}.tsv" in paths
     assert not any(EMBARGOED in p for p in paths)
 
-    conn = sqlite3.connect(f"file:{out}?mode=ro", uri=True)
-    try:
-        blob = conn.execute(
-            "SELECT content FROM export_files WHERE path = 'all-tables.zip'"
-        ).fetchone()[0]
-    finally:
-        conn.close()
-    members = zipfile.ZipFile(io.BytesIO(blob)).namelist()
+    src_exports = src.parent / "exports"
+    dst_exports = out.parent / "exports"
+    assert dst_exports.is_dir()
+    assert stat.S_IMODE(dst_exports.stat().st_mode) == 0o2775
+    assert stat.S_IMODE((dst_exports / "tables").stat().st_mode) == 0o2775
+    assert stat.S_IMODE((dst_exports / "all-tables.zip").stat().st_mode) == 0o664
+    assert (dst_exports / "tables" / f"{MEMBER}.tsv").stat().st_ino == (
+        src_exports / "tables" / f"{MEMBER}.tsv"
+    ).stat().st_ino
+    assert not (dst_exports / "tables" / f"{EMBARGOED}.tsv").exists()
+
+    manifest = (dst_exports / "manifest.tsv").read_text(encoding="utf-8")
+    assert MEMBER in manifest
+    assert EMBARGOED not in manifest
+
+    with zipfile.ZipFile(dst_exports / "all-tables.zip") as zf:
+        members = zf.namelist()
     assert any(MEMBER in m for m in members)
     assert not any(EMBARGOED in m for m in members)
+
+
+def test_subset_to_sibling_prod_db_isolates_exports_dir(
+    superset: tuple[Path, Path],
+) -> None:
+    src, config_root = superset
+    dev_exports = src.parent / "exports"
+    dev_manifest_before = (dev_exports / "manifest.tsv").read_bytes()
+
+    sibling_prod = src.with_name(f"{src.stem}-prod{src.suffix}")
+    subset_db(src, sibling_prod, "prod", config_root=config_root)
+
+    prod_exports = src.parent / f"{src.stem}-prod-exports"
+    assert prod_exports.is_dir()
+    assert (prod_exports / "tables" / f"{MEMBER}.tsv").is_file()
+    assert not (prod_exports / "tables" / f"{EMBARGOED}.tsv").exists()
+    assert (dev_exports / "manifest.tsv").read_bytes() == dev_manifest_before
+    assert (dev_exports / "tables" / f"{EMBARGOED}.tsv").is_file()
 
 
 def test_subset_keeps_the_superset_build_uuid(

@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from processing.exports import resolve_exports_dir
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -82,6 +84,34 @@ def test_built_db() -> None:
             check(table_name, "data table")
             for link in _link_table_names(link_spec):
                 check(link, f"link table (of {table_name})")
+
+        has_export_files = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'export_files'"
+        ).fetchone()
+        if has_export_files:
+            cols = {
+                r[1] for r in conn.execute("PRAGMA table_info(export_files)")
+            }
+            if "sha256" in cols:
+                exports_dir = resolve_exports_dir(path)
+                if not exports_dir.is_dir():
+                    problems.append(
+                        f"static exports directory missing: {exports_dir}"
+                    )
+                else:
+                    for rel_path, expected_size in conn.execute(
+                        "SELECT path, size FROM export_files ORDER BY path"
+                    ):
+                        disk_file = exports_dir / rel_path
+                        if not disk_file.is_file() or disk_file.is_symlink():
+                            problems.append(
+                                f"export_files entry missing or invalid on disk: {disk_file}"
+                            )
+                        elif disk_file.stat().st_size != expected_size:
+                            problems.append(
+                                f"export_files size mismatch for {rel_path}: "
+                                f"disk={disk_file.stat().st_size}, db={expected_size}"
+                            )
     finally:
         conn.close()
 

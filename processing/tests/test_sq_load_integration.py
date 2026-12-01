@@ -62,7 +62,7 @@ def test_load_db_against_mini_dataset(mini_fixture: Path) -> None:
         _assert_ensembl_to_symbol(conn)
         _assert_lookup_tables(conn)
         _assert_changelog(conn)
-        _assert_export_files(conn)
+        _assert_export_files(out_db, conn)
         _assert_dataset_destinations(conn)
         _assert_central_gene_usage(conn)
     finally:
@@ -451,23 +451,29 @@ def _assert_overview_matrix(conn: sqlite3.Connection) -> None:
     assert info["min_groups_floor"] == "1"
 
 
-def _assert_export_files(conn: sqlite3.Connection) -> None:
-    paths = {
-        r["path"]
-        for r in conn.execute("SELECT path FROM export_files").fetchall()
-    }
-    assert "tables/mini_perturb_deg.tsv" in paths
-    assert "metadata/mini_perturb_deg.yaml" in paths
-    assert "preprocessing/mini_perturb_deg.yaml" in paths
-    assert "manifest.tsv" in paths
-    assert "ensembl_to_symbol.tsv" in paths
-    assert "all-tables.zip" in paths
+def _assert_export_files(db_path: Path, conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(export_files)").fetchall()}
+    assert cols == {"path", "content_type", "size", "sha256", "last_modified"}
 
-    tsv = conn.execute(
-        "SELECT content FROM export_files WHERE path = ?",
-        ("tables/mini_perturb_deg.tsv",),
-    ).fetchone()[0].decode("utf-8")
-    lines = tsv.splitlines()
+    rows = {
+        r["path"]: r
+        for r in conn.execute(
+            "SELECT path, size, sha256 FROM export_files"
+        ).fetchall()
+    }
+    assert "tables/mini_perturb_deg.tsv" in rows
+    assert "metadata/mini_perturb_deg.yaml" in rows
+    assert "preprocessing/mini_perturb_deg.yaml" in rows
+    assert "manifest.tsv" in rows
+    assert "ensembl_to_symbol.tsv" in rows
+    assert "all-tables.zip" in rows
+
+    exports_dir = db_path.parent / "exports"
+    assert exports_dir.is_dir()
+
+    tsv_path = exports_dir / "tables" / "mini_perturb_deg.tsv"
+    assert tsv_path.stat().st_size == rows["tables/mini_perturb_deg.tsv"]["size"]
+    lines = tsv_path.read_text(encoding="utf-8").splitlines()
     # `id` is internal-only (added after display_columns is computed), so the
     # exported TSV header is the original config columns.
     header_cols = lines[0].split("\t")
@@ -475,10 +481,9 @@ def _assert_export_files(conn: sqlite3.Connection) -> None:
     # 8 data rows → 9 lines (header + 8).
     assert len(lines) == 9
 
-    zip_blob = conn.execute(
-        "SELECT content FROM export_files WHERE path = ?", ("all-tables.zip",)
-    ).fetchone()[0]
-    with zipfile.ZipFile(io.BytesIO(zip_blob)) as zf:
+    zip_path = exports_dir / "all-tables.zip"
+    assert zip_path.stat().st_size == rows["all-tables.zip"]["size"]
+    with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())
     assert "tables/mini_perturb_deg.tsv" in names
     assert "manifest.tsv" in names

@@ -55,6 +55,7 @@ def _echo_sspsygene_env(label: str) -> None:
         "SSPSYGENE_DATA_DIR",
         "SSPSYGENE_CONFIG_JSON",
         "SSPSYGENE_DATA_DB",
+        "SSPSYGENE_EXPORTS_DIR",
         "SSPSYGENE_META_DB",
         "SSPSYGENE_OVERVIEW_DB",
     )
@@ -68,6 +69,13 @@ def _echo_sspsygene_env(label: str) -> None:
         value = os.environ.get(name)
         if value:
             click.secho(f"  {name}={value}", fg="cyan")
+        elif name == "SSPSYGENE_EXPORTS_DIR":
+            data_db = os.environ.get("SSPSYGENE_DATA_DB")
+            if data_db:
+                default_exports = Path(data_db).parent / "exports"
+                click.secho(f"  {name}=(unset → {default_exports})", fg="cyan")
+            else:
+                click.secho(f"  {name}=(unset)", fg="cyan")
         elif name in sibling_suffixes:
             # No override — this DB defaults to a sibling of the dataset DB;
             # show the resolved path so it isn't a mystery.
@@ -114,8 +122,8 @@ def _echo_sspsygene_env(label: str) -> None:
     "--export-only",
     is_flag=True,
     default=False,
-    help="Skip the DB rebuild and only regenerate the user-facing download "
-    "blobs (export_files table) inside the existing out_db. Useful while "
+    help="Skip the DB rebuild and only regenerate the static download files "
+    "and `export_files` metadata for the existing out_db. Useful while "
     "iterating on the export step.",
 )
 @click.option(
@@ -144,7 +152,12 @@ def load_db(
         config = get_sspsygene_config(dataset=dataset)
         mkdir_group_writable(config.out_db.parent)
         if export_only:
-            from processing.exports import write_exports
+            from processing.exports import (
+                _rmtree_if_exists,
+                staging_exports_path,
+                swap_exports_dir,
+                write_exports,
+            )
             from processing.sq_load import _checkpoint_and_swap, _staging_path
 
             if not config.out_db.exists():
@@ -155,10 +168,23 @@ def load_db(
                 )
                 sys.exit(1)
             staging = _staging_path(config.out_db)
+            staged_exports = staging_exports_path(config.exports_dir)
             try:
                 shutil.copyfile(config.out_db, staging)
-                write_exports(staging)
+                write_exports(
+                    staging,
+                    exports_dir=staged_exports,
+                    prev_exports_dir=(
+                        config.exports_dir
+                        if config.exports_dir.is_dir()
+                        and not config.exports_dir.is_symlink()
+                        else None
+                    ),
+                    prev_db_path=config.out_db,
+                    swap=False,
+                )
                 _checkpoint_and_swap(staging, config.out_db)
+                swap_exports_dir(staged_exports, config.exports_dir)
             except BaseException:
                 for p in (
                     staging,
@@ -166,10 +192,11 @@ def load_db(
                     staging.with_name(staging.name + "-shm"),
                 ):
                     p.unlink(missing_ok=True)
+                _rmtree_if_exists(staged_exports)
                 raise
             click.echo(
                 click.style(
-                    f"Wrote exports as BLOBs into {config.out_db}",
+                    f"Wrote static exports to {config.exports_dir} and metadata into {config.out_db}",
                     fg="green",
                     bold=True,
                 )
@@ -202,6 +229,7 @@ def load_db(
             skip_gene_descriptions=skip_gene_descriptions,
             test_central_gene_ids=test_central_gene_ids,
             link_only_publications=config.tables_config.link_only,
+            exports_dir=config.exports_dir,
         )
         _echo_sspsygene_env("end")
     except ValueError as e:
@@ -369,6 +397,18 @@ def overview_matrix(
     "Defaults to <SSPSYGENE_DATA_DIR>/datasets.",
 )
 @click.option(
+    "--source-exports-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Source static exports directory to hardlink allowed tables from.",
+)
+@click.option(
+    "--exports-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Destination static exports directory for the subset.",
+)
+@click.option(
     "--no-verify",
     is_flag=True,
     default=False,
@@ -380,6 +420,8 @@ def subset_db_command(
     from_db: Path | None,
     to_db: Path | None,
     config_root: Path | None,
+    source_exports_dir: Path | None,
+    exports_dir: Path | None,
     no_verify: bool,
 ) -> None:
     """Derive an int/prod dataset DB from the dev superset (#225).
@@ -423,6 +465,8 @@ def subset_db_command(
             destination,
             verify=not no_verify,
             config_root=root if root and root.exists() else None,
+            source_exports_dir=source_exports_dir,
+            exports_dir=exports_dir,
         )
         click.secho(f"Wrote {destination} subset to {target}", fg="green")
         _echo_sspsygene_env("end")
@@ -452,8 +496,17 @@ def subset_db_command(
     "truth. Defaults to <SSPSYGENE_DATA_DIR>/datasets. Without it the DB's "
     "own labels are used alone, which is a weaker check.",
 )
+@click.option(
+    "--exports-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Static exports directory to verify alongside the DB.",
+)
 def verify_destination_command(
-    db: Path, destination: str, config_root: Path | None
+    db: Path,
+    destination: str,
+    config_root: Path | None,
+    exports_dir: Path | None,
 ) -> None:
     """Check that a DB contains exactly what its destination allows (#225).
 
@@ -495,6 +548,7 @@ def verify_destination_command(
             db,
             destination,
             config_root=root if root and root.exists() else None,
+            exports_dir=exports_dir,
         )
     except DestinationGuardError as e:
         click.secho(f"{e}", fg="red", bold=True, err=True)

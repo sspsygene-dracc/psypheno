@@ -384,6 +384,14 @@ class Config:
             self.overview_all_db = self.overview_db.with_name(
                 f"{self.overview_db.stem}-all{self.overview_db.suffix}"
             )
+        # Pre-extracted static download directory (tables/*.tsv, metadata/*.yaml,
+        # preprocessing/*.yaml, ensembl_to_symbol.tsv, manifest.tsv, README.txt,
+        # all-tables.zip). Defaults to an `exports` sibling of out_db.
+        exports_override = os.environ.get("SSPSYGENE_EXPORTS_DIR")
+        if exports_override:
+            self.exports_dir: Path = Path(exports_override)
+        else:
+            self.exports_dir = self.out_db.parent / "exports"
         # The canonical 259-gene SSPsyGene consortium panel. Never used to filter
         # *ingestion* (psypheno#23: "we always add all the genes") — it is a
         # display/filter concern. Today its one consumer is the overview matrix,

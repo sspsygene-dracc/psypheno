@@ -193,7 +193,10 @@ def mini_fixture(
     # built DBs from prior tests so each invocation starts from an empty db/.
     db_dir = mini_data_root / "db"
     for entry in db_dir.iterdir():
-        entry.unlink()
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
 
     _reset_module_caches()
     try:

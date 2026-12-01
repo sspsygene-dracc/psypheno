@@ -31,8 +31,10 @@ promotion, leave the target untouched, and exit non-zero. There is no --force.
 
 from __future__ import annotations
 
+import csv
 import io
 import logging
+import os
 import re
 import sqlite3
 import zipfile
@@ -41,6 +43,7 @@ from pathlib import Path
 import yaml
 
 from processing.build_info import read_build_uuid
+from processing.exports import resolve_exports_dir
 from processing.instances import INSTANCE_ORDER
 from processing.sql_utils import quote_identifier, sanitize_identifier
 
@@ -312,21 +315,10 @@ def _scan_substring(
                 )
 
 
-def _scan_export_zip(
+def _scan_export_zip_blob(
     conn: sqlite3.Connection, forbidden: set[str], findings: list[str]
 ) -> None:
-    """Crack open all-tables.zip and check its member list.
-
-    The zip is built from the other export_files blobs, so it is correct by
-    construction — but it is also the single artifact a user downloads, so it
-    gets checked directly rather than by inference.
-
-    Only names are checked, not blob *contents*. Contents are generated from
-    the file's own data_tables and so cannot name a non-member table, and
-    substring-scanning them would false-positive on ordinary column names: a
-    prod dataset legitimately has a `sfari_gene` annotation column while
-    `sfari_*` is dev-only.
-    """
+    """Legacy fallback: inspect `all-tables.zip` BLOB when `export_files.content` exists."""
     if "export_files" not in _table_names(conn):
         return
     row = conn.execute(
@@ -348,6 +340,200 @@ def _scan_export_zip(
                     f"all-tables.zip contains {member!r}, which names "
                     f"non-member table {name!r}"
                 )
+
+
+def _scan_disk_exports(
+    target_exports: Path,
+    allowed: set[str],
+    forbidden: set[str],
+    findings: list[str],
+    *,
+    db_exports: dict[str, int] | None,
+    require_dir: bool,
+) -> None:
+    """Verify the static exports directory and on-disk ``all-tables.zip``."""
+    if target_exports.is_symlink():
+        findings.append(f"exports directory must not be a symlink: {target_exports}")
+        return
+    if not target_exports.is_dir():
+        if require_dir:
+            findings.append(f"exports directory missing: {target_exports}")
+        return
+
+    patterns = _compile_forbidden_patterns(forbidden)
+    disk_files: dict[str, int] = {}
+
+    for dirpath, dirnames, filenames in os.walk(target_exports, followlinks=False):
+        base = Path(dirpath)
+        for d in dirnames:
+            dp = base / d
+            if dp.is_symlink():
+                rel = dp.relative_to(target_exports).as_posix()
+                findings.append(f"symlink not allowed in exports dir: {rel}")
+        for f in filenames:
+            fp = base / f
+            rel = fp.relative_to(target_exports).as_posix()
+            if fp.is_symlink():
+                findings.append(f"symlink not allowed in exports dir: {rel}")
+                continue
+            for name, pattern in patterns:
+                if pattern.search(rel):
+                    findings.append(
+                        f"exports dir contains {rel!r}, which names non-member table {name!r}"
+                    )
+            disk_files[rel] = fp.stat().st_size
+
+    if db_exports is not None:
+        extra = sorted(set(disk_files) - set(db_exports))
+        missing = sorted(set(db_exports) - set(disk_files))
+        if extra:
+            findings.append(
+                f"exports dir contains untracked file(s) not in export_files: {extra}"
+            )
+        if missing:
+            findings.append(
+                f"exports dir is missing file(s) listed in export_files: {missing}"
+            )
+        for p in sorted(set(disk_files) & set(db_exports)):
+            if disk_files[p] != db_exports[p]:
+                findings.append(
+                    f"exports dir size mismatch for {p!r}: "
+                    f"disk={disk_files[p]}, export_files={db_exports[p]}"
+                )
+
+    if require_dir:
+        for table_name in sorted(allowed):
+            if f"tables/{table_name}.tsv" not in disk_files:
+                findings.append(
+                    f"exports dir is missing allowed table TSV: tables/{table_name}.tsv"
+                )
+            if f"metadata/{table_name}.yaml" not in disk_files:
+                findings.append(
+                    f"exports dir is missing allowed table metadata: metadata/{table_name}.yaml"
+                )
+
+    if require_dir or "manifest.tsv" in disk_files:
+        manifest_path = target_exports / "manifest.tsv"
+        if "manifest.tsv" not in disk_files:
+            findings.append("exports dir is missing manifest.tsv")
+        else:
+            try:
+                with open(manifest_path, "r", encoding="utf-8", newline="") as mf:
+                    reader = csv.DictReader(mf, delimiter="\t")
+                    if reader.fieldnames is None or "table_name" not in reader.fieldnames:
+                        findings.append("exports dir: manifest.tsv is missing table_name column")
+                    else:
+                        manifest_tables = {
+                            row["table_name"]
+                            for row in reader
+                            if row.get("table_name")
+                        }
+                        for hit in sorted(manifest_tables & forbidden):
+                            findings.append(
+                                f"manifest.tsv references non-member table {hit!r}"
+                            )
+                        if require_dir:
+                            extra_m = sorted(manifest_tables - allowed)
+                            missing_m = sorted(allowed - manifest_tables)
+                            if extra_m:
+                                findings.append(
+                                    f"manifest.tsv contains unexpected table(s): {extra_m}"
+                                )
+                            if missing_m:
+                                findings.append(
+                                    f"manifest.tsv is missing allowed table(s): {missing_m}"
+                                )
+            except (OSError, csv.Error) as err:
+                findings.append(f"exports dir: failed to read manifest.tsv: {err}")
+
+    zip_path = target_exports / "all-tables.zip"
+    if zip_path.is_symlink():
+        findings.append("symlink not allowed in exports dir: all-tables.zip")
+    elif not zip_path.is_file():
+        if require_dir:
+            findings.append("exports dir: all-tables.zip is missing")
+    else:
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                members = zf.namelist()
+        except (zipfile.BadZipFile, OSError):
+            findings.append("exports dir: all-tables.zip is not a readable zip")
+        else:
+            for member in members:
+                if member.startswith("/") or ".." in Path(member).parts:
+                    findings.append(
+                        f"all-tables.zip contains unsafe member path {member!r}"
+                    )
+                for name, pattern in patterns:
+                    if pattern.search(member):
+                        findings.append(
+                            f"all-tables.zip contains {member!r}, which names "
+                            f"non-member table {name!r}"
+                        )
+            if db_exports is not None:
+                expected_members = set(db_exports) - {"all-tables.zip"}
+                actual_members = set(members)
+                extra_zip = sorted(actual_members - expected_members)
+                missing_zip = sorted(expected_members - actual_members)
+                if extra_zip:
+                    findings.append(
+                        f"all-tables.zip contains unexpected member(s): {extra_zip}"
+                    )
+                if missing_zip:
+                    findings.append(
+                        f"all-tables.zip is missing expected member(s): {missing_zip}"
+                    )
+
+
+def _scan_exports_and_zip(
+    conn: sqlite3.Connection,
+    target_exports: Path,
+    allowed: set[str],
+    forbidden: set[str],
+    findings: list[str],
+) -> None:
+    """Verify ``export_files`` metadata, static exports dir, and ``all-tables.zip``."""
+    has_export_files = "export_files" in _table_names(conn)
+    if has_export_files:
+        cols = _column_names(conn, "export_files")
+        if "content" not in cols:
+            db_exports = {
+                str(path): int(size)
+                for path, size in conn.execute("SELECT path, size FROM export_files")
+            }
+            _scan_disk_exports(
+                target_exports,
+                allowed,
+                forbidden,
+                findings,
+                db_exports=db_exports,
+                require_dir=True,
+            )
+            return
+        # Legacy BLOB schema
+        if target_exports.exists() or target_exports.is_symlink():
+            _scan_disk_exports(
+                target_exports,
+                allowed,
+                forbidden,
+                findings,
+                db_exports=None,
+                require_dir=False,
+            )
+        if forbidden:
+            _scan_export_zip_blob(conn, forbidden, findings)
+        return
+
+    # No export_files table, but exports dir exists on disk: still scan it
+    if target_exports.exists() or target_exports.is_symlink():
+        _scan_disk_exports(
+            target_exports,
+            allowed,
+            forbidden,
+            findings,
+            db_exports=None,
+            require_dir=False,
+        )
 
 
 def _verify_derived_db(
@@ -412,6 +598,7 @@ def verify_destination(
     config_root: Path | None = None,
     context: str = "verify",
     check_derived: bool = True,
+    exports_dir: Path | None = None,
 ) -> None:
     """Raise DestinationGuardError unless `db` is exactly right for `destination`.
 
@@ -536,7 +723,9 @@ def verify_destination(
                 conn, "central_gene_usage", "table_name", forbidden, findings
             )
             _scan_substring(conn, "export_files", "path", forbidden, findings)
-            _scan_export_zip(conn, forbidden, findings)
+
+        target_exports = resolve_exports_dir(db, exports_dir, prefer_staged=True)
+        _scan_exports_and_zip(conn, target_exports, allowed, forbidden, findings)
 
         _check_link_only(conn, destination, config_root, findings)
 

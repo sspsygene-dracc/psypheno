@@ -85,7 +85,7 @@ def test_load_db_aborts_before_swap_when_write_exports_fails(
         "processing.sq_load.get_central_gene_table", lambda: CentralGeneTable()
     )
 
-    def boom(_staging: Path) -> None:
+    def boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("export failed")
 
     monkeypatch.setattr("processing.sq_load.write_exports", boom)
@@ -101,6 +101,8 @@ def test_load_db_aborts_before_swap_when_write_exports_fails(
     check = sqlite3.connect(db_path)
     assert check.execute("SELECT v FROM sentinel").fetchall() == [("keep-me",)]
     check.close()
+    assert not (tmp_path / "exports").exists()
+    assert not (tmp_path / "exports.new").exists()
 
 
 def test_checkpoint_and_swap_closes_connection_before_replace(tmp_path: Path) -> None:
@@ -158,6 +160,10 @@ def test_db_builders_create_group_writable_dirs_and_attach_special_paths(
         )
         assert stat.S_IMODE(main_db.parent.stat().st_mode) == 0o2775
         assert stat.S_IMODE(main_db.stat().st_mode) == 0o664
+        exports_dir = main_db.parent / "exports"
+        assert stat.S_IMODE(exports_dir.stat().st_mode) == 0o2775
+        assert stat.S_IMODE((exports_dir / "README.txt").stat().st_mode) == 0o664
+        assert stat.S_IMODE((exports_dir / "all-tables.zip").stat().st_mode) == 0o664
 
         run_meta_analysis(main_db, meta_db, no_index=True, use_r_cache=False)
         assert stat.S_IMODE(meta_db.parent.stat().st_mode) == 0o2775

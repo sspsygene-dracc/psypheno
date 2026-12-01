@@ -153,6 +153,23 @@ def table_content_hash(
     return h.hexdigest()
 
 
+def table_export_input_hash(
+    data: pd.DataFrame,
+    display_columns: Sequence[str],
+) -> str:
+    """Content key for everything ``write_exports`` reads from a data table."""
+    h = hashlib.sha256()
+    _frame(h, "version", b"1")
+    _frame(h, "nrows", str(len(data)).encode())
+    for col in display_columns:
+        _frame(h, "col", col.encode())
+        if col in data.columns:
+            _frame(h, "values", _series_bytes(data[col]))
+        else:
+            _frame(h, "absent", b"")
+    return h.hexdigest()
+
+
 def _file_digest(path: Path | None) -> str:
     if path is None or not path.exists():
         return "absent"

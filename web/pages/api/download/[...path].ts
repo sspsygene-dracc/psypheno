@@ -1,21 +1,20 @@
 /**
- * Streams export bundles (per-table TSVs, metadata YAML, preprocessing YAML,
- * manifest, README, all-tables.zip) from the `export_files` table in the
- * SQLite DB. There is no `exports/` directory on the filesystem; the API
- * never opens a file by user-supplied path.
- *
- * The path comes from the URL (e.g. /api/download/tables/foo.tsv) and is
- * normalized into a single string ("tables/foo.tsv") that's used as the
- * BLOB lookup key.
+ * Streams pre-extracted static export files (per-table TSVs, metadata YAML,
+ * preprocessing YAML, manifest, README, all-tables.zip) from the sibling
+ * `exports/` directory (or `SSPSYGENE_EXPORTS_DIR`), using the SQLite
+ * `export_files` table strictly as a metadata allowlist (`content_type`,
+ * `size`, `sha256`, `last_modified`) — never reading large BLOBs.
  *
  * Special case: `/api/download/sspsygene.db` streams the SQLite DB file at
- * SSPSYGENE_DATA_DB directly (the DB can't store itself recursively). The
- * file path here is fixed by env, not by the URL.
+ * `getDbPath()` directly using a single `FileHandle` (`open` + `fh.stat()` +
+ * `pipeline`) so concurrent atomic DB swaps never cause `stat`/`open` TOCTOU
+ * mismatches or leaked promises/file descriptors on client abort.
  */
 import type { NextApiRequest, NextApiResponse } from "next";
-import fs from "fs";
-import path from "path";
-import { getDb } from "@/lib/db";
+import fs from "node:fs";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { columnExists, getDb, getDbPath } from "@/lib/db";
 
 export const config = {
   api: { bodyParser: false, responseLimit: false },
@@ -23,146 +22,246 @@ export const config = {
 
 type ExportRow = {
   content_type: string;
-  content: Buffer;
   size: number;
+  sha256: string | null;
   last_modified: number;
 };
+
+function resolveExportsDir(): string {
+  const override = process.env.SSPSYGENE_EXPORTS_DIR;
+  if (override) {
+    return path.resolve(override);
+  }
+  return path.join(path.dirname(getDbPath()), "exports");
+}
+
+function matchesIfNoneMatch(
+  headerValue: string | string[] | undefined,
+  etag: string,
+): boolean {
+  if (!headerValue) return false;
+  const raw = Array.isArray(headerValue) ? headerValue.join(",") : headerValue;
+  const normalizedTarget = etag.trim().replace(/^W\//, "");
+  for (const part of raw.split(",")) {
+    const token = part.trim();
+    if (!token) continue;
+    if (token === "*" || token === etag) return true;
+    if (token.replace(/^W\//, "") === normalizedTarget) return true;
+  }
+  return false;
+}
+
+async function streamFileHandle(
+  fh: fs.promises.FileHandle,
+  res: NextApiResponse,
+): Promise<void> {
+  const stream = fh.createReadStream({ autoClose: false });
+  try {
+    await pipeline(stream, res);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    const isClientAbort =
+      code === "ERR_STREAM_PREMATURE_CLOSE" ||
+      code === "ECONNRESET" ||
+      code === "EPIPE" ||
+      res.destroyed;
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Download failed" });
+    } else {
+      if (!isClientAbort) {
+        console.error("download stream error", err);
+      }
+      if (!res.destroyed) {
+        res.destroy();
+      }
+    }
+  }
+}
 
 export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
-) {
+): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.setHeader("Allow", "GET, HEAD");
-    return res.status(405).json({ error: "Method not allowed" });
+    res.status(405).json({ error: "Method not allowed" });
+    return;
   }
 
   const segments = req.query.path;
   if (!Array.isArray(segments) || segments.length === 0) {
-    return res.status(400).json({ error: "Missing path" });
+    res.status(400).json({ error: "Missing path" });
+    return;
   }
-  // The blob key is the slash-joined path. Reject obviously-malformed
-  // segments — even though we look up by exact equality (no FS walk), we
-  // don't want odd characters reaching downstream consumers (e.g. the
-  // Content-Disposition filename, where CR/LF would enable response
-  // splitting).
+
   for (const seg of segments) {
     if (
       typeof seg !== "string" ||
       seg === "" ||
+      seg === "." ||
+      seg === ".." ||
       seg.includes("/") ||
       seg.includes("\\") ||
       // eslint-disable-next-line no-control-regex
       /[\x00-\x1f\x7f]/.test(seg)
     ) {
-      return res.status(400).json({ error: "Invalid path" });
+      res.status(400).json({ error: "Invalid path" });
+      return;
     }
   }
-  const blobPath = segments.join("/");
+  const relPath = segments.join("/");
 
-  // Special case: the SQLite DB itself can't be stored as a BLOB inside
-  // itself, so stream it directly from the env-configured path. This is
-  // the only filesystem read in this handler; the path is fixed by env,
-  // not derived from the URL.
-  if (blobPath === "sspsygene.db") {
-    return streamDatabaseFile(req, res);
+  if (relPath === "sspsygene.db") {
+    await streamDatabaseFile(req, res);
+    return;
   }
 
   let row: ExportRow | undefined;
+  let exportsDir: string;
   try {
-    row = getDb()
+    const db = getDb();
+    exportsDir = resolveExportsDir();
+    const hasSha = columnExists(db, "export_files", "sha256");
+    const shaExpr = hasSha ? "sha256" : "NULL AS sha256";
+    row = db
       .prepare(
-        "SELECT content_type, content, size, last_modified FROM export_files WHERE path = ?",
+        `SELECT content_type, size, ${shaExpr}, last_modified FROM export_files WHERE path = ?`,
       )
-      .get(blobPath) as ExportRow | undefined;
+      .get(relPath) as ExportRow | undefined;
   } catch (err) {
-    // If the export_files table doesn't exist yet (DB rebuilt without
-    // exports, or a partial build), respond 404 so the page degrades
-    // gracefully instead of 500.
+    // If export_files doesn't exist yet (partial build) or DB is unavailable,
+    // respond 404 rather than leaking internal errors.
     console.error("download handler db error", err);
-    return res.status(404).json({ error: "Not found" });
+    res.status(404).json({ error: "Not found" });
+    return;
   }
 
   if (!row) {
-    return res.status(404).json({ error: "Not found" });
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+
+  const base = path.resolve(exportsDir);
+  const candidate = path.resolve(base, ...segments);
+  if (!candidate.startsWith(base + path.sep)) {
+    res.status(400).json({ error: "Invalid path" });
+    return;
+  }
+
+  let realExportsDir: string;
+  let realTarget: string;
+  try {
+    [realExportsDir, realTarget] = await Promise.all([
+      fs.promises.realpath(base),
+      fs.promises.realpath(candidate),
+    ]);
+  } catch {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  const resolvedRel = path.relative(realExportsDir, realTarget);
+  if (!resolvedRel || resolvedRel.startsWith("..") || path.isAbsolute(resolvedRel)) {
+    res.status(404).json({ error: "Not found" });
+    return;
   }
 
   // Distinguish per-table metadata.yaml from per-table preprocessing.yaml
   // in the saved filename — both URL paths end in `<tn>.yaml` and otherwise
-  // collide in the user's downloads folder. Storage paths (and zip entries)
-  // remain `metadata/<tn>.yaml` / `preprocessing/<tn>.yaml`; only the
-  // Content-Disposition filename is rewritten.
-  const lastSegment = segments[segments.length - 1] ?? blobPath;
+  // collide in the user's downloads folder.
+  const lastSegment = segments[segments.length - 1] ?? relPath;
   const filename =
     segments[0] === "preprocessing" && lastSegment.endsWith(".yaml")
       ? lastSegment.replace(/\.yaml$/, "_preprocessing.yaml")
       : lastSegment;
   const safeName = filename.replace(/"/g, "");
 
-  res.setHeader("Content-Type", row.content_type);
-  res.setHeader("Content-Length", String(row.size));
-  res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
-  res.setHeader(
-    "Last-Modified",
-    new Date(row.last_modified * 1000).toUTCString(),
-  );
-  // Cache lightly: the export blobs are rebuilt by load-db (typically
-  // nightly on the server). `must-revalidate` so we always check.
-  res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+  let fh: fs.promises.FileHandle | undefined;
+  try {
+    try {
+      fh = await fs.promises.open(realTarget, "r");
+    } catch {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    const stat = await fh.stat();
+    if (!stat.isFile()) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
 
-  if (req.method === "HEAD") {
-    return res.status(200).end();
+    const lastModMs = row.last_modified ? row.last_modified * 1000 : stat.mtimeMs;
+    res.setHeader("Last-Modified", new Date(lastModMs).toUTCString());
+    res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+    if (row.sha256) {
+      const etag = `"${row.sha256}"`;
+      res.setHeader("ETag", etag);
+      if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+        res.status(304).end();
+        return;
+      }
+    }
+
+    res.setHeader("Content-Type", row.content_type);
+    res.setHeader("Content-Length", String(stat.size));
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+
+    if (req.method === "HEAD") {
+      res.status(200).end();
+      return;
+    }
+
+    await streamFileHandle(fh, res);
+  } finally {
+    await fh?.close();
   }
-
-  res.status(200).send(row.content);
 }
 
 async function streamDatabaseFile(
   req: NextApiRequest,
   res: NextApiResponse,
 ): Promise<void> {
-  const dbPath = process.env.SSPSYGENE_DATA_DB;
-  if (!dbPath) {
+  let dbPath: string;
+  try {
+    dbPath = getDbPath();
+  } catch {
     res.status(500).json({ error: "Server misconfigured" });
     return;
   }
-  const resolved = path.resolve(dbPath);
 
-  let stat;
+  let fh: fs.promises.FileHandle | undefined;
   try {
-    stat = await fs.promises.stat(resolved);
-  } catch {
-    res.status(404).json({ error: "Not found" });
-    return;
-  }
-  if (!stat.isFile()) {
-    res.status(404).json({ error: "Not found" });
-    return;
-  }
+    try {
+      fh = await fs.promises.open(dbPath, "r");
+    } catch {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    const stat = await fh.stat();
+    if (!stat.isFile()) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
 
-  res.setHeader("Content-Type", "application/vnd.sqlite3");
-  res.setHeader("Content-Length", String(stat.size));
-  res.setHeader("Content-Disposition", 'attachment; filename="sspsygene.db"');
-  res.setHeader("Last-Modified", stat.mtime.toUTCString());
-  res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+    const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+    res.setHeader("Last-Modified", stat.mtime.toUTCString());
+    res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+    res.setHeader("ETag", etag);
+    if (matchesIfNoneMatch(req.headers["if-none-match"], etag)) {
+      res.status(304).end();
+      return;
+    }
 
-  if (req.method === "HEAD") {
-    res.status(200).end();
-    return;
+    res.setHeader("Content-Type", "application/vnd.sqlite3");
+    res.setHeader("Content-Length", String(stat.size));
+    res.setHeader("Content-Disposition", 'attachment; filename="sspsygene.db"');
+
+    if (req.method === "HEAD") {
+      res.status(200).end();
+      return;
+    }
+
+    await streamFileHandle(fh, res);
+  } finally {
+    await fh?.close();
   }
-
-  await new Promise<void>((resolve, reject) => {
-    const stream = fs.createReadStream(resolved);
-    stream.on("error", (err) => {
-      try {
-        res.destroy(err);
-      } catch {
-        // ignore
-      }
-      reject(err);
-    });
-    res.on("close", () => stream.destroy());
-    stream.on("end", () => resolve());
-    stream.pipe(res);
-  });
 }

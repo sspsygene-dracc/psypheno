@@ -1421,6 +1421,11 @@ def _subset_db_filename(destination: str) -> str:
     return f"sspsygene-{destination}.db"
 
 
+def _subset_exports_dirname(destination: str) -> str:
+    """Where `subset-db` stages a destination's exports dir, inside *dev's* db dir."""
+    return f"sspsygene-{destination}-exports"
+
+
 def _db_file(site_path: str, filename: str) -> str:
     return f"{site_path}/data/db/{filename}"
 
@@ -1745,23 +1750,24 @@ def _remote_verify_destination(
     *,
     when: str,
     aftermath: str,
+    exports_dir: str | None = None,
 ) -> None:
     """Run `sspsygene verify-destination` against *db_path*, from *site_path*.
 
     `aftermath` says what state the target was left in; only the caller knows
     whether a swap has already happened.
     """
-    cmd = _site_sspsygene_cmd(
-        site_path,
-        [
-            "verify-destination",
-            db_path,
-            "--destination",
-            destination,
-            "--config-root",
-            f"{site_path}/data/datasets",
-        ],
-    )
+    argv = [
+        "verify-destination",
+        db_path,
+        "--destination",
+        destination,
+        "--config-root",
+        f"{site_path}/data/datasets",
+    ]
+    if exports_dir is not None:
+        argv.extend(["--exports-dir", exports_dir])
+    cmd = _site_sspsygene_cmd(site_path, argv)
     result = _run_promote(
         local, cmd, desc=f"Verifying {destination} DB ({when})",
         timeout=LOAD_DB_TIMEOUT, check=False,
@@ -1780,6 +1786,8 @@ def _verify_promoted(
     destination: str,
     expected: set[str],
     target_path: str,
+    *,
+    exports_dir: str | None = None,
 ) -> None:
     """Step 5 of a promotion: the live target DB, re-checked after the swap."""
     promoted = _sqlite_rows(
@@ -1797,11 +1805,16 @@ def _verify_promoted(
     _remote_verify_destination(
         local, DEV_PATH, dst_main, destination, when="after the swap",
         aftermath="",
+        exports_dir=exports_dir,
     )
 
 
 def _rollback_swap(
-    local: bool, pairs: list[tuple[str, str, str]], destination: str
+    local: bool,
+    pairs: list[tuple[str, str, str]],
+    destination: str,
+    *,
+    exports_dir: str | None = None,
 ) -> str:
     """Undo step 4's swap from the `.prev` backups; return what happened.
 
@@ -1811,12 +1824,21 @@ def _rollback_swap(
     click.secho(
         f"  !! post-swap check failed — rolling {destination} back", fg="red"
     )
-    restore_lines = "\n".join(
+    restore_parts = [
         f"if [ -e {shlex.quote(dst + '.prev')} ]; then "
         f"mv -f {shlex.quote(dst + '.prev')} {shlex.quote(dst)}; "
         f"else rm -f {shlex.quote(dst)}; fi"
         for _, dst, _ in pairs
-    )
+    ]
+    if exports_dir is not None:
+        q_exp = shlex.quote(exports_dir)
+        q_prev = shlex.quote(exports_dir + ".prev")
+        restore_parts.append(
+            f"if [ -e {q_prev} ]; then "
+            f"rm -rf {q_exp} && mv -f {q_prev} {q_exp}; "
+            f"else rm -rf {q_exp}; fi"
+        )
+    restore_lines = "\n".join(restore_parts)
     try:
         _run_promote(
             local, "set -e\n" + restore_lines,
@@ -1886,6 +1908,9 @@ def run_promote_dev_to(
     src_main = _db_file(DEV_PATH, DB_FILENAME)
     subset_main = _db_file(DEV_PATH, _subset_db_filename(destination))
     dst_main = _db_file(target_path, DB_FILENAME)
+    src_exports = _db_file(DEV_PATH, "exports")
+    subset_exports = _db_file(DEV_PATH, _subset_exports_dirname(destination))
+    dst_exports = _db_file(target_path, "exports")
     src_meta = _db_file(DEV_PATH, META_DB_FILENAME)
     dst_meta = _db_file(target_path, META_DB_FILENAME)
     src_overview = _db_file(DEV_PATH, OVERVIEW_DB_FILENAME)
@@ -1929,6 +1954,7 @@ def run_promote_dev_to(
             f"({len(expected)} tables), then copy:"
         )
         click.echo(f"  [dry-run]   {subset_main} -> {dst_main}")
+        click.echo(f"  [dry-run]   {subset_exports} -> {dst_exports}")
         if copy_meta:
             click.echo(f"  [dry-run]   {src_meta} -> {dst_meta}")
         if copy_overview:
@@ -1945,6 +1971,8 @@ def run_promote_dev_to(
             "--destination", destination,
             "--from", src_main,
             "--to", subset_main,
+            "--source-exports-dir", src_exports,
+            "--exports-dir", subset_exports,
             "--config-root", f"{DEV_PATH}/data/datasets",
         ],
     )
@@ -1958,9 +1986,9 @@ def run_promote_dev_to(
             f"subset-db failed; {destination} was left untouched:\n\n"
             f"{result.stdout}\n{result.stderr}"
         )
-    click.echo(f"  -> wrote {subset_main}")
+    click.echo(f"  -> wrote {subset_main} and {subset_exports}")
 
-    # ── 3. Copy into the target as `.new` siblings ───────────────────────────
+    # ── 3. Copy DBs and hardlink exports into target as `.new` siblings ──────
     click.secho(f"\n[3/5] Copying into {destination}", bold=True)
     pairs = [(subset_main, dst_main, "main DB")]
     if copy_meta:
@@ -1984,27 +2012,68 @@ def run_promote_dev_to(
     for _, dst, lbl in pairs:
         click.echo(f"  -> staged {lbl} at {dst}.new")
 
-    # ── 4. Verify the staged file, then swap all three back-to-back ──────────
-    #
-    # The copy and the swap used to be one shell invocation, which kept the
-    # window where the DBs disagree as short as possible. #225 splits them so a
-    # bad file can be caught while it is still a `.new` sibling nothing serves.
-    # The swap itself is still a single invocation, so the files still flip in
-    # quick succession.
-    click.secho("\n[4/5] Verifying staged DB, then swapping", bold=True)
+    stage_exports_code = (
+        "import os, shutil, stat, sys\n"
+        "from pathlib import Path\n"
+        "src = Path(sys.argv[1])\n"
+        "dst = Path(sys.argv[2])\n"
+        "if dst.is_symlink() or dst.is_file():\n"
+        "    dst.unlink()\n"
+        "elif dst.exists():\n"
+        "    shutil.rmtree(dst)\n"
+        "if not src.is_dir():\n"
+        "    raise SystemExit(f'missing source exports dir: {src}')\n"
+        "euid = os.geteuid()\n"
+        "def chmod_owned(p: Path, mode: int) -> None:\n"
+        "    st = os.lstat(p)\n"
+        "    if not stat.S_ISLNK(st.st_mode) and st.st_uid == euid:\n"
+        "        os.chmod(p, mode)\n"
+        "dst.mkdir(parents=True, exist_ok=True)\n"
+        "chmod_owned(dst, 0o2775)\n"
+        "for dirpath, dirnames, filenames in os.walk(src, followlinks=False):\n"
+        "    rel = Path(dirpath).relative_to(src)\n"
+        "    cur_dst = dst / rel\n"
+        "    cur_dst.mkdir(parents=True, exist_ok=True)\n"
+        "    chmod_owned(cur_dst, 0o2775)\n"
+        "    for d in dirnames:\n"
+        "        sp = Path(dirpath) / d\n"
+        "        if sp.is_symlink():\n"
+        "            raise SystemExit(f'symlink not allowed in source exports: {sp}')\n"
+        "        dp = cur_dst / d\n"
+        "        dp.mkdir(exist_ok=True)\n"
+        "        chmod_owned(dp, 0o2775)\n"
+        "    for f in filenames:\n"
+        "        sp = Path(dirpath) / f\n"
+        "        if sp.is_symlink():\n"
+        "            raise SystemExit(f'symlink not allowed in source exports: {sp}')\n"
+        "        dp = cur_dst / f\n"
+        "        try:\n"
+        "            os.link(sp, dp)\n"
+        "        except OSError:\n"
+        "            shutil.copy2(sp, dp)\n"
+        "        chmod_owned(dp, 0o664)\n"
+    )
+    stage_exports_cmd = (
+        f"python3 -c {shlex.quote(stage_exports_code)} "
+        f"{shlex.quote(subset_exports)} {shlex.quote(dst_exports + '.new')}"
+    )
+    _run_promote(
+        local, stage_exports_cmd,
+        desc=f"stage exports → {destination} exports.new",
+        timeout=LOAD_DB_TIMEOUT,
+    )
+    click.echo(f"  -> staged exports at {dst_exports}.new")
+
+    # ── 4. Verify the staged files, then swap DBs and exports back-to-back ───
+    click.secho("\n[4/5] Verifying staged DB & exports, then swapping", bold=True)
     _remote_verify_destination(
         local, DEV_PATH, dst_main + ".new", destination, when="before the swap",
         aftermath=(
             f"The promotion has been aborted before the swap; {destination} "
             f"was left untouched (the staged .new files are not served)."
         ),
+        exports_dir=dst_exports + ".new",
     )
-    # Keep each live file as `<name>.prev` so a failed post-swap check can roll
-    # back. A hardlink holds the old inode for free; `cp -p` is the fallback
-    # where linking is refused (protected_hardlinks on a file we can't write).
-    # A target with no live file gets its stale `.prev` removed instead, which
-    # rollback reads as "there was nothing here". All backups run before the
-    # first mv, and `set -e` stops before any mv if a backup fails.
     backup_lines = "\n".join(
         # Explicit `|| exit 1`: bash ignores `set -e` inside an `||` branch.
         f"if [ -e {shlex.quote(dst)} ]; then "
@@ -2018,23 +2087,52 @@ def run_promote_dev_to(
     swap_lines = "\n".join(
         f"mv -f {shlex.quote(dst + '.new')} {shlex.quote(dst)}" for _, dst, _ in pairs
     )
+    q_exp = shlex.quote(dst_exports)
+    q_exp_new = shlex.quote(dst_exports + ".new")
+    q_exp_prev = shlex.quote(dst_exports + ".prev")
+    exports_swap_lines = (
+        f"rm -rf {q_exp_prev}\n"
+        f"if [ -e {q_exp} ]; then mv -f {q_exp} {q_exp_prev}; fi\n"
+        f"if ! mv -f {q_exp_new} {q_exp}; then\n"
+        f"  if [ -e {q_exp_prev} ] && [ ! -e {q_exp} ]; then mv -f {q_exp_prev} {q_exp}; fi\n"
+        f"  exit 1\n"
+        f"fi"
+    )
     _run_promote(
-        local, "set -e\n" + backup_lines + "\n" + swap_lines,
+        local,
+        "set -e\n" + backup_lines + "\n" + swap_lines + "\n" + exports_swap_lines,
         desc=f"atomic mv swap into {destination}",
         timeout=LOAD_DB_TIMEOUT,
     )
     for _, _, lbl in pairs:
         click.echo(f"  -> swapped {lbl} into {destination}")
+    click.echo(f"  -> swapped exports into {destination}")
 
     # ── 5. Verify the target after the swap ──────────────────────────────────
     click.secho(f"\n[5/5] Verifying {destination}", bold=True)
     try:
-        _verify_promoted(local, dst_main, destination, expected, target_path)
+        _verify_promoted(
+            local,
+            dst_main,
+            destination,
+            expected,
+            target_path,
+            exports_dir=dst_exports,
+        )
     except DeployError as e:
-        rolled_back = _rollback_swap(local, pairs, destination)
+        rolled_back = _rollback_swap(
+            local, pairs, destination, exports_dir=dst_exports
+        )
         raise DeployError(
             f"{e.message}\n\n{rolled_back}", detail=e.detail
         ) from e
+    _run_promote(
+        local,
+        f"rm -rf {q_exp_prev}",
+        desc=f"remove {destination} exports.prev",
+        timeout=LOAD_DB_TIMEOUT,
+        check=False,
+    )
     click.echo(
         f"  -> {destination} main DB matches its labels "
         f"({len(expected)} data tables)."

@@ -18,6 +18,7 @@ from processing.combined_pvalues.fingerprint import (
     compute_fingerprint,
     fingerprint_digest,
     table_content_hash,
+    table_export_input_hash,
 )
 from processing.combined_pvalues.reuse import restamp_meta_db, reuse_decision
 from processing.combined_pvalues.runner import (
@@ -25,7 +26,13 @@ from processing.combined_pvalues.runner import (
     load_meta_source_tables,
 )
 from processing.ensembl_symbol_table import compute_ensembl_to_symbol
-from processing.exports import write_exports
+from processing.exports import (
+    _rmtree_if_exists,
+    resolve_exports_dir,
+    staging_exports_path,
+    swap_exports_dir,
+    write_exports,
+)
 from processing.file_perms import mkdir_group_writable
 from processing.gene_descriptions import copy_gene_descriptions
 from processing.my_logger import get_sspsygene_logger
@@ -393,7 +400,10 @@ def load_data_tables(
         -- Content key of what the meta-analysis reads from this table and its
         -- link tables (combined_pvalues/fingerprint.py); NULL without a
         -- pvalue_column. Lets `meta-analysis` skip an unchanged rerun.
-        meta_input_hash TEXT)"""
+        meta_input_hash TEXT,
+        -- Content key of the table's exported display columns so unchanged
+        -- tables can be hardlinked across incremental export builds.
+        export_input_hash TEXT)"""
     )
     log = get_sspsygene_logger()
     loaded: list[str] = []
@@ -588,6 +598,10 @@ def load_data_tables(
                 data_and_meta.link_tables,
                 table_config.pvalue_column,
                 table_config.effect_column,
+            ),
+            "export_input_hash": table_export_input_hash(
+                data_and_meta.data,
+                data_and_meta.display_columns,
             ),
         }
         columns = ", ".join(row.keys())
@@ -952,6 +966,7 @@ def load_db(
     skip_gene_descriptions: bool = False,
     test_central_gene_ids: set[int] | None = None,
     link_only_publications: list[LinkOnlyPublication] | None = None,
+    exports_dir: Path | None = None,
 ) -> None:
     """Build the dataset SQLite DB (sspsygene.db) and atomically swap it in.
 
@@ -965,55 +980,74 @@ def load_db(
         validate_assay_keys(table_configs, assay_types, modalities or [])
     mkdir_group_writable(db_name.parent)
 
-    # Build a fresh DB at `{db_name}.new` and atomically swap it into place.
-    # This lets long-running readers (the web process) keep serving the old
-    # inode while we build, then flip to the new one on the next stat check
-    # without ever observing a missing or half-written file.
+    # Build a fresh DB at `{db_name}.new` and static downloads at
+    # `{exports_dir}.new`, then atomically swap both into place so readers keep
+    # serving the previous DB inode and export tree while we build.
     staging = _staging_path(db_name)
+    target_exports = resolve_exports_dir(db_name, exports_dir)
+    staged_exports = staging_exports_path(target_exports)
 
-    with NewSqlite3(staging, logger) as new_sqlite3:
-        conn = new_sqlite3.conn
-        load_data_tables(
-            conn,
-            table_configs,
-            skip_missing=skip_missing,
-            no_index=no_index,
-            test_central_gene_ids=test_central_gene_ids,
-            column_header_tokens=column_header_tokens,
+    try:
+        with NewSqlite3(staging, logger) as new_sqlite3:
+            conn = new_sqlite3.conn
+            load_data_tables(
+                conn,
+                table_configs,
+                skip_missing=skip_missing,
+                no_index=no_index,
+                test_central_gene_ids=test_central_gene_ids,
+                column_header_tokens=column_header_tokens,
+            )
+            # Must run after load_data_tables: membership is read back out of
+            # `data_tables` so the two sets agree exactly even when a table was
+            # skipped for a missing input file (#225).
+            load_dataset_destinations(conn, table_configs, no_index=no_index)
+            load_gene_tables(conn, no_index=no_index)
+            compute_ensembl_to_symbol(conn, no_index=no_index)
+            load_link_only_publications(conn, link_only_publications or [])
+            load_assay_types(conn, assay_types or {})
+            load_condition_types(conn, condition_types or {})
+            load_organism_types(conn, organism_types or {})
+            load_modalities(conn, modalities or [])
+            # The overview matrix (#222) is derived purely from the tables built
+            # above, but it is materialized into its own file by `sspsygene
+            # overview-matrix` (see run_overview_matrix) rather than inline here, so
+            # the main dataset DB stays lean and the matrix rebuilds on its own
+            # cadence — the same separation as the meta-analysis (#176).
+            if data_dir and not skip_gene_descriptions:
+                copy_gene_descriptions(conn, data_dir, no_index=no_index)
+            if data_dir:
+                load_llm_search_results(conn, data_dir, no_index=no_index)
+            # Identity of this build, carried by the meta / overview DBs derived
+            # from it and preserved across promotion copies (#225).
+            write_build_info(conn)
+
+        # Build the static download files into `staged_exports` (reusing
+        # unchanged TSVs / YAMLs / zip from `target_exports` via hardlinks)
+        # and record lightweight metadata rows in `staging.export_files`.
+        write_exports(
+            staging,
+            exports_dir=staged_exports,
+            prev_exports_dir=(
+                target_exports
+                if target_exports.is_dir() and not target_exports.is_symlink()
+                else None
+            ),
+            prev_db_path=db_name if db_name.exists() else None,
+            swap=False,
         )
-        # Must run after load_data_tables: membership is read back out of
-        # `data_tables` so the two sets agree exactly even when a table was
-        # skipped for a missing input file (#225).
-        load_dataset_destinations(conn, table_configs, no_index=no_index)
-        load_gene_tables(conn, no_index=no_index)
-        compute_ensembl_to_symbol(conn, no_index=no_index)
-        load_link_only_publications(conn, link_only_publications or [])
-        load_assay_types(conn, assay_types or {})
-        load_condition_types(conn, condition_types or {})
-        load_organism_types(conn, organism_types or {})
-        load_modalities(conn, modalities or [])
-        # The overview matrix (#222) is derived purely from the tables built
-        # above, but it is materialized into its own file by `sspsygene
-        # overview-matrix` (see run_overview_matrix) rather than inline here, so
-        # the main dataset DB stays lean and the matrix rebuilds on its own
-        # cadence — the same separation as the meta-analysis (#176).
-        if data_dir and not skip_gene_descriptions:
-            copy_gene_descriptions(conn, data_dir, no_index=no_index)
-        if data_dir:
-            load_llm_search_results(conn, data_dir, no_index=no_index)
-        # Identity of this build, carried by the meta / overview DBs derived
-        # from it and preserved across promotion copies (#225).
-        write_build_info(conn)
 
-    # Build the user-facing download artifacts as BLOBs in the staging DB
-    # (per-table TSVs, metadata YAMLs, preprocessing YAMLs, manifest, README,
-    # all-tables.zip). They land in the `export_files` table and are served
-    # by /api/download — there is no exports/ directory on the filesystem.
-    # Done BEFORE the atomic swap so the swapped-in DB has both data tables
-    # and exports in one consistent observation.
-    write_exports(staging)
-
-    _checkpoint_and_swap(staging, db_name)
+        _checkpoint_and_swap(staging, db_name)
+        swap_exports_dir(staged_exports, target_exports)
+    except BaseException:
+        for leftover in (
+            staging,
+            staging.with_name(staging.name + "-wal"),
+            staging.with_name(staging.name + "-shm"),
+        ):
+            leftover.unlink(missing_ok=True)
+        _rmtree_if_exists(staged_exports)
+        raise
 
 
 def _staging_path(db_name: Path) -> Path:

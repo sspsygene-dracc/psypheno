@@ -173,14 +173,18 @@ function scheduleCacheWarmup(): void {
   }, 0).unref();
 }
 
-export function getDb(): Database.Database {
+export function getDbPath(): string {
   const dbPathFromEnv = process.env.SSPSYGENE_DATA_DB;
   if (!dbPathFromEnv) {
     throw new Error(
       "Environment variable SSPSYGENE_DATA_DB is not set. Please set it to the absolute path of the SQLite database file."
     );
   }
-  const dbPath = path.resolve(dbPathFromEnv);
+  return path.resolve(dbPathFromEnv);
+}
+
+export function getDb(): Database.Database {
+  const dbPath = getDbPath();
   const metaPath = metaDbPathFor(dbPath);
   const overviewPath = overviewDbPathFor(dbPath);
 
