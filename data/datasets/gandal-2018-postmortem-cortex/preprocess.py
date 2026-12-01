@@ -70,7 +70,12 @@ def main() -> None:
         Pipeline(OUT_FILE.name, tracker=tracker, normalizer=normalizer)
         .from_dataframe(df, label="TableS1_DGE")
         .rename(RENAMES)
-        .clean_gene("gene_symbol", species="human", resolve_via_ensembl_map=False)
+        .clean_gene(
+            "gene_symbol",
+            species="human",
+            resolve_via_ensembl_map=False,
+            id_columns={"ensembl_gene_id": "ensembl_id"},
+        )
         .write_tsv(OUT_FILE)
         .run()
     )

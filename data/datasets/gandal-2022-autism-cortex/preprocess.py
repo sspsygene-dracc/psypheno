@@ -67,7 +67,12 @@ def main() -> None:
         Pipeline(OUT_BULK.name, tracker=tracker, normalizer=normalizer)
         .from_dataframe(bulk, label="MOESM5_DEGene_Statistics")
         .rename(RENAMES_BULK)
-        .clean_gene("gene_symbol", species="human", resolve_via_ensembl_map=False)
+        .clean_gene(
+            "gene_symbol",
+            species="human",
+            resolve_via_ensembl_map=False,
+            id_columns={"ensembl_gene_id": "ensembl_id"},
+        )
         .write_tsv(OUT_BULK)
         .run()
     )

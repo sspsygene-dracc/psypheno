@@ -29,6 +29,10 @@ from processing.preprocessing import (
         # pandas/openpyxl datetimes written back out with a midnight time
         ("2023-09-04 00:00:00", "SEPTIN4"),
         ("2023-03-01T00:00:00", "MARCHF1"),
+        # SEP15 (renamed to SELENOF) mangled by Excel as 15-Sep / YYYY-09-15
+        ("15-Sep", "SELENOF"),
+        ("2018-09-15 00:00:00", "SELENOF"),
+        ("2020-09-15 00:00:00", "SELENOF"),
     ],
 )
 def test_excel_demangle_classic_and_iso(

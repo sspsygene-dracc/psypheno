@@ -22,7 +22,7 @@ _ISO_MONTH_TO_NAME = {"03": "Mar", "09": "Sep", "12": "Dec"}
 
 _MONTH_TO_CANDIDATES: dict[str, list[str]] = {
     "Mar": ["MARCHF{n}", "MARCH{n}"],
-    "Sep": ["SEPTIN{n}", "SEPT{n}"],
+    "Sep": ["SEPTIN{n}", "SEPT{n}", "SEP{n}"],
     "Dec": ["DELEC{n}", "DEC{n}"],
 }
 
