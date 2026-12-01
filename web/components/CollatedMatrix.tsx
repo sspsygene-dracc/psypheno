@@ -77,6 +77,28 @@ export type { MetricDomains };
  * — where the body is the single scroll source of truth and the header + gene
  * column are slaved to its offset.
  */
+function nextCellForKey(
+  cur: { row: number; col: number },
+  key: string,
+  ctrlOrMeta: boolean,
+  nRows: number,
+  nCols: number,
+): { row: number; col: number } | null {
+  if (key === "ArrowUp") return { row: Math.max(0, cur.row - 1), col: cur.col };
+  if (key === "ArrowDown") return { row: Math.min(nRows - 1, cur.row + 1), col: cur.col };
+  if (key === "ArrowLeft") return { row: cur.row, col: Math.max(0, cur.col - 1) };
+  if (key === "ArrowRight") return { row: cur.row, col: Math.min(nCols - 1, cur.col + 1) };
+  if (key === "Home") {
+    return ctrlOrMeta ? { row: 0, col: 0 } : { row: cur.row, col: 0 };
+  }
+  if (key === "End") {
+    return ctrlOrMeta
+      ? { row: nRows - 1, col: nCols - 1 }
+      : { row: cur.row, col: nCols - 1 };
+  }
+  return null;
+}
+
 export default function CollatedMatrix({
   sections,
   columns,
@@ -285,11 +307,41 @@ export default function CollatedMatrix({
     }
   }, [containsOpen]);
 
-  // Dismiss the popover on Escape or an outside mousedown.
+  // Dismiss the popover on Escape or an outside mousedown, and let arrow keys
+  // keep gliding the open popover across cells even while focus sits inside
+  // the popover (e.g. after pressing Space/Enter to open it).
   useEffect(() => {
     if (!selected) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closePopover();
+      if (e.key === "Escape") {
+        closePopover();
+        return;
+      }
+      if (e.defaultPrevented || nRows === 0 || nCols === 0) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      const inPopover = Boolean(popoverRef.current?.contains(active));
+      const onCanvas = active === canvasRef.current;
+      const onBody = active === document.body || active === null;
+      if (!inPopover && !onCanvas && !onBody) return;
+      const next = nextCellForKey(
+        selected,
+        e.key,
+        e.ctrlKey || e.metaKey,
+        nRows,
+        nCols,
+      );
+      if (!next) return;
+      e.preventDefault();
+      setFocusedCell(next);
+      setSelected(next);
+      scrollCellIntoView(next.row, next.col);
     };
     const onDown = (e: MouseEvent) => {
       const canvas = canvasRef.current;
@@ -304,7 +356,7 @@ export default function CollatedMatrix({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onDown);
     };
-  }, [selected, closePopover, canvasRef, popoverRef]);
+  }, [selected, closePopover, canvasRef, popoverRef, nRows, nCols, scrollCellIntoView]);
 
   // Dismiss the column-contents panel on Escape or an outside mousedown.
   useEffect(() => {
@@ -349,32 +401,24 @@ export default function CollatedMatrix({
   const onCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
     if (nRows === 0 || nCols === 0) return;
     const cur = focusedCell ?? selected ?? { row: 0, col: 0 };
-    let next: { row: number; col: number } | null = null;
-    if (e.key === "ArrowUp") {
-      next = { row: Math.max(0, cur.row - 1), col: cur.col };
-    } else if (e.key === "ArrowDown") {
-      next = { row: Math.min(nRows - 1, cur.row + 1), col: cur.col };
-    } else if (e.key === "ArrowLeft") {
-      next = { row: cur.row, col: Math.max(0, cur.col - 1) };
-    } else if (e.key === "ArrowRight") {
-      next = { row: cur.row, col: Math.min(nCols - 1, cur.col + 1) };
-    } else if (e.key === "Home") {
-      next = e.ctrlKey || e.metaKey ? { row: 0, col: 0 } : { row: cur.row, col: 0 };
-    } else if (e.key === "End") {
-      next =
-        e.ctrlKey || e.metaKey
-          ? { row: nRows - 1, col: nCols - 1 }
-          : { row: cur.row, col: nCols - 1 };
-    } else if (e.key === "Enter" || e.key === " ") {
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       focusPopoverOnOpenRef.current = true;
       setFocusedCell(cur);
       setSelected(cur);
       return;
     }
+    const next = nextCellForKey(
+      cur,
+      e.key,
+      e.ctrlKey || e.metaKey,
+      nRows,
+      nCols,
+    );
     if (next) {
       e.preventDefault();
       setFocusedCell(next);
+      if (selected) setSelected(next);
       scrollCellIntoView(next.row, next.col);
     }
   };

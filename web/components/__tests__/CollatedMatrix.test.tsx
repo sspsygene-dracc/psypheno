@@ -183,9 +183,19 @@ describe("CollatedMatrix", () => {
     expect(screen.queryByRole("dialog", { name: "Cell value" })).not.toBeInTheDocument();
     expect(document.activeElement).toBe(canvas);
 
-    // Re-open with Space and close with the explicit close button
+    // Re-open with Space and verify arrow keys keep moving the open popover
     fireEvent.keyDown(canvas, { key: " " });
     const closeBtnAgain = screen.getByRole("button", { name: "Close cell details" });
+    expect(document.activeElement).toBe(closeBtnAgain);
+    // Focus is now on the popover close button; ArrowRight + ArrowUp move selection & popover
+    fireEvent.keyDown(closeBtnAgain, { key: "ArrowRight" });
+    expect(screen.getByRole("dialog", { name: "Cell value" })).toHaveTextContent("TBR1");
+    expect(screen.getByRole("dialog", { name: "Cell value" })).toHaveTextContent("TARGET2");
+    fireEvent.keyDown(closeBtnAgain, { key: "ArrowUp" });
+    expect(screen.getByRole("dialog", { name: "Cell value" })).toHaveTextContent("FOXG1");
+    expect(screen.getByRole("dialog", { name: "Cell value" })).toHaveTextContent("TARGET2");
+
+    // Close with the explicit close button and verify focus returns to canvas
     fireEvent.click(closeBtnAgain);
     expect(screen.queryByRole("dialog", { name: "Cell value" })).not.toBeInTheDocument();
     expect(document.activeElement).toBe(canvas);
