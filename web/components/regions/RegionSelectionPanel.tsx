@@ -208,7 +208,7 @@ export function RegionIntro({
 }) {
   const bySource = SOURCES.map(
     (s) => [s.label, datasets.filter((d) => datasetSource(d) === s.key).length] as const,
-  );
+  ).filter(([, n]) => n > 0);
   const colourExplanation =
     queryRole === "perturbed"
       ? "Each region is shaded (light to dark blue) by the number of tissue datasets in which the queried gene was perturbed. Regions with 0 matching datasets are neutral grey."
@@ -218,7 +218,7 @@ export function RegionIntro({
           ? "Each region is shaded (light to dark blue) by the number of tissue datasets containing at least one row where the first gene was perturbed and the second was measured."
           : queryRole === "either"
             ? "Each region is shaded (light to dark blue) by the number of tissue datasets where the queried gene was perturbed or measured."
-            : "Each region is shaded (light to dark blue) by its number of tissue datasets. Dashed violet borders mark in-vitro models (organoids, iPSC-derived cells, cultures), which represent an intended regional identity rather than tissue.";
+            : "Each region is shaded (light to dark blue) by its number of tissue datasets (postmortem human and in vivo animal models). In-vitro models (human organoids, iPSC-derived neurons, primary cultures) carry broader anatomical tags and appear in the broader-region cards below.";
 
   return (
     <div className={styles.introBox}>

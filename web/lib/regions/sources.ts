@@ -34,47 +34,74 @@ export function datasetSpecies(d: RegionDataset): string {
   return keys.length > 0 ? keys[0] : d.gene_species;
 }
 
-export type SourceKey = "human_tissue" | "mouse_in_vivo" | "zebrafish_in_vivo" | "in_vitro";
+export type SourceKey =
+  | "human_postmortem"
+  | "human_in_vitro"
+  | "mouse_in_vivo"
+  | "mouse_in_vitro"
+  | "zebrafish_in_vivo";
 
-export const SOURCES: ReadonlyArray<{ key: SourceKey; label: string; description: string }> = [
+export const SOURCES: ReadonlyArray<{
+  key: SourceKey;
+  label: string;
+  description: string;
+  inVitro?: boolean;
+}> = [
   {
-    key: "human_tissue",
-    label: "Human tissue",
+    key: "human_postmortem",
+    label: "Human postmortem",
     description: "Human postmortem brain tissue",
+  },
+  {
+    key: "human_in_vitro",
+    label: "Human in vitro",
+    description:
+      "Human iPSC-derived neurons and astrocytes, brain organoids, primary fetal cultures, and cell lines — placed by intended regional identity rather than dissected tissue",
+    inVitro: true,
   },
   {
     key: "mouse_in_vivo",
     label: "Mouse in vivo",
-    description: "Tissue from living mice",
+    description: "Brain tissue from living mice",
+  },
+  {
+    key: "mouse_in_vitro",
+    label: "Mouse in vitro",
+    description:
+      "Mouse primary neural cultures or organoids, placed by intended regional identity",
+    inVitro: true,
   },
   {
     key: "zebrafish_in_vivo",
     label: "Zebrafish in vivo",
     description: "Zebrafish larvae: whole brain or whole animal",
   },
-  {
-    key: "in_vitro",
-    label: "In vitro",
-    description:
-      "iPSC-derived neurons and astrocytes, organoids, primary cultures and cell lines, placed by the identity they were patterned towards (not tissue they came from)",
-  },
 ];
 
 export const ALL_SOURCES: readonly SourceKey[] = SOURCES.map((s) => s.key);
 
+export function isInVitroSource(key: SourceKey | null): boolean {
+  return key === "human_in_vitro" || key === "mouse_in_vitro";
+}
+
 /**
  * Which source chip a dataset belongs to; null = not on the page (no anatomy
- * tag, e.g. curated resources, or a model system / species outside the four
+ * tag, e.g. curated resources, or a model system / species outside the known
  * sources).
  */
 export function datasetSource(d: RegionDataset): SourceKey | null {
   if ((d.anatomy ?? []).length === 0) return null;
   const ms = d.model_system ?? "";
-  if ((IN_VITRO_MODEL_SYSTEMS as readonly string[]).includes(ms)) return "in_vitro";
+  const sp = datasetSpecies(d);
+  if ((IN_VITRO_MODEL_SYSTEMS as readonly string[]).includes(ms)) {
+    if (sp === "mouse") return "mouse_in_vitro";
+    if (sp === "human") return "human_in_vitro";
+    return null;
+  }
   if (!(TISSUE_MODEL_SYSTEMS as readonly string[]).includes(ms)) return null;
-  switch (datasetSpecies(d)) {
+  switch (sp) {
     case "human":
-      return "human_tissue";
+      return "human_postmortem";
     case "mouse":
       return "mouse_in_vivo";
     case "zebrafish":
@@ -85,15 +112,22 @@ export function datasetSource(d: RegionDataset): SourceKey | null {
 }
 
 export function isInVitro(d: RegionDataset): boolean {
-  return datasetSource(d) === "in_vitro";
+  return isInVitroSource(datasetSource(d));
 }
 
 /** ?sources=a,b → the selected sources; absent or nothing valid = all. */
 export function parseSources(v: unknown): ReadonlySet<SourceKey> {
   if (typeof v !== "string" || v === "") return new Set(ALL_SOURCES);
-  const picked = v
-    .split(",")
-    .filter((s): s is SourceKey => (ALL_SOURCES as readonly string[]).includes(s));
+  const picked: SourceKey[] = [];
+  for (const raw of v.split(",")) {
+    if (raw === "human_tissue") {
+      picked.push("human_postmortem");
+    } else if (raw === "in_vitro") {
+      picked.push("human_in_vitro", "mouse_in_vitro");
+    } else if ((ALL_SOURCES as readonly string[]).includes(raw)) {
+      picked.push(raw as SourceKey);
+    }
+  }
   return new Set(picked.length > 0 ? picked : ALL_SOURCES);
 }
 

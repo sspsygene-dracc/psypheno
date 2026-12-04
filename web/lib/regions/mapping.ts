@@ -10,11 +10,29 @@ export function isSpecific(d: RegionDataset, r: RegionDef): boolean {
 }
 
 /**
- * Where a dataset goes on a view: the drawn regions it names, else the
- * narrowest coarse bucket that holds it, else "not region-specific" (`none`).
- * Returns region keys: one or more drawn keys, or exactly one other key.
+ * Datasets whose internal cell-type / region column resolves specific brain
+ * structures beyond their coarse table-level UBERON tag. Kept in sync with
+ * `/api/region-signal` so Dataset coverage and Effects across studies always
+ * agree on which structures a study assays.
+ */
+export const CELL_CLASS_RESOLVED_REGIONS: Readonly<
+  Record<string, Readonly<Record<BrainView, readonly string[]>>>
+> = {
+  shi_2026_deseq2: {
+    // 5 unambiguous subcortical/cerebellar Allen classes + whole isocortex + multi-region pan-brain classes
+    human: ["hippocampus", "striatum", "thalamus", "midbrain", "cerebellum", "cortex", "brain"],
+    mouse: ["cortex", "hippocampus", "striatum", "thalamus", "midbrain", "cerebellum", "brain"],
+  },
+};
+
+/**
+ * Where a dataset goes on a view: explicit cell-class-resolved structures when
+ * declared, else the drawn regions it names, else the narrowest coarse bucket
+ * that holds it, else "not region-specific" (`none`).
  */
 export function placeOnView(d: RegionDataset, view: BrainView): string[] {
+  const resolved = CELL_CLASS_RESOLVED_REGIONS[d.table_name]?.[view];
+  if (resolved && resolved.length > 0) return [...resolved];
   const regions = REGIONS[view];
   const drawn = regions.filter((r) => r.kind === "drawn" && isSpecific(d, r)).map((r) => r.key);
   if (drawn.length > 0) return drawn;

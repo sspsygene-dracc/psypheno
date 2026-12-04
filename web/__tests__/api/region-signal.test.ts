@@ -71,13 +71,122 @@ function buildFixtureDb(): string {
 
     CREATE TABLE data_tables (
       table_name TEXT PRIMARY KEY,
+      short_label TEXT,
       medium_label TEXT,
+      gene_species TEXT,
+      organism_key TEXT,
+      model_system TEXT,
+      anatomy TEXT,
+      anatomy_closure TEXT,
       link_tables TEXT,
-      display_columns TEXT
+      display_columns TEXT,
+      fdr_column TEXT,
+      pvalue_column TEXT,
+      effect_column TEXT,
+      significant_only TEXT
     );
     INSERT INTO data_tables VALUES
-      ('gandal_2022_bulk_de_per_region', 'Gandal 2022 Bulk', 'gene_symbol:gandal_2022_bulk_de_per_region__gene:target', 'gene_symbol'),
-      ('shi_2026_deseq2', 'Shi 2026 Mouse', 'perturbation:shi_2026_deseq2__perturbation_gene:perturbed,gene:shi_2026_deseq2__gene:target', 'perturbation,gene,cell_type,log2fc,pval_adj');
+      (
+        'gandal_2022_bulk_de_per_region',
+        'Gandal 2022',
+        'Gandal 2022 Bulk',
+        'human',
+        'human',
+        'postmortem',
+        '[{"id":"UBERON:0013540","label":"BA9"},{"id":"UBERON:8440010","label":"BA17"}]',
+        '["UBERON:0001870","UBERON:0002021"]',
+        'gene_symbol:gandal_2022_bulk_de_per_region__gene:target',
+        'gene_symbol',
+        'wholecortex_asd_fdr',
+        'wholecortex_asd_fdr',
+        'wholecortex_asd_logfc',
+        NULL
+      ),
+      (
+        'shi_2026_deseq2',
+        'Shi 2026',
+        'Shi 2026 Mouse',
+        'mouse',
+        'mouse',
+        'in_vivo',
+        '[{"id":"UBERON:0000955","label":"Whole brain"}]',
+        '["UBERON:0000955"]',
+        'perturbation:shi_2026_deseq2__perturbation_gene:perturbed,gene:shi_2026_deseq2__gene:target',
+        'perturbation,gene,cell_type,log2fc,pval_adj',
+        'pval_adj',
+        'pval',
+        'log2fc',
+        '{"context_columns":["cell_type"]}'
+      ),
+      (
+        'psychscreen_asd_deg',
+        'PsychScreen ASD',
+        'PsychScreen ASD PFC',
+        'human',
+        'human',
+        'postmortem',
+        '[{"id":"UBERON:0000451","label":"prefrontal cortex"}]',
+        '["UBERON:0000451","UBERON:0001870"]',
+        'gene:psychscreen_asd_deg__gene:target',
+        'gene,log2foldchange,padj',
+        'padj',
+        'pvalue',
+        'log2foldchange',
+        NULL
+      ),
+      (
+        'hsc_asd_organoid_m5_DE_results',
+        'Gordon 2026 Organoid',
+        'Gordon 2026 Cortical Organoid',
+        'human',
+        'human',
+        'organoid',
+        '[{"id":"UBERON:0000956","label":"cerebral cortex"}]',
+        '["UBERON:0000956"]',
+        'perturbed_gene:hsc_asd_organoid_m5_DE_results__perturbed_gene:perturbed,target_gene:hsc_asd_organoid_m5_DE_results__target_gene:target',
+        'perturbed_gene,target_gene,logfc,adjusted_p_value',
+        'adjusted_p_value',
+        'p_value',
+        'logfc',
+        NULL
+      );
+
+    CREATE TABLE psychscreen_asd_deg (
+      id INTEGER PRIMARY KEY,
+      gene TEXT,
+      log2foldchange REAL,
+      pvalue REAL,
+      padj REAL
+    );
+    INSERT INTO psychscreen_asd_deg VALUES (1, 'SETD1A', -0.31, 0.001, 0.02);
+    CREATE TABLE psychscreen_asd_deg__gene (
+      central_gene_id INTEGER NOT NULL,
+      id INTEGER NOT NULL,
+      PRIMARY KEY (central_gene_id, id)
+    ) WITHOUT ROWID;
+    INSERT INTO psychscreen_asd_deg__gene VALUES (1, 1);
+
+    CREATE TABLE hsc_asd_organoid_m5_DE_results (
+      id INTEGER PRIMARY KEY,
+      perturbed_gene TEXT,
+      target_gene TEXT,
+      logfc REAL,
+      p_value REAL,
+      adjusted_p_value REAL
+    );
+    INSERT INTO hsc_asd_organoid_m5_DE_results VALUES (1, 'SETD1A', 'TARGETA', 0.65, 1e-4, 0.005);
+    CREATE TABLE hsc_asd_organoid_m5_DE_results__perturbed_gene (
+      central_gene_id INTEGER NOT NULL,
+      id INTEGER NOT NULL,
+      PRIMARY KEY (central_gene_id, id)
+    ) WITHOUT ROWID;
+    INSERT INTO hsc_asd_organoid_m5_DE_results__perturbed_gene VALUES (1, 1);
+    CREATE TABLE hsc_asd_organoid_m5_DE_results__target_gene (
+      central_gene_id INTEGER NOT NULL,
+      id INTEGER NOT NULL,
+      PRIMARY KEY (central_gene_id, id)
+    ) WITHOUT ROWID;
+    INSERT INTO hsc_asd_organoid_m5_DE_results__target_gene VALUES (2, 1);
 
     CREATE TABLE gandal_2022_bulk_de_per_region (
       id INTEGER PRIMARY KEY,
@@ -229,5 +338,42 @@ describe("GET /api/region-signal", () => {
     expect(data.pair?.totalHits).toBe(1);
     expect(data.pair?.regions.midbrain?.log2fc).toBeCloseTo(1.2);
     expect(data.pair?.regions.midbrain?.minFdr).toBeCloseTo(1e-4);
+
+    // SSPsyGene-wide studies array includes both Shi 2026 (mouse in vivo midbrain)
+    // and Gordon 2026 cortical organoid (human in vitro cerebral cortex coarse bucket).
+    const shiMid = data.studies.find(
+      (s) => s.tableName === "shi_2026_deseq2" && s.regionKey === "midbrain",
+    );
+    expect(shiMid?.significant).toBe(true);
+    expect(shiMid?.source).toBe("mouse_in_vivo");
+    expect(shiMid?.direction).toBe("up");
+
+    const orgCtx = data.studies.find(
+      (s) =>
+        s.tableName === "hsc_asd_organoid_m5_DE_results" &&
+        s.regionKey === "cortex",
+    );
+    expect(orgCtx?.significant).toBe(true);
+    expect(orgCtx?.source).toBe("human_in_vitro");
+    expect(orgCtx?.direction).toBe("up");
+  });
+
+  it("pools SSPsyGene-wide target-gene effects across multiple postmortem studies per lobe", async () => {
+    process.env.NEXT_PUBLIC_SSPSYGENE_REGIONS = "1";
+    fixturePath = buildFixtureDb();
+    process.env.SSPSYGENE_DATA_DB = fixturePath;
+
+    const { default: handler } = await import("@/pages/api/region-signal");
+    const { req, res, result } = mockReqRes("GET", { target: "SETD1A" });
+    await handler(req, res);
+    expect(result().status).toBe(200);
+
+    const data = result().body as RegionSignalResponse;
+    const frontalStudies = data.studies.filter((s) => s.regionKey === "frontal");
+    expect(frontalStudies.map((s) => s.tableName).sort()).toEqual([
+      "gandal_2022_bulk_de_per_region",
+      "psychscreen_asd_deg",
+    ]);
+    expect(frontalStudies.every((s) => s.significant && s.direction === "down")).toBe(true);
   });
 });

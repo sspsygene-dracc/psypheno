@@ -1,8 +1,22 @@
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
 import { REGIONS_ENABLED } from "@/lib/features";
-import { getDb, tableExists } from "@/lib/db";
+import { columnExists, getDb, tableExists } from "@/lib/db";
 import { fetchGeneSuggestions } from "@/lib/suggestions";
+import {
+  buildBestOfColumnsExpr,
+  buildGeneQuery,
+  parseDisplayColumns,
+  sanitizeIdentifier,
+} from "@/lib/gene-query";
+import {
+  NOT_PERTURBED_TABLES,
+  datasetSource,
+  placeOnView,
+  type RegionDataset,
+  type SourceKey,
+} from "@/lib/brain-regions";
+import type { AnatomyTerm } from "@/lib/dataset-tags";
 import {
   GANDAL_AREAS,
   GANDAL_SC_REGION_TO_LOBE,
@@ -116,6 +130,30 @@ export type CorticalPerturbSummary = {
   nCellTypesSig: number;
 };
 
+/**
+ * One study's contribution in one brain region (or coarse brain bucket) for
+ * the SSPsyGene-wide "Effects across studies" mode — mirroring the Overview
+ * Matrix's "by readout across studies" k/n + direction-agreement summary.
+ */
+export type StudyRegionEffect = {
+  tableName: string;
+  label: string;
+  source: SourceKey;
+  modelSystem: string | null;
+  /** Human drawn region key OR coarse bucket ("cortex" | "forebrain" | "brain"). */
+  regionKey: string;
+  significant: boolean;
+  sigRule: "fdr<0.05" | "p<0.05";
+  nRows: number;
+  nSigRows: number;
+  bestFdr: number | null;
+  bestPval: number | null;
+  bestEffect: number | null;
+  direction: "up" | "down" | "mixed" | null;
+  significantOnly?: boolean;
+  note?: string;
+};
+
 export type RegionSignalResponse = {
   query: string;
   found: boolean;
@@ -137,6 +175,8 @@ export type RegionSignalResponse = {
     humanSymbol: string | null;
     mouseSymbols: string[];
   } | null;
+  /** SSPsyGene-wide per-(study, region) effects across all brain-tagged datasets with stats. */
+  studies: StudyRegionEffect[];
   human: {
     available: boolean;
     inTable: boolean;
@@ -200,6 +240,47 @@ function resolveGene(query: string) {
   };
 }
 
+function parseJsonArray<T>(raw: string | null): T[] {
+  if (!raw) return [];
+  try {
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? (v as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseColList(raw: string | null, db: ReturnType<typeof getDb>, table: string): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed || !/^\w+$/.test(trimmed)) continue;
+    const safe = sanitizeIdentifier(trimmed);
+    if (columnExists(db, table, safe)) out.push(safe);
+  }
+  return out;
+}
+
+function calcDirection(
+  nUp: number,
+  nDown: number,
+): "up" | "down" | "mixed" | null {
+  if (nUp > 0 && nDown > 0) return "mixed";
+  if (nUp > 0) return "up";
+  if (nDown > 0) return "down";
+  return null;
+}
+
+const SHI_HUMAN_DRAWN_REGIONS = [
+  "cortex",
+  "hippocampus",
+  "striatum",
+  "thalamus",
+  "midbrain",
+  "cerebellum",
+] as const;
+
 const TOP_DEGS_PER_CLASS = 8;
 
 export default withApiHandler(
@@ -227,6 +308,7 @@ export default withApiHandler(
       gene: null,
       perturbedGene,
       targetGene,
+      studies: [],
       human: {
         available: false,
         inTable: false,
@@ -608,12 +690,507 @@ export default withApiHandler(
       };
     }
 
+    // ── 6. SSPsyGene-wide per-(study, region) effects across all datasets ─
+    const studies: StudyRegionEffect[] = [];
+    const pCid = perturbedGene?.centralGeneId ?? null;
+    const tCid = (targetGene ?? eitherGene)?.centralGeneId ?? null;
+    const hasDataTables = tableExists(db, "data_tables");
+
+    if (hasDataTables) {
+      const optCol = (c: string) =>
+        columnExists(db, "data_tables", c) ? c : `NULL AS ${c}`;
+      const catalog = db
+        .prepare(
+          `SELECT table_name,
+                  ${optCol("short_label")},
+                  ${optCol("medium_label")},
+                  ${optCol("gene_species")},
+                  ${optCol("organism_key")},
+                  ${optCol("model_system")},
+                  ${optCol("anatomy")},
+                  ${optCol("anatomy_closure")},
+                  ${optCol("link_tables")},
+                  ${optCol("display_columns")},
+                  ${optCol("fdr_column")},
+                  ${optCol("pvalue_column")},
+                  ${optCol("effect_column")},
+                  ${optCol("significant_only")},
+                  ${optCol("not_perturbed_reason")}
+             FROM data_tables
+            ORDER BY table_name`,
+        )
+        .all() as Array<{
+        table_name: string;
+        short_label: string | null;
+        medium_label: string | null;
+        gene_species: string | null;
+        organism_key: string | null;
+        model_system: string | null;
+        anatomy: string | null;
+        anatomy_closure: string | null;
+        link_tables: string | null;
+        display_columns: string | null;
+        fdr_column: string | null;
+        pvalue_column: string | null;
+        effect_column: string | null;
+        significant_only: string | null;
+        not_perturbed_reason: string | null;
+      }>;
+
+      const labelOf = (r: (typeof catalog)[number]) =>
+        r.medium_label || r.short_label || r.table_name;
+
+      for (const r of catalog) {
+        if (!tableExists(db, r.table_name)) continue;
+        const anatomy = parseJsonArray<AnatomyTerm>(r.anatomy);
+        if (anatomy.length === 0) continue;
+        const anatomyClosure = parseJsonArray<string>(r.anatomy_closure);
+        const orgKeys = (r.organism_key ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const ds: RegionDataset = {
+          table_name: r.table_name,
+          gene_species: r.gene_species ?? "human",
+          organism_key: orgKeys.length > 0 ? orgKeys : null,
+          model_system: r.model_system,
+          anatomy,
+          anatomy_closure: anatomyClosure,
+        };
+        const source = datasetSource(ds);
+        if (!source) continue;
+
+        const placedRegions = placeOnView(ds, "human").filter((k) => k !== "none");
+        if (placedRegions.length === 0) continue;
+
+        const notPert =
+          r.not_perturbed_reason ?? NOT_PERTURBED_TABLES[r.table_name];
+        if (pCid !== null && notPert) continue;
+
+        const studyLabel = labelOf(r);
+
+        // (a) Gandal 2022 bulk per-Brodmann-area: exact per-lobe stats
+        if (r.table_name === "gandal_2022_bulk_de_per_region") {
+          if (pCid !== null || !humanInTable) continue;
+          const byLobe = new Map<string, GandalAreaStat[]>();
+          for (const aDef of GANDAL_AREAS) {
+            const st = areas.find((x) => x.key === aDef.key);
+            if (!st) continue;
+            const list = byLobe.get(aDef.lobeKey) ?? [];
+            list.push(st);
+            byLobe.set(aDef.lobeKey, list);
+          }
+          for (const [lobeKey, lobeStats] of byLobe.entries()) {
+            let nSig = 0;
+            let bestFdr: number | null = null;
+            let bestEff: number | null = null;
+            let nUp = 0;
+            let nDown = 0;
+            for (const st of lobeStats) {
+              const f = st.asd.fdr;
+              const l = st.asd.log2fc;
+              if (f !== null && f < 0.05) {
+                nSig += 1;
+                if (l !== null && l > 0) nUp += 1;
+                else if (l !== null && l < 0) nDown += 1;
+              }
+              if (f !== null && (bestFdr === null || f < bestFdr)) {
+                bestFdr = f;
+                bestEff = l;
+              } else if (bestFdr === null && l !== null && (bestEff === null || Math.abs(l) > Math.abs(bestEff))) {
+                bestEff = l;
+              }
+            }
+            studies.push({
+              tableName: r.table_name,
+              label: studyLabel,
+              source,
+              modelSystem: r.model_system,
+              regionKey: lobeKey,
+              significant: nSig > 0,
+              sigRule: "fdr<0.05",
+              nRows: lobeStats.length,
+              nSigRows: nSig,
+              bestFdr,
+              bestPval: null,
+              bestEffect: bestEff,
+              direction: calcDirection(nUp, nDown),
+              note: `${nSig}/${lobeStats.length} Brodmann areas at FDR < 0.05 (ASD vs ctrl)`,
+            });
+          }
+          continue;
+        }
+
+        // (b) Gandal 2022 single-cell DE: exact per-lobe stats from `region` column
+        if (r.table_name === "gandal_2022_singlecell_de") {
+          if (pCid !== null || scHits.length === 0) continue;
+          const byLobe = new Map<string, GandalSingleCellHit[]>();
+          for (const h of scHits) {
+            const list = byLobe.get(h.lobeKey) ?? [];
+            list.push(h);
+            byLobe.set(h.lobeKey, list);
+          }
+          for (const [lobeKey, hits] of byLobe.entries()) {
+            let nSig = 0;
+            let bestFdr: number | null = null;
+            let bestPval: number | null = null;
+            let bestEff: number | null = null;
+            let nUp = 0;
+            let nDown = 0;
+            for (const h of hits) {
+              const sig = h.fdr !== null && h.fdr < 0.05;
+              if (sig) {
+                nSig += 1;
+                if (h.log2fc !== null && h.log2fc > 0) nUp += 1;
+                else if (h.log2fc !== null && h.log2fc < 0) nDown += 1;
+              }
+              if (h.fdr !== null && (bestFdr === null || h.fdr < bestFdr)) {
+                bestFdr = h.fdr;
+                bestEff = h.log2fc;
+              }
+              if (h.pvalue !== null && (bestPval === null || h.pvalue < bestPval)) {
+                bestPval = h.pvalue;
+              }
+            }
+            studies.push({
+              tableName: r.table_name,
+              label: studyLabel,
+              source,
+              modelSystem: r.model_system,
+              regionKey: lobeKey,
+              significant: nSig > 0,
+              sigRule: "fdr<0.05",
+              nRows: hits.length,
+              nSigRows: nSig,
+              bestFdr,
+              bestPval,
+              bestEffect: bestEff,
+              direction: calcDirection(nUp, nDown),
+              significantOnly: true,
+              note: `${hits.length} snRNA-seq cell-type hit${hits.length === 1 ? "" : "s"} (pre-filtered FDR < 0.01)`,
+            });
+          }
+          continue;
+        }
+
+        // (c) Shi 2026 whole-brain mouse Perturb-seq: cell-class-resolved anatomy
+        if (r.table_name === "shi_2026_deseq2") {
+          if (pCid !== null && tCid !== null && pair) {
+            // Pair query across Shi 2026 cell classes
+            for (const [regKey, pr] of Object.entries(pair.regions)) {
+              if (regKey === "olfactory_bulb") continue;
+              let nSig = 0;
+              let nUp = 0;
+              let nDown = 0;
+              let bestPval: number | null = null;
+              for (const c of pr.classes) {
+                if (c.fdr !== null && c.fdr < 0.05) {
+                  nSig += 1;
+                  if (c.log2fc !== null && c.log2fc > 0) nUp += 1;
+                  else if (c.log2fc !== null && c.log2fc < 0) nDown += 1;
+                }
+                if (c.pval !== null && (bestPval === null || c.pval < bestPval)) {
+                  bestPval = c.pval;
+                }
+              }
+              studies.push({
+                tableName: r.table_name,
+                label: studyLabel,
+                source,
+                modelSystem: r.model_system,
+                regionKey: regKey,
+                significant: nSig > 0,
+                sigRule: "fdr<0.05",
+                nRows: pr.classes.length,
+                nSigRows: nSig,
+                bestFdr: pr.minFdr,
+                bestPval,
+                bestEffect: pr.log2fc,
+                direction: calcDirection(nUp, nDown),
+                significantOnly: true,
+                note: `${pr.classes.length} cell class${pr.classes.length === 1 ? "" : "es"} (mouse in vivo, homologous anatomy)`,
+              });
+            }
+            if (pair.multiRegionClasses.length > 0) {
+              let nSig = 0;
+              let nUp = 0;
+              let nDown = 0;
+              let bestFdr: number | null = null;
+              let bestEff: number | null = null;
+              for (const c of pair.multiRegionClasses) {
+                if (c.fdr !== null && c.fdr < 0.05) {
+                  nSig += 1;
+                  if (c.log2fc !== null && c.log2fc > 0) nUp += 1;
+                  else if (c.log2fc !== null && c.log2fc < 0) nDown += 1;
+                }
+                if (c.fdr !== null && (bestFdr === null || c.fdr < bestFdr)) {
+                  bestFdr = c.fdr;
+                  bestEff = c.log2fc;
+                }
+              }
+              studies.push({
+                tableName: r.table_name,
+                label: studyLabel,
+                source,
+                modelSystem: r.model_system,
+                regionKey: "brain",
+                significant: nSig > 0,
+                sigRule: "fdr<0.05",
+                nRows: pair.multiRegionClasses.length,
+                nSigRows: nSig,
+                bestFdr,
+                bestPval: null,
+                bestEffect: bestEff,
+                direction: calcDirection(nUp, nDown),
+                significantOnly: true,
+                note: `${pair.multiRegionClasses.length} multi-region / pan-brain cell class${pair.multiRegionClasses.length === 1 ? "" : "es"}`,
+              });
+            }
+          } else if (pCid !== null && tCid === null && inShi) {
+            // Perturbed-only query: emit all 6 unambiguous Shi structures (hits + 0-hit tested)
+            for (const regKey of SHI_HUMAN_DRAWN_REGIONS) {
+              const regSig = mouseRegions[regKey];
+              if (regSig && regSig.nDegs > 0) {
+                studies.push({
+                  tableName: r.table_name,
+                  label: studyLabel,
+                  source,
+                  modelSystem: r.model_system,
+                  regionKey: regKey,
+                  significant: true,
+                  sigRule: "fdr<0.05",
+                  nRows: regSig.nDegs,
+                  nSigRows: regSig.nDegs,
+                  bestFdr: regSig.minFdr,
+                  bestPval: null,
+                  bestEffect: regSig.maxAbsLog2fc,
+                  direction: null,
+                  significantOnly: true,
+                  note: `${regSig.nDegs.toLocaleString()} DEGs across ${regSig.nClassesWithHits} cell class${regSig.nClassesWithHits === 1 ? "" : "es"} (mouse in vivo)`,
+                });
+              } else {
+                studies.push({
+                  tableName: r.table_name,
+                  label: studyLabel,
+                  source,
+                  modelSystem: r.model_system,
+                  regionKey: regKey,
+                  significant: false,
+                  sigRule: "fdr<0.05",
+                  nRows: 0,
+                  nSigRows: 0,
+                  bestFdr: null,
+                  bestPval: null,
+                  bestEffect: null,
+                  direction: null,
+                  significantOnly: true,
+                  note: "Assayed in Shi 2026 whole-brain Perturb-seq; 0 DEGs at FDR < 0.05",
+                });
+              }
+            }
+            if (multiRegionClasses.length > 0) {
+              const totalMultiDegs = multiRegionClasses.reduce((acc, c) => acc + c.nDegs, 0);
+              let minFdr: number | null = null;
+              for (const c of multiRegionClasses) {
+                if (c.minFdr !== null && (minFdr === null || c.minFdr < minFdr)) minFdr = c.minFdr;
+              }
+              studies.push({
+                tableName: r.table_name,
+                label: studyLabel,
+                source,
+                modelSystem: r.model_system,
+                regionKey: "brain",
+                significant: totalMultiDegs > 0,
+                sigRule: "fdr<0.05",
+                nRows: totalMultiDegs,
+                nSigRows: totalMultiDegs,
+                bestFdr: minFdr,
+                bestPval: null,
+                bestEffect: null,
+                direction: null,
+                significantOnly: true,
+                note: `${totalMultiDegs.toLocaleString()} DEGs in ${multiRegionClasses.length} multi-region / pan-brain cell classes`,
+              });
+            }
+          } else if (pCid === null && tCid !== null && tableExists(db, "shi_2026_deseq2__gene")) {
+            // Target-only query in Shi 2026: aggregate across perturbations per brain structure
+            const tRows = db
+              .prepare(
+                `SELECT b.cell_type,
+                        COUNT(*) AS n_rows,
+                        SUM(CASE WHEN b.pval_adj < 0.05 THEN 1 ELSE 0 END) AS n_sig,
+                        SUM(CASE WHEN b.pval_adj < 0.05 AND b.log2fc > 0 THEN 1 ELSE 0 END) AS n_up,
+                        SUM(CASE WHEN b.pval_adj < 0.05 AND b.log2fc < 0 THEN 1 ELSE 0 END) AS n_down,
+                        MIN(b.pval_adj) AS min_fdr,
+                        MIN(b.pval) AS min_pval
+                   FROM shi_2026_deseq2 b
+                   JOIN shi_2026_deseq2__gene l ON l.id = b.id
+                  WHERE l.central_gene_id = ?
+                  GROUP BY b.cell_type`,
+              )
+              .all(tCid) as Array<{
+              cell_type: string;
+              n_rows: number;
+              n_sig: number;
+              n_up: number;
+              n_down: number;
+              min_fdr: unknown;
+              min_pval: unknown;
+            }>;
+            const byReg = new Map<
+              string,
+              { nRows: number; nSig: number; nUp: number; nDown: number; minFdr: number | null; minPval: number | null }
+            >();
+            for (const tr of tRows) {
+              const meta = SHI_CLASS_MAP.get(tr.cell_type);
+              const rk =
+                meta && meta.placement === "region"
+                  ? meta.regionKey === "olfactory_bulb"
+                    ? "brain"
+                    : meta.regionKey
+                  : "brain";
+              const cur = byReg.get(rk) ?? {
+                nRows: 0,
+                nSig: 0,
+                nUp: 0,
+                nDown: 0,
+                minFdr: null,
+                minPval: null,
+              };
+              cur.nRows += tr.n_rows;
+              cur.nSig += tr.n_sig ?? 0;
+              cur.nUp += tr.n_up ?? 0;
+              cur.nDown += tr.n_down ?? 0;
+              const f = num(tr.min_fdr);
+              const p = num(tr.min_pval);
+              if (f !== null && (cur.minFdr === null || f < cur.minFdr)) cur.minFdr = f;
+              if (p !== null && (cur.minPval === null || p < cur.minPval)) cur.minPval = p;
+              byReg.set(rk, cur);
+            }
+            for (const [rk, agg] of byReg.entries()) {
+              studies.push({
+                tableName: r.table_name,
+                label: studyLabel,
+                source,
+                modelSystem: r.model_system,
+                regionKey: rk,
+                significant: agg.nSig > 0,
+                sigRule: "fdr<0.05",
+                nRows: agg.nRows,
+                nSigRows: agg.nSig,
+                bestFdr: agg.minFdr,
+                bestPval: agg.minPval,
+                bestEffect: null,
+                direction: calcDirection(agg.nUp, agg.nDown),
+                significantOnly: true,
+                note: `Target DEG in ${agg.nSig.toLocaleString()} perturbation–class hit${agg.nSig === 1 ? "" : "s"} (mouse in vivo)`,
+              });
+            }
+          }
+          continue;
+        }
+
+        // (d) All other brain-tagged SSPsyGene datasets (automatic via data_tables metadata!)
+        const fdrCols = parseColList(r.fdr_column, db, r.table_name);
+        const pvalCols = parseColList(r.pvalue_column, db, r.table_name);
+        const effCols = parseColList(r.effect_column, db, r.table_name);
+        if (fdrCols.length === 0 && pvalCols.length === 0) continue;
+
+        const displayCols = parseDisplayColumns(r.display_columns ?? "");
+        const baseTable = sanitizeIdentifier(r.table_name);
+        const built = buildGeneQuery({
+          baseTable,
+          displayCols: displayCols.length > 0 ? displayCols : ["id"],
+          linkTablesRaw: r.link_tables ?? "",
+          perturbedCentralGeneId: pCid,
+          targetCentralGeneId: tCid,
+        });
+        if (!built) continue;
+
+        const useFdr = fdrCols.length > 0;
+        const statExpr = useFdr
+          ? buildBestOfColumnsExpr(fdrCols, "b")
+          : buildBestOfColumnsExpr(pvalCols, "b");
+        const fdrExpr = useFdr ? statExpr : "NULL";
+        const pvalExpr =
+          pvalCols.length > 0 ? buildBestOfColumnsExpr(pvalCols, "b") : "NULL";
+        const effExpr = effCols.length > 0 ? `b.${effCols[0]}` : "NULL";
+        const sigCond = `(${statExpr}) IS NOT NULL AND (${statExpr}) < 0.05`;
+
+        try {
+          const agg = db
+            .prepare(
+              `SELECT COUNT(*) AS n_rows,
+                      SUM(CASE WHEN ${sigCond} THEN 1 ELSE 0 END) AS n_sig,
+                      MIN(${fdrExpr}) AS best_fdr,
+                      MIN(${pvalExpr}) AS best_pval,
+                      SUM(CASE WHEN ${sigCond} AND ${effExpr} > 0 THEN 1 ELSE 0 END) AS n_up,
+                      SUM(CASE WHEN ${sigCond} AND ${effExpr} < 0 THEN 1 ELSE 0 END) AS n_down
+                 ${built.fromAndWhere}`,
+            )
+            .get(...built.params) as
+            | {
+                n_rows: number;
+                n_sig: number | null;
+                best_fdr: unknown;
+                best_pval: unknown;
+                n_up: number | null;
+                n_down: number | null;
+              }
+            | undefined;
+
+          if (!agg || agg.n_rows === 0) continue;
+
+          let bestEffect: number | null = null;
+          if (effCols.length > 0) {
+            const topRow = db
+              .prepare(
+                `SELECT ${effExpr} AS eff
+                   ${built.fromAndWhere}
+                  ORDER BY (${statExpr}) ASC NULLS LAST
+                  LIMIT 1`,
+              )
+              .get(...built.params) as { eff: unknown } | undefined;
+            bestEffect = num(topRow?.eff);
+          }
+
+          const nSig = agg.n_sig ?? 0;
+          const isPertOnly = pCid !== null && tCid === null;
+          const dir = isPertOnly
+            ? null
+            : calcDirection(agg.n_up ?? 0, agg.n_down ?? 0);
+
+          for (const regKey of placedRegions) {
+            studies.push({
+              tableName: r.table_name,
+              label: studyLabel,
+              source,
+              modelSystem: r.model_system,
+              regionKey: regKey,
+              significant: nSig > 0,
+              sigRule: useFdr ? "fdr<0.05" : "p<0.05",
+              nRows: agg.n_rows,
+              nSigRows: nSig,
+              bestFdr: num(agg.best_fdr),
+              bestPval: num(agg.best_pval),
+              bestEffect,
+              direction: dir,
+              significantOnly: Boolean(r.significant_only),
+            });
+          }
+        } catch {
+          // Skip any table with incompatible schema in partial/test DBs.
+        }
+      }
+    }
+
     return {
       query: queryLabel,
       found: true,
       gene: primaryGene,
       perturbedGene,
       targetGene,
+      studies,
       human: {
         available: hasGandalBulk,
         inTable: humanInTable,

@@ -11,10 +11,13 @@ import {
   GANDAL_AREAS,
   SHI_CELL_CLASSES,
   SHI_CLASS_MAP,
+  SIGNAL_EXAMPLE_QUERIES,
   UNASSAYED_FILL,
   ZERO_SIGNAL_FILL,
   degCountPaint,
+  directionAgreementPaint,
   divergingLogFcPaint,
+  fracSigPaint,
   type StructureNode,
 } from "@/lib/regions/signal-defs";
 
@@ -153,6 +156,31 @@ describe("Signal colour helpers", () => {
     const low = degCountPaint(1).fill.match(/\d+/g)!.map(Number);
     const high = degCountPaint(200).fill.match(/\d+/g)!.map(Number);
     expect(low[0] + low[1] + low[2]).toBeGreaterThan(high[0] + high[1] + high[2]);
+  });
+
+  it("paints k/n significance share and direction agreement consistently", () => {
+    expect(fracSigPaint(0, 0).fill).toBe(UNASSAYED_FILL);
+    expect(fracSigPaint(0, 3).fill).toBe(ZERO_SIGNAL_FILL);
+    const lowFrac = fracSigPaint(1, 4).fill.match(/\d+/g)!.map(Number);
+    const fullFrac = fracSigPaint(4, 4).fill.match(/\d+/g)!.map(Number);
+    expect(lowFrac[0] + lowFrac[1] + lowFrac[2]).toBeGreaterThan(
+      fullFrac[0] + fullFrac[1] + fullFrac[2],
+    );
+
+    expect(directionAgreementPaint(null).fill).toBe(UNASSAYED_FILL);
+    const allDown = directionAgreementPaint(-1).fill.match(/\d+/g)!.map(Number);
+    const allUp = directionAgreementPaint(1).fill.match(/\d+/g)!.map(Number);
+    expect(allDown[2]).toBeGreaterThan(allDown[0]);
+    expect(allUp[0]).toBeGreaterThan(allUp[2]);
+  });
+
+  it("formats Try example queries as explicit perturbed -> target pairs", () => {
+    expect(SIGNAL_EXAMPLE_QUERIES.length).toBeGreaterThanOrEqual(4);
+    for (const ex of SIGNAL_EXAMPLE_QUERIES) {
+      expect(ex.label).toContain("→");
+      expect(ex.perturbed).toBeTruthy();
+      expect(ex.target).toBeTruthy();
+    }
   });
 });
 

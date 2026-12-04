@@ -68,7 +68,7 @@ describe("BrainDrawing", () => {
     });
     expect(regionBtn).toHaveAttribute("aria-pressed", "true");
     expect(regionBtn).toHaveAttribute("tabindex", "0");
-    expect(document.querySelector('[data-ring="selected"]')).toBeInTheDocument();
+    expect(regionBtn.style.opacity).toBe("1");
     expect(document.querySelector("text[data-label-for='frontal']")?.textContent).toBe(
       "Frontal (4)",
     );

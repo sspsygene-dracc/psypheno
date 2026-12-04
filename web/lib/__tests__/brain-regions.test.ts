@@ -361,6 +361,24 @@ describe("mapping datasets onto a view", () => {
     expect(placeOnView(cb, "mouse")).toEqual(["cerebellum"]);
   });
 
+  it("places shi_2026_deseq2 onto its 5 unambiguous subcortical/cerebellar structures plus cortex & brain", () => {
+    const shi = ds([BRAIN], { ...mouseVivo, table_name: "shi_2026_deseq2" });
+    expect(placeOnView(shi, "human")).toEqual([
+      "hippocampus",
+      "striatum",
+      "thalamus",
+      "midbrain",
+      "cerebellum",
+      "cortex",
+      "brain",
+    ]);
+    const t = regionTallies([shi], "human");
+    expect(t.get("thalamus")!.specific.map((d) => d.table_name)).toEqual(["shi_2026_deseq2"]);
+    expect(t.get("thalamus")!.broader).toEqual([]);
+    expect(t.get("frontal")!.specific).toEqual([]);
+    expect(t.get("frontal")!.broader.map((d) => d.table_name)).toEqual(["shi_2026_deseq2"]);
+  });
+
   it("splits tissue from in vitro for the colour and the dashed ring", () => {
     const tissue = ds([CORTEX], mouseVivo);
     const organoid = ds([CORTEX], { model_system: "organoid" });
@@ -383,11 +401,11 @@ describe("source toggle", () => {
 
   it("assigns each tagged dataset one source and leaves untagged ones off the page", () => {
     expect(all.map(datasetSource)).toEqual([
-      "human_tissue",
+      "human_postmortem",
       "mouse_in_vivo",
       "zebrafish_in_vivo", // organism_key wins over the human gene symbols
-      "in_vitro",
-      "in_vitro", // in vitro whatever the species
+      "human_in_vitro",
+      "mouse_in_vitro",
       null,
       null,
     ]);
@@ -401,7 +419,11 @@ describe("source toggle", () => {
       "org",
       "mpc",
     ]);
+    expect(filterBySources(all, parseSources("human_in_vitro")).map((d) => d.table_name)).toEqual(["org"]);
     expect(filterBySources(all, parseSources("in_vitro")).map((d) => d.table_name)).toEqual(["org", "mpc"]);
+    expect(
+      filterBySources(all, parseSources("human_postmortem,zebrafish_in_vivo")).map((d) => d.table_name),
+    ).toEqual(["pm", "fish"]);
     expect(
       filterBySources(all, parseSources("human_tissue,zebrafish_in_vivo")).map((d) => d.table_name),
     ).toEqual(["pm", "fish"]);
@@ -410,10 +432,14 @@ describe("source toggle", () => {
   it("round-trips ?sources= and treats junk / empty as all", () => {
     expect([...parseSources("")]).toEqual([...ALL_SOURCES]);
     expect([...parseSources("bogus")]).toEqual([...ALL_SOURCES]);
-    expect([...parseSources("in_vitro,bogus")]).toEqual(["in_vitro"]);
+    expect([...parseSources("human_in_vitro,bogus")]).toEqual(["human_in_vitro"]);
     expect(sourcesParam(new Set(ALL_SOURCES))).toBeNull();
-    expect(sourcesParam(new Set(["in_vitro", "human_tissue"] as const))).toBe("human_tissue,in_vitro");
-    expect(sourcesParam(parseSources("mouse_in_vivo,in_vitro"))).toBe("mouse_in_vivo,in_vitro");
+    expect(sourcesParam(new Set(["human_in_vitro", "human_postmortem"] as const))).toBe(
+      "human_postmortem,human_in_vitro",
+    );
+    expect(sourcesParam(parseSources("mouse_in_vivo,human_in_vitro"))).toBe(
+      "human_in_vitro,mouse_in_vivo",
+    );
   });
 });
 

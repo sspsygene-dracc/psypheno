@@ -9,6 +9,8 @@ import {
   STUDY_KIND_DESCRIPTIONS,
   STUDY_KIND_LABELS,
   datasetSource,
+  isInVitro,
+  isInVitroSource,
   olsUrl,
   studyKind,
   type StudyKind,
@@ -165,7 +167,7 @@ function DatasetRow({
     allTerms.length > MAX_TERMS
       ? [...allTerms.slice(0, MAX_TERMS), `+${allTerms.length - MAX_TERMS} more`]
       : allTerms;
-  const inVitro = datasetSource(d) === "in_vitro";
+  const inVitro = isInVitro(d);
   return (
     <li
       data-table={d.table_name}
@@ -184,6 +186,9 @@ function DatasetRow({
           <span title={`Tagged anatomy${inVitro ? " (intended identity)" : ""}: ${allTerms.join(", ")}`}>
             {terms.join(", ")}
           </span>
+        )}
+        {d.table_name === "shi_2026_deseq2" && (
+          <span> (resolved via cell-class anatomy)</span>
         )}
         {stage && <span>{terms.length > 0 ? " · " : ""}{stage}</span>}
         <span>
@@ -230,7 +235,7 @@ export function DatasetGroups({
         const inSource = datasets.filter((d) => datasetSource(d) === src.key);
         if (inSource.length === 0) return null;
         const assays = Array.from(new Set(inSource.map(assayLabel))).sort();
-        const inVitro = src.key === "in_vitro";
+        const inVitro = isInVitroSource(src.key);
         return (
           <div
             key={src.key}
@@ -287,7 +292,7 @@ function GeneBlock({ t, d }: { t: RegionGenesTable; d: Dataset | undefined }) {
     <div data-gene-block={t.sourceTable} style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 13, fontWeight: 600 }}>
         {d ? datasetTitle(d) : t.sourceTable}
-        {d && datasetSource(d) === "in_vitro" && (
+        {d && isInVitro(d) && (
           <>
             {" "}
             <InVitroChip />

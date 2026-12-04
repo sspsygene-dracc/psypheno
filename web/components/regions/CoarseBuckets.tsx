@@ -7,17 +7,22 @@ import {
 } from "@/components/regions/RegionPanel";
 import {
   IN_VITRO_STROKE,
-  datasetSource,
+  isInVitro,
   regionFill,
   splitInVitro,
   type BrainView,
   type RegionDef,
 } from "@/lib/brain-regions";
 import { datasetHref } from "@/lib/dataset-format";
-import { BOX, REGION_RING } from "@/lib/palette";
 import styles from "./regions.module.css";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export type CoarseBucketPaint = {
+  fill: string;
+  border?: string;
+  subtitle: string;
+};
 
 /**
  * The coarse buckets: datasets tagged above the drawn level. Each shows the
@@ -30,6 +35,9 @@ export function CoarseBuckets({
   selectedKey,
   onHover,
   onSelect,
+  heading,
+  note,
+  paintBucket,
 }: {
   view: BrainView;
   buckets: readonly RegionDef[];
@@ -37,23 +45,38 @@ export function CoarseBuckets({
   selectedKey: string | null;
   onHover: (key: string | null) => void;
   onSelect: (key: string) => void;
+  heading?: string;
+  note?: string;
+  paintBucket?: (key: string) => CoarseBucketPaint;
 }) {
   return (
     <section aria-label="Broader than one region" className={styles.coarseSection}>
       <h2 className={styles.sectionHeading}>
-        {view === "human" ? "No lobe given" : "No subregion given"}
+        {heading ?? (view === "human" ? "Broader brain regions (no lobe given)" : "No subregion given")}
       </h2>
       <p className={styles.sectionNote}>
-        {view === "human"
-          ? "These datasets are tagged with the whole cortex, forebrain or brain, not a lobe, so they are not counted in any lobe. Hover to outline what they span."
-          : "These datasets are tagged with the whole forebrain or brain, not a structure on the drawing, so they are not counted in any region. Hover to outline what they span."}
+        {note ??
+          (view === "human"
+            ? "Datasets tagged with the whole cortex, forebrain, or whole brain (including in-vitro organoids and iPSC neurons) sit here rather than inflating individual lobes. Hover to outline what they span."
+            : "These datasets are tagged with the whole forebrain or brain, not a structure on the drawing, so they are not counted in any region. Hover to outline what they span.")}
       </p>
       <div className={styles.coarseGrid}>
         {buckets.map((b) => {
           const items = tallies.get(b.key)?.specific ?? [];
           const { tissue, inVitro } = splitInVitro(items);
           const selected = selectedKey === b.key;
-          const fill = regionFill(tissue.length, inVitro.length);
+          const custom = paintBucket?.(b.key);
+          const fill = custom?.fill ?? regionFill(tissue.length, inVitro.length);
+          const swatchBorder = custom
+            ? custom.border
+            : inVitro.length
+              ? `2px dashed ${IN_VITRO_STROKE}`
+              : undefined;
+          const subtitle =
+            custom?.subtitle ??
+            `${plural(tissue.length, "tissue dataset")}${
+              inVitro.length > 0 ? ` · ${inVitro.length} in vitro` : ""
+            }`;
           return (
             <button
               key={b.key}
@@ -70,9 +93,8 @@ export function CoarseBuckets({
               style={
                 selected
                   ? {
-                      // Amber, like the outline it draws on the regions it spans.
-                      background: BOX.warning.background,
-                      border: `2px solid ${REGION_RING.cover}`,
+                      background: "#f3f4f6",
+                      border: "2px solid #111827",
                       padding: "6px 9px",
                     }
                   : undefined
@@ -83,17 +105,12 @@ export function CoarseBuckets({
                 className={styles.coarseSwatch}
                 style={{
                   background: fill,
-                  border: inVitro.length
-                    ? `2px dashed ${IN_VITRO_STROKE}`
-                    : undefined,
+                  border: swatchBorder,
                 }}
               />
               <span>
                 <span className={styles.coarseTitle}>{b.label}</span>
-                <span className={styles.coarseCount}>
-                  {plural(tissue.length, "tissue dataset")}
-                  {inVitro.length > 0 && ` · ${inVitro.length} in vitro`}
-                </span>
+                <span className={styles.coarseCount}>{subtitle}</span>
               </span>
             </button>
           );
@@ -153,7 +170,7 @@ export function NotRegionSpecific({
               <span className={styles.notSpecificTerms}>
                 ({(d.anatomy ?? []).map((t) => t.label).join(", ")})
               </span>
-              {datasetSource(d) === "in_vitro" && (
+              {isInVitro(d) && (
                 <>
                   {" "}
                   <InVitroChip />

@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { RegionDrawing } from "@/lib/region-drawings";
 import { IN_VITRO_STROKE } from "@/lib/brain-regions";
-import { ERROR_TEXT, IN_VITRO, REGION_RING, SIGNIFICANT_ROW } from "@/lib/palette";
+import { ERROR_TEXT, IN_VITRO, SIGNIFICANT_ROW } from "@/lib/palette";
 
 export type RegionPaint = {
   fill: string;
@@ -43,15 +43,24 @@ export type ParcelRing = { dkt: string; style: RingStyle };
 
 const RING_CSS: Record<
   RingStyle,
-  { stroke: string; width: string; dash: string | null; halo?: string }
+  {
+    /** Optional crisp outer stroke used ONLY for parcel/in-vitro/merged surface outlines (never per-sub-nucleus). */
+    stroke: string;
+    width: string;
+    dash: string | null;
+    halo?: string;
+    /** When true, highlights via spotlight (dims unselected regions) with zero color wash or sub-nucleus lines. */
+    spotlightOnly?: boolean;
+  }
 > = {
-  // Bright, so it shows on the darkest and the palest fills alike.
-  selected: { stroke: REGION_RING.selected, width: "4", dash: null },
-  cover: { stroke: REGION_RING.cover, width: "3.5", dash: "9 5" },
-  // White halo underneath, so dashes / significance green read on dark fills too.
-  invitro: { stroke: IN_VITRO_STROKE, width: "3", dash: IN_VITRO.dash, halo: "5" },
-  significant: { stroke: SIGNIFICANT_ROW.accent, width: "2.8", dash: null, halo: "4.8" },
-  hover: { stroke: "#111827", width: "2.6", dash: null, halo: "4.4" },
+  // Pure spotlight for selected regions & broader-region buckets: dims unselected
+  // regions instead of tinting fills (which muddies blue+amber into grey) or
+  // stroking dozens of tiny Allen sub-nuclei.
+  selected: { stroke: "#111827", width: "1.6", dash: null, spotlightOnly: true },
+  cover: { stroke: "#111827", width: "1.5", dash: "5 3", spotlightOnly: true },
+  invitro: { stroke: IN_VITRO_STROKE, width: "1.8", dash: IN_VITRO.dash, halo: "3" },
+  significant: { stroke: SIGNIFICANT_ROW.accent, width: "1.5", dash: null, halo: "2.4" },
+  hover: { stroke: "#111827", width: "1.4", dash: null },
 };
 
 // Drawings are static assets; fetch each once per page load.
@@ -90,6 +99,7 @@ export default function BrainDrawing({
   parcelRings = EMPTY_PARCEL_RINGS,
   selectedKey,
   showLabels = true,
+  fitBox = false,
   onHover,
   onHoverSub,
   onSelect,
@@ -105,6 +115,8 @@ export default function BrainDrawing({
   selectedKey: string | null;
   /** Whether to show <text data-label-for> overlays (default true). */
   showLabels?: boolean;
+  /** When true, fill the parent box proportionally (used for uniform coronal grid cards). */
+  fitBox?: boolean;
   onHover?: (key: string | null, pos?: { clientX: number; clientY: number }) => void;
   /** Detailed hover callback including sub-structure attributes (data-dkt / data-allen-acronym). */
   onHoverSub?: (info: BrainHoverInfo | null) => void;
@@ -156,17 +168,32 @@ export default function BrainDrawing({
     root.setAttribute("role", "group");
     root.setAttribute("aria-label", `${drawing.title} (schematic)`);
     root.style.width = "100%";
-    root.style.height = "auto";
+    root.style.height = fitBox ? "100%" : "auto";
     root.style.display = "block";
 
     const regions = Array.from(root.querySelectorAll<SVGGraphicsElement>("[data-region]"));
     const strokeFill = root.getAttribute("data-region-stroke") === "fill";
+    // Spotlight: when a drawn region or broader bucket is active, dim unselected
+    // regions softly so the active region(s) stand out with their true data color
+    // and zero muddy tint washes or per-sub-nucleus outline clutter.
+    const focusKeys = new Set<string>();
+    const hoverKeys = new Set<string>();
+    for (const r of rings) {
+      if (r.style === "selected" || r.style === "cover") focusKeys.add(r.key);
+      if (r.style === "hover") hoverKeys.add(r.key);
+    }
+    const hasFocus = focusKeys.size > 0;
+
     for (const el of regions) {
       const key = el.getAttribute("data-region")!;
       const dkt = el.getAttribute("data-dkt");
       const parcelPaint = dkt && paintParcel ? paintParcel(dkt, key) : null;
       const p = parcelPaint ?? paint(key);
       el.style.fill = p.fill;
+      const isFocused = !hasFocus || focusKeys.has(key);
+      const isHovered = hoverKeys.has(key);
+      el.style.opacity = isFocused ? "1" : isHovered ? "0.65" : "0.22";
+      el.style.filter = isHovered && isFocused ? "brightness(0.92)" : "";
       // data-region-stroke="fill": the file draws a region as many pieces and
       // ships its own merged outlines, so hide the internal piece boundaries.
       el.style.stroke = strokeFill ? p.fill : parcelPaint ? "#9ca3af" : "#ffffff";
@@ -181,65 +208,57 @@ export default function BrainDrawing({
       el.setAttribute("aria-pressed", String(selectedKey === key));
     }
 
-    // Rings: copies of the region elements drawn on top, so a neighbour
-    // painted later never covers them. Draw order: invitro < significant < cover < hover < selected.
+    // Overlays: crisp strokes ONLY for explicit merged surface outlines (`data-outline`),
+    // parcel rings, or in-vitro rings — never stroking dozens of individual sub-nuclei.
     root.querySelectorAll(`[${OVERLAY}]`).forEach((n) => n.remove());
     const overlay = document.createElementNS("http://www.w3.org/2000/svg", "g");
     overlay.setAttribute(OVERLAY, "");
     overlay.setAttribute("pointer-events", "none");
-    // Insert the overlay first, so ring positions can be measured relative
-    // to it (below).
     const firstLabel = root.querySelector("text[data-label-for]");
     root.insertBefore(overlay, firstLabel?.parentNode === root ? firstLabel : null);
     const overlayCtm = (overlay as unknown as SVGGraphicsElement).getCTM?.() ?? null;
     const order: RingStyle[] = ["invitro", "significant", "cover", "hover", "selected"];
 
-    const appendRingForEl = (el: SVGGraphicsElement, style: RingStyle) => {
+    const appendStrokeForEl = (el: SVGGraphicsElement, style: RingStyle) => {
       const css = RING_CSS[style];
-      const ring = el.cloneNode(false) as SVGGraphicsElement;
-      ring.removeAttribute("data-outline");
-      ring.removeAttribute("data-region");
-      ring.removeAttribute("data-dkt");
-      ring.removeAttribute("tabindex");
-      ring.removeAttribute("role");
-      ring.removeAttribute("aria-label");
-      ring.removeAttribute("aria-pressed");
-      ring.setAttribute("data-ring", style);
-      ring.style.cssText = "";
-      ring.style.fill = "none";
-      ring.style.stroke = css.stroke;
-      ring.style.strokeWidth = css.width;
-      if (css.dash) ring.style.strokeDasharray = css.dash;
-      ring.style.setProperty("vector-effect", "non-scaling-stroke");
+      const clone = el.cloneNode(false) as SVGGraphicsElement;
+      clone.removeAttribute("data-outline");
+      clone.removeAttribute("data-region");
+      clone.removeAttribute("data-dkt");
+      clone.removeAttribute("tabindex");
+      clone.removeAttribute("role");
+      clone.removeAttribute("aria-label");
+      clone.removeAttribute("aria-pressed");
+      clone.setAttribute("data-ring", style);
+      clone.style.cssText = "";
+      clone.style.fill = "none";
+      clone.style.stroke = css.stroke;
+      clone.style.strokeWidth = css.width;
+      if (css.dash) clone.style.strokeDasharray = css.dash;
+      clone.style.setProperty("vector-effect", "non-scaling-stroke");
+
       let halo: SVGGraphicsElement | null = null;
       if (css.halo) {
-        halo = ring.cloneNode(false) as SVGGraphicsElement;
+        halo = clone.cloneNode(false) as SVGGraphicsElement;
         halo.setAttribute("data-ring", `${style}-halo`);
         halo.style.stroke = IN_VITRO.halo;
         halo.style.strokeWidth = css.halo;
         halo.style.strokeLinejoin = "round";
       }
-      // The overlay sits at the root; carry over any transform the original
-      // inherits from its groups (e.g. an atlas drawn at its own scale).
-      // Measured against the overlay group, not the <svg>: browsers disagree
-      // on whether the outermost <svg>'s CTM includes its viewBox scaling,
-      // and using it scaled the ring twice in some (it landed enlarged and
-      // off the region). Overlay and original share the same viewport, so
-      // that scaling cancels out here in every browser.
+
       const ctm = el.getCTM?.();
       if (ctm && overlayCtm) {
         const m = overlayCtm.inverse().multiply(ctm);
-        ring.setAttribute("transform", `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f})`);
+        clone.setAttribute("transform", `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f})`);
       }
-      // Keep any clip-path an ancestor group applied.
       const clip = el.closest("[clip-path]")?.getAttribute("clip-path");
-      if (clip && !ring.getAttribute("clip-path")) ring.setAttribute("clip-path", clip);
+      if (clip && !clone.getAttribute("clip-path")) clone.setAttribute("clip-path", clip);
       if (halo) {
-        if (ring.getAttribute("transform")) halo.setAttribute("transform", ring.getAttribute("transform")!);
-        if (ring.getAttribute("clip-path")) halo.setAttribute("clip-path", ring.getAttribute("clip-path")!);
+        if (clone.getAttribute("transform")) halo.setAttribute("transform", clone.getAttribute("transform")!);
+        if (clone.getAttribute("clip-path")) halo.setAttribute("clip-path", clone.getAttribute("clip-path")!);
         overlay.appendChild(halo);
       }
-      overlay.appendChild(ring);
+      overlay.appendChild(clone);
     };
 
     type UnifiedRing =
@@ -251,17 +270,26 @@ export default function BrainDrawing({
     ].sort((a, b) => order.indexOf(a.style) - order.indexOf(b.style));
 
     for (const item of unified) {
+      const css = RING_CSS[item.style];
       if (item.kind === "parcel") {
         const els = Array.from(
           root.querySelectorAll<SVGGraphicsElement>(`[data-dkt="${CSS.escape(item.dkt)}"]`),
         );
-        for (const el of els) appendRingForEl(el, item.style);
+        for (const el of els) appendStrokeForEl(el, item.style);
       } else {
-        // Ring a region along the file's merged outline (data-outline="<key>")
-        // when it ships one, else along each of the region's pieces.
-        const outline = root.querySelector<SVGGraphicsElement>(`[data-outline="${CSS.escape(item.key)}"]`);
-        const sources = outline ? [outline] : regions.filter((r) => r.getAttribute("data-region") === item.key);
-        for (const el of sources) appendRingForEl(el, item.style);
+        const outline = root.querySelector<SVGGraphicsElement>(
+          `[data-outline="${CSS.escape(item.key)}"]`,
+        );
+        if (css.spotlightOnly || item.style === "hover") {
+          // On surface drawings with a single clean merged lobe outline, add a subtle outer edge;
+          // on multi-piece coronal slices, spotlight dimming alone keeps anatomy crystal-clear.
+          if (outline && item.style === "selected") appendStrokeForEl(outline, item.style);
+        } else {
+          const sources = outline
+            ? [outline]
+            : regions.filter((r) => r.getAttribute("data-region") === item.key);
+          for (const el of sources) appendStrokeForEl(el, item.style);
+        }
       }
     }
 
@@ -290,7 +318,7 @@ export default function BrainDrawing({
       t.style.pointerEvents = "none";
       t.style.userSelect = "none";
     }
-  }, [ready, svgText, drawing.title, paint, paintParcel, rings, parcelRings, selectedKey, showLabels]);
+  }, [ready, svgText, drawing.title, drawing.group, fitBox, paint, paintParcel, rings, parcelRings, selectedKey, showLabels]);
 
   const infoAt = (target: EventTarget | null): BrainHoverInfo | null => {
     const el = (target as Element | null)?.closest?.("[data-region]");
@@ -354,7 +382,11 @@ export default function BrainDrawing({
         onHoverSub?.(null);
       }}
       // Reserve the drawing's space while the file loads (no layout shift).
-      style={{ aspectRatio: `${drawing.viewBox[0]} / ${drawing.viewBox[1]}`, width: "100%" }}
+      style={
+        fitBox
+          ? { width: "100%", height: "100%" }
+          : { aspectRatio: `${drawing.viewBox[0]} / ${drawing.viewBox[1]}`, width: "100%" }
+      }
     />
   );
 }

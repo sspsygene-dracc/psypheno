@@ -46,11 +46,11 @@ export const REGION_DRAWINGS: Readonly<Record<BrainView, readonly RegionDrawing[
     {
       key: "lateral",
       label: "Lateral",
-      title: "Human brain, lateral view of the left hemisphere with cerebellum and brainstem",
+      title: "Human brain, lateral sagittal view of the left cerebral hemisphere",
       src: "/regions/human-lateral.svg",
       viewBox: [520, 424],
       caption:
-        "Lateral view, left hemisphere · anterior ← · DKT cortical parcels grouped into lobes + cerebellum & brainstem",
+        "Lateral sagittal view, left hemisphere · DKT cortical parcels grouped into lobes",
       credit: DKT_CREDIT,
       group: "surface",
     },

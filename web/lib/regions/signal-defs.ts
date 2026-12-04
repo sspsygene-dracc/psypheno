@@ -13,6 +13,7 @@
 import {
   COVERAGE_BINS,
   RAMP_BREADTH,
+  RAMP_DIRECTION_MUTED,
   RAMP_DIVERGING,
   rampAt,
   rgbCss,
@@ -582,6 +583,46 @@ export function degCountPaint(nDegs: number): { fill: string; ink: string } {
   return { fill: rgbCss(rgb), ink: inkForRgb(rgb) };
 }
 
+/**
+ * Sequential Purples colour matching the Cross-Modality Matrix `frac_sig` scale
+ * (k / n = share of studies in a region reporting a significant effect).
+ * Unassayed (n = 0) renders as neutral light grey; tested with 0 significant
+ * hits (k = 0, n > 0) renders as ZERO_SIGNAL_FILL so "tested, 0 sig" stays
+ * distinguishable from "not tested".
+ */
+export function fracSigPaint(
+  k: number,
+  n: number,
+): { fill: string; ink: string } {
+  if (!Number.isFinite(n) || n <= 0) {
+    return { fill: UNASSAYED_FILL, ink: "#1f2937" };
+  }
+  if (!Number.isFinite(k) || k <= 0) {
+    return { fill: ZERO_SIGNAL_FILL, ink: "#1f2937" };
+  }
+  const frac = Math.max(0, Math.min(1, k / n));
+  // Anchor above 0.28 so any non-zero hit visibly stands apart from grey.
+  const t = 0.28 + 0.72 * frac;
+  const rgb = rampAt(RAMP_BREADTH, t);
+  return { fill: rgbCss(rgb), ink: inkForRgb(rgb) };
+}
+
+/**
+ * Diverging muted RdBu colour matching the Cross-Modality Matrix
+ * `direction_agreement` scale: score = (nUp - nDown) / (nUp + nDown) in [-1, 1].
+ * Blue = consistent down, red = consistent up, neutral grey = mixed or no direction.
+ */
+export function directionAgreementPaint(
+  score: number | null,
+): { fill: string; ink: string } {
+  if (score === null || !Number.isFinite(score)) {
+    return { fill: UNASSAYED_FILL, ink: "#1f2937" };
+  }
+  const t = 0.5 + 0.5 * Math.max(-1, Math.min(1, score));
+  const rgb = rampAt(RAMP_DIRECTION_MUTED, t);
+  return { fill: rgbCss(rgb), ink: inkForRgb(rgb) };
+}
+
 /** Cortical lobe keys on the human brain (used when mouse isocortex maps onto human cortex). */
 export const HUMAN_CORTICAL_LOBE_KEYS: ReadonlySet<string> = new Set([
   "frontal",
@@ -599,16 +640,56 @@ export function shiRegionToHumanKeys(shiRegionKey: string): readonly string[] {
   return [shiRegionKey];
 }
 
-/** Quick curated example genes spanning strong human + mouse regional signal. */
+/** Explicit Perturbed -> Target example queries shown in the Try: bar. */
+export type SignalExampleQuery = {
+  label: string;
+  perturbed: string | null;
+  target: string | null;
+  hint: string;
+};
+
+export const SIGNAL_EXAMPLE_QUERIES: readonly SignalExampleQuery[] = [
+  {
+    label: "SETD1A → FBXW5",
+    perturbed: "SETD1A",
+    target: "FBXW5",
+    hint: "Perturbed SETD1A → measured FBXW5 across 5 Shi 2026 brain cell classes",
+  },
+  {
+    label: "SMARCB1 → GRIN2B",
+    perturbed: "SMARCB1",
+    target: "GRIN2B",
+    hint: "Convergent pair downregulated across multiple SSPsyGene RNA studies",
+  },
+  {
+    label: "TBR1 → ATP1B1",
+    perturbed: "TBR1",
+    target: "ATP1B1",
+    hint: "Convergent pair upregulated across multiple SSPsyGene RNA studies",
+  },
+  {
+    label: "CHD8 → USP11",
+    perturbed: "CHD8",
+    target: "USP11",
+    hint: "Perturbed CHD8 → measured USP11 across 4 Shi 2026 brain cell classes",
+  },
+  {
+    label: "EP300 → FAT3",
+    perturbed: "EP300",
+    target: "FAT3",
+    hint: "Convergent pair significant across multiple SSPsyGene RNA studies",
+  },
+];
+
+/** Backwards-compatible alias kept for existing tests. */
 export const SIGNAL_EXAMPLE_GENES: ReadonlyArray<{
   symbol: string;
   role: "perturbed" | "target";
   hint: string;
 }> = [
-  { symbol: "SETD1A", role: "perturbed", hint: "Mouse: strong midbrain & thalamic perturbation DEGs" },
-  { symbol: "SCN2A", role: "perturbed", hint: "Mouse: cerebellar perturbation DEGs; Human: cortical DE" },
-  { symbol: "CHD8", role: "perturbed", hint: "Mouse: multi-region perturbation DEGs" },
-  { symbol: "SHANK3", role: "perturbed", hint: "Consortium flagship ASD risk gene" },
-  { symbol: "CNTNAP2", role: "target", hint: "Human: broad postmortem cortical downregulation in ASD" },
-  { symbol: "SERPINA3", role: "target", hint: "Human: strong pan-cortical upregulation in ASD" },
+  { symbol: "SETD1A", role: "perturbed", hint: "Perturbed SETD1A across studies" },
+  { symbol: "SCN2A", role: "perturbed", hint: "Perturbed SCN2A across studies" },
+  { symbol: "SHANK3", role: "perturbed", hint: "Perturbed SHANK3 across studies" },
+  { symbol: "CNR1", role: "target", hint: "Measured target CNR1 across studies" },
+  { symbol: "SERPINA3", role: "target", hint: "Measured target SERPINA3 across studies" },
 ];

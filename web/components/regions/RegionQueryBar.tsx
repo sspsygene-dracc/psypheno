@@ -5,7 +5,10 @@ import InfoTooltip from "@/components/InfoTooltip";
 import SearchBar from "@/components/SearchBar";
 import { datasetTitle, geneSearchHref } from "@/components/regions/RegionPanel";
 import { BOX } from "@/lib/palette";
-import { SIGNAL_EXAMPLE_GENES } from "@/lib/regions/signal-defs";
+import {
+  SIGNAL_EXAMPLE_QUERIES,
+  type SignalExampleQuery,
+} from "@/lib/regions/signal-defs";
 import type { GeneRef, GeneRegionsResponse } from "@/pages/api/gene-regions";
 import type { SearchSuggestion } from "@/state/SearchSuggestion";
 import styles from "./regions.module.css";
@@ -39,7 +42,7 @@ export function RegionQueryBar({
   perturbed: string | null;
   target: string | null;
   onChange: (p: { perturbed?: string | null; target?: string | null }) => void;
-  onPickExample?: (ex: { symbol: string; role: "perturbed" | "target" }) => void;
+  onPickExample?: (ex: SignalExampleQuery) => void;
 }) {
   const sym = (s: SearchSuggestion | null) =>
     s ? (s.humanSymbol ?? s.mouseSymbols?.[0] ?? s.searchQuery) : null;
@@ -105,15 +108,15 @@ export function RegionQueryBar({
         {onPickExample && (
           <span className={styles.exampleRow}>
             <span>Try:</span>
-            {SIGNAL_EXAMPLE_GENES.map((ex) => (
+            {SIGNAL_EXAMPLE_QUERIES.map((ex) => (
               <button
-                key={ex.symbol}
+                key={ex.label}
                 type="button"
                 className={styles.exampleChip}
                 title={ex.hint}
                 onClick={() => onPickExample(ex)}
               >
-                {ex.symbol}
+                {ex.label}
               </button>
             ))}
           </span>

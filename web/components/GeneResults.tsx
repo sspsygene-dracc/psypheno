@@ -376,13 +376,11 @@ export default function GeneResults({
                     targetGene.mouseSymbols?.[0] ??
                     targetGene.displayLabel)
                   : null;
-              const q = new URLSearchParams({ mode: "signal" });
+              const q = new URLSearchParams();
+              if (pSym && tSym) q.set("mode", "signal");
               if (pSym) q.set("perturbed", pSym);
               if (tSym) q.set("target", tSym);
-              if (pSym && !tSym) {
-                q.set("atlas", "coronal");
-                q.set("slice", "3");
-              }
+              if (pSym && tSym) q.set("atlas", "coronal");
               return (
                 <Link
                   href={`/regions?${q.toString()}`}

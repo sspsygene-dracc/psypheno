@@ -1,5 +1,5 @@
 import type { GetServerSideProps } from "next";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import type { Dataset } from "@/components/DatasetItem";
 import InfoTooltip from "@/components/InfoTooltip";
@@ -10,22 +10,19 @@ import {
 } from "@/components/regions/Brain3DLocator";
 import BrainDrawing, {
   type BrainHoverInfo,
-  type ParcelRing,
   type RegionPaint,
   type Ring,
 } from "@/components/regions/BrainDrawing";
-import { CoarseBuckets } from "@/components/regions/CoarseBuckets";
 import {
-  HumanSignalLegend,
-  MouseSignalLegend,
+  CoarseBuckets,
+  type CoarseBucketPaint,
+} from "@/components/regions/CoarseBuckets";
+import {
   RegionLegend,
+  StudyEffectsLegend,
 } from "@/components/regions/RegionLegend";
 import type { AssayLabeler, GeneInPanel } from "@/components/regions/RegionPanel";
 import { GeneBanner, RegionQueryBar } from "@/components/regions/RegionQueryBar";
-import {
-  GandalBrodmannChart,
-  ShiMultiRegionPanel,
-} from "@/components/regions/RegionalSignalChart";
 import { RegionIntro, RegionSelectionPanel } from "@/components/regions/RegionSelectionPanel";
 import {
   RegionStructureTree,
@@ -33,12 +30,13 @@ import {
 } from "@/components/regions/RegionStructureTree";
 import {
   SignalInspectorPanel,
+  type EffectsMetric,
+  type RegionEffectSummary,
   type SignalQueryRole,
 } from "@/components/regions/SignalInspectorPanel";
 import styles from "@/components/regions/regions.module.css";
 import {
   ALL_SOURCES,
-  IN_VITRO_STROKE,
   REGIONS,
   SOURCES,
   countInk,
@@ -46,6 +44,7 @@ import {
   datasetsWithGene,
   filterBySources,
   findRegion,
+  isInVitroSource,
   parseSources,
   regionFill,
   regionTallies,
@@ -55,72 +54,62 @@ import {
   type SourceKey,
 } from "@/lib/brain-regions";
 import { REGIONS_ENABLED } from "@/lib/features";
-import { BOX, ERROR_TEXT, IN_VITRO, TOGGLE_ON } from "@/lib/palette";
+import { BOX, ERROR_TEXT, IN_VITRO, SIGNIFICANT_ROW } from "@/lib/palette";
 import { REGION_DRAWINGS, type RegionDrawing } from "@/lib/region-drawings";
 import {
-  DKT_TO_GANDAL_AREA,
-  GANDAL_AREAS,
-  HUMAN_CORTICAL_LOBE_KEYS,
   UNASSAYED_FILL,
-  ZERO_SIGNAL_FILL,
-  degCountPaint,
-  divergingLogFcPaint,
+  directionAgreementPaint,
   formatDktParcel,
-  shiRegionToHumanKeys,
-  type GandalContrast,
+  fracSigPaint,
   type StructureNode,
 } from "@/lib/regions/signal-defs";
 import type { GeneRegionsResponse } from "@/pages/api/gene-regions";
 import type { Modality } from "@/pages/api/modalities";
 import type { RegionGenesResponse } from "@/pages/api/region-genes";
-import type { RegionSignalResponse } from "@/pages/api/region-signal";
+import type {
+  RegionSignalResponse,
+  StudyRegionEffect,
+} from "@/pages/api/region-signal";
 
 /**
  * /regions — Human Brain Atlas Explorer.
  *
  * One unified human brain (covering cerebral cortex, subcortical forebrain,
  * midbrain, cerebellum, and pons/medulla) shown either as:
- *   - Surface & midsagittal views (side-by-side Lateral + Midsagittal), or
- *   - 5 official Allen Human Reference Atlas coronal sections (anterior -> posterior),
- * paired with an interactive 3D human brain section locator.
+ *   - Surface & midsagittal views (side-by-side Lateral + Midsagittal planes), or
+ *   - Coronal sections (Allen) — all 5 official Allen Human Reference Atlas
+ *     coronal sections in a grid, paired with a multi-plane 3D locator.
  *
- * Two explicit modes (never silently switched behind the user's back):
+ * Two explicit modes (canonical radio buttons; never silently switched):
  *   1. Dataset coverage (?mode=coverage, default) — counts of matching datasets
- *      per brain structure via cross-species UBERON terms.
- *   2. Gene signal map (?mode=signal) — quantitative regional values:
- *        - Measured (target) gene: Gandal 2022 human postmortem cortical log2FC & FDR.
- *        - Perturbed gene: Shi 2026 mouse whole-brain Perturb-seq DEG counts on
- *          homologous human structures.
- *        - Perturbed + target pair: Shi 2026 pair log2FC & FDR on homologous
- *          human structures.
+ *      per brain structure via cross-species UBERON terms. Supports unfiltered,
+ *      perturbed-only, target-only, or pair queries.
+ *   2. Effects across studies (?mode=signal) — requires BOTH a Perturbed gene
+ *      and a Measured (target) gene, mirroring the Cross-Modality Matrix's
+ *      "by readout across studies" k/n significance share & direction agreement
+ *      across every brain-tagged dataset.
  */
 
 type PageMode = "coverage" | "signal";
 type AtlasPresentation = "surface" | "coronal";
 
-const ATLAS_TABS: readonly { key: AtlasPresentation; label: string }[] = [
+const ATLAS_OPTIONS: readonly { key: AtlasPresentation; label: string }[] = [
   { key: "surface", label: "Surface & midsagittal" },
   { key: "coronal", label: "Coronal sections (Allen)" },
 ];
 
 const COVERAGE_TOOLTIP =
-  "Dataset coverage: colours each brain structure (light to dark blue) by the number of tissue datasets sampling that region. Dashed violet outlines mark in-vitro models (organoids, iPSC-derived cells) placed by intended regional identity. Entering a gene restricts counts to datasets containing that gene.";
+  "Dataset coverage: colours each brain structure (light to dark blue) by the number of tissue datasets sampling that region. Datasets tagged only to whole cortex, forebrain, or whole brain (including in-vitro organoids and iPSC neurons) sit in the broader-region cards below. Entering a gene restricts counts to datasets containing that gene.";
 
 const SIGNAL_TOOLTIP =
-  "Gene signal map: paints quantitative per-region measurements onto the brain for a queried gene. Measured gene only: human postmortem cortical log2FC (blue = down, red = up; green outline = FDR < 0.05; Gandal 2022). Perturbed gene only: significant DEG counts (FDR < 0.05, purple scale; Shi 2026 mouse in vivo Perturb-seq on homologous human structures). Perturbed + measured pair: directional log2FC for that exact pair across Shi 2026 cell classes.";
-
-function parseContrast(q: Record<string, unknown>): GandalContrast {
-  return q.contrast === "dup15q" ? "dup15q" : "asd";
-}
+  "Effects across studies: requires both a Perturbed gene and a Measured (target) gene, mirroring the Cross-Modality Matrix's 'by readout across studies' view by brain region. Shades each brain structure and broader-region card by k / n — the share of studies testing that pair in that region that found a significant effect (FDR < 0.05, or nominal p < 0.05 if no FDR is published) — or by direction agreement (blue = down, red = up).";
 
 function parseAtlas(q: Record<string, unknown>): AtlasPresentation {
   return q.atlas === "coronal" ? "coronal" : "surface";
 }
 
-function parseSlice(q: Record<string, unknown>, maxIdx: number): number {
-  const raw = typeof q.slice === "string" ? Number.parseInt(q.slice, 10) : 2;
-  if (!Number.isFinite(raw)) return Math.min(2, maxIdx);
-  return Math.max(0, Math.min(maxIdx, raw));
+function parseMetric(q: Record<string, unknown>): EffectsMetric {
+  return q.metric === "direction" ? "direction" : "frac_sig";
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -129,19 +118,11 @@ function countText(tissue: number, inVitro: number): string {
   return inVitro === 0 ? String(tissue) : `${tissue} + ${inVitro}`;
 }
 
-function fmtShortLogFc(v: number | null): string {
-  if (v === null) return "—";
-  return `${v > 0 ? "+" : ""}${v.toFixed(2)}`;
-}
-
-function fmtShortFdr(v: number | null): string {
-  if (v === null) return "—";
-  if (v < 0.0001) return v.toExponential(1);
-  return v.toFixed(3);
-}
-
-function humanToShiKey(humanKey: string): string {
-  return HUMAN_CORTICAL_LOBE_KEYS.has(humanKey) ? "cortex" : humanKey;
+function fmtDirectionShort(reg: RegionEffectSummary): string {
+  if (reg.nUp > 0 && reg.nDown > 0) return `mixed (${reg.nUp}↑ ${reg.nDown}↓)`;
+  if (reg.nUp > 0) return `${reg.nUp}↑ up`;
+  if (reg.nDown > 0) return `${reg.nDown}↓ down`;
+  return "no direction";
 }
 
 const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
@@ -160,9 +141,8 @@ export default function RegionsPage() {
 
   const [bucketHover, setBucketHover] = useState<string | null>(null);
   const [hoverInfo, setHoverInfo] = useState<BrainHoverInfo | null>(null);
-  const [hoveredAreaKey, setHoveredAreaKey] = useState<string | null>(null);
-  const [multiHoverSpans, setMultiHoverSpans] = useState<readonly string[] | null>(null);
-  const [selectedMultiClass, setSelectedMultiClass] = useState<string | null>(null);
+  const [hoveredSurfacePane, setHoveredSurfacePane] = useState<"lateral" | "medial" | null>(null);
+  const [hoveredCoronalSlice, setHoveredCoronalSlice] = useState<number | null>(null);
 
   const [genes, setGenes] = useState<RegionGenesResponse | null>(null);
   const [genesLoading, setGenesLoading] = useState(false);
@@ -170,7 +150,6 @@ export default function RegionsPage() {
   const [geneLoading, setGeneLoading] = useState(false);
   const [signalData, setSignalData] = useState<RegionSignalResponse | null>(null);
   const [signalLoading, setSignalLoading] = useState(false);
-  const atlasTabRefs = useRef<Partial<Record<AtlasPresentation, HTMLButtonElement | null>>>({});
 
   const allHumanDrawings = REGION_DRAWINGS.human;
   const surfaceDrawings = useMemo(
@@ -183,12 +162,9 @@ export default function RegionsPage() {
   );
 
   const atlas = parseAtlas(router.query);
-  const sliceIndex = parseSlice(router.query, Math.max(0, coronalDrawings.length - 1));
-  const activeCoronal: RegionDrawing | undefined = coronalDrawings[sliceIndex];
   const visibleDrawings: readonly RegionDrawing[] =
-    atlas === "coronal" && activeCoronal ? [activeCoronal] : surfaceDrawings;
+    atlas === "coronal" ? coronalDrawings : surfaceDrawings;
 
-  const contrast = parseContrast(router.query);
   const sources = useMemo(() => parseSources(router.query.sources), [router.query.sources]);
 
   const qPerturbed = str(router.query.perturbed);
@@ -196,6 +172,7 @@ export default function RegionsPage() {
   const qGene = qPerturbed || qTarget ? null : str(router.query.gene);
   const geneMode = !!(qPerturbed || qTarget || qGene);
   const geneKey = geneMode ? `${qPerturbed ?? ""}|${qTarget ?? ""}|${qGene ?? ""}` : "";
+  const pairKey = qPerturbed && qTarget ? `${qPerturbed}|${qTarget}` : "";
 
   // Explicit mode only: default to "coverage" so entering a gene never surprises the user.
   const mode: PageMode = str(router.query.mode) === "signal" ? "signal" : "coverage";
@@ -220,6 +197,8 @@ export default function RegionsPage() {
           ? "target"
           : "none";
 
+  const activeMetric: EffectsMetric = parseMetric(router.query);
+
   const regionParam = str(router.query.region);
   const areaParam = str(router.query.area);
   const selection: RegionDef | null = useMemo(() => {
@@ -231,7 +210,7 @@ export default function RegionsPage() {
     );
   }, [regionParam]);
 
-  // Load dataset catalog for coverage mode & excluded count.
+  // Load dataset catalog for coverage mode, source counts, and excluded count.
   useEffect(() => {
     let cancelled = false;
     Promise.all([
@@ -300,25 +279,23 @@ export default function RegionsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geneKey]);
 
-  // Quantitative regional signal: fetch whenever any gene query is active.
+  // SSPsyGene-wide regional pair effects: fetched ONLY when both perturbed & target are supplied.
   useEffect(() => {
-    if (!geneKey) {
+    if (!pairKey || !qPerturbed || !qTarget) {
       setSignalData(null);
-      setSelectedMultiClass(null);
+      setSignalLoading(false);
       return;
     }
     const ctrl = new AbortController();
-    const params = new URLSearchParams();
-    if (qPerturbed) params.set("perturbed", qPerturbed);
-    if (qTarget) params.set("target", qTarget);
-    if (qGene) params.set("gene", qGene);
+    const params = new URLSearchParams({
+      perturbed: qPerturbed,
+      target: qTarget,
+    });
+    setSignalData(null);
     setSignalLoading(true);
     fetch(`/api/region-signal?${params.toString()}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((j: RegionSignalResponse) => {
-        setSignalData(j);
-        setSelectedMultiClass(null);
-      })
+      .then((j: RegionSignalResponse) => setSignalData(j))
       .catch((e) => {
         if (e?.name !== "AbortError") setSignalData(null);
       })
@@ -327,7 +304,7 @@ export default function RegionsPage() {
       });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geneKey]);
+  }, [pairKey]);
 
   const geneRoles = useMemo(
     () => new Map((geneData?.tables ?? []).map((t) => [t.table, t])),
@@ -342,6 +319,23 @@ export default function RegionsPage() {
           roles: geneRoles,
         }
       : null;
+
+  const catalogSourceCounts = useMemo(() => {
+    const m = new Map<SourceKey, number>();
+    for (const d of datasets) {
+      const s = datasetSource(d);
+      if (s) m.set(s, (m.get(s) ?? 0) + 1);
+    }
+    return m;
+  }, [datasets]);
+
+  const visibleSources = useMemo(
+    () =>
+      SOURCES.filter(
+        (s) => (catalogSourceCounts.get(s.key) ?? 0) > 0 || datasets.length === 0,
+      ),
+    [catalogSourceCounts, datasets.length],
+  );
 
   const candidates = useMemo(
     () =>
@@ -364,7 +358,16 @@ export default function RegionsPage() {
   const coarse = REGIONS.human.filter((r) => r.kind === "coarse");
   const noneRegion = REGIONS.human.find((r) => r.kind === "none")!;
 
-  // Count of datasets excluded from the brain map (no anatomy tag + non-brain anatomy like whole organism).
+  const hasDrawnInVitro = useMemo(
+    () =>
+      REGIONS.human.some(
+        (r) =>
+          r.kind === "drawn" &&
+          splitInVitro(tallies.get(r.key)?.specific ?? []).inVitro.length > 0,
+      ),
+    [tallies],
+  );
+
   const excludedCount = useMemo(() => {
     const allTallies = regionTallies(
       datasets.filter((d) => datasetSource(d) !== null),
@@ -375,6 +378,65 @@ export default function RegionsPage() {
     return noAnatomy + nonBrain;
   }, [datasets, noneRegion.key]);
 
+  // ── SSPsyGene-wide Effects across studies aggregation (pair required!) ──
+  const filteredStudies: readonly StudyRegionEffect[] = useMemo(
+    () => (signalData?.studies ?? []).filter((s) => sources.has(s.source)),
+    [signalData, sources],
+  );
+
+  const regionEffects: ReadonlyMap<string, RegionEffectSummary> = useMemo(() => {
+    const byRegion = new Map<string, StudyRegionEffect[]>();
+    for (const st of filteredStudies) {
+      const list = byRegion.get(st.regionKey) ?? [];
+      list.push(st);
+      byRegion.set(st.regionKey, list);
+    }
+    const out = new Map<string, RegionEffectSummary>();
+    for (const [rk, list] of byRegion.entries()) {
+      let k = 0;
+      let nUp = 0;
+      let nDown = 0;
+      for (const s of list) {
+        if (s.significant) {
+          k += 1;
+          if (s.direction === "up") nUp += 1;
+          else if (s.direction === "down") nDown += 1;
+        }
+      }
+      const nDir = nUp + nDown;
+      out.set(rk, {
+        regionKey: rk,
+        k,
+        n: list.length,
+        nUp,
+        nDown,
+        directionScore: nDir > 0 ? (nUp - nDown) / nDir : null,
+        studies: list,
+      });
+    }
+    return out;
+  }, [filteredStudies]);
+
+  const activeEffects =
+    mode === "signal" && signalRole === "pair" && !!signalData?.found;
+
+  const hasPairEffectsData = useMemo(
+    () => (signalRole === "pair" && signalData?.found ? filteredStudies.length > 0 : false),
+    [signalRole, signalData, filteredStudies],
+  );
+
+  const effectsSourceCounts = useMemo(() => {
+    const tablesBySrc = new Map<SourceKey, Set<string>>();
+    for (const st of signalData?.studies ?? []) {
+      const set = tablesBySrc.get(st.source) ?? new Set<string>();
+      set.add(st.tableName);
+      tablesBySrc.set(st.source, set);
+    }
+    const m = new Map<SourceKey, number>();
+    for (const [s, set] of tablesBySrc.entries()) m.set(s, set.size);
+    return m;
+  }, [signalData]);
+
   const setQuery = useCallback(
     (patch: Record<string, string | null>) => {
       const q: Record<string, string> = {};
@@ -384,10 +446,11 @@ export default function RegionsPage() {
       delete q.species;
       delete q.side;
       delete q.view;
+      delete q.contrast;
+      delete q.slice;
       if (q.mode === "coverage") delete q.mode;
       if (q.atlas === "surface") delete q.atlas;
-      if (q.atlas !== "coronal") delete q.slice;
-      if (q.contrast === "asd") delete q.contrast;
+      if (q.metric === "frac_sig") delete q.metric;
       void router.replace({ pathname: router.pathname, query: q }, undefined, {
         shallow: true,
         scroll: false,
@@ -398,7 +461,6 @@ export default function RegionsPage() {
 
   const selectRegion = useCallback(
     (key: string | null, areaKey: string | null = null) => {
-      setSelectedMultiClass(null);
       setQuery({ region: key, area: areaKey });
     },
     [setQuery],
@@ -447,112 +509,48 @@ export default function RegionsPage() {
     [genes],
   );
 
-  const humanAreaStats = useMemo(
-    () => new Map((signalData?.human.areas ?? []).map((a) => [a.key, a])),
-    [signalData],
-  );
-
-  const activeTargetSignal =
-    mode === "signal" &&
-    signalRole === "target" &&
-    !!signalData?.found &&
-    signalData.human.inTable;
-  const activePertSignal =
-    mode === "signal" && signalRole === "perturbed" && !!signalData?.found;
-  const activePairSignal =
-    mode === "signal" && signalRole === "pair" && !!signalData?.found && !!signalData.pair;
-
-  // Check whether the queried gene has quantitative signal (for the subtle hint in Coverage mode).
-  const hasQuantitativeSignal = useMemo(() => {
-    if (!signalData?.found) return false;
-    if (signalRole === "target") return signalData.human.inTable;
-    if (signalRole === "perturbed") return signalData.mouse.inShi;
-    if (signalRole === "pair") return (signalData.pair?.totalHits ?? 0) > 0;
-    return false;
-  }, [signalData, signalRole]);
-
   // ── SVG Paint callbacks ────────────────────────────────────────────────
   const paintRegion = useCallback(
     (key: string): RegionPaint => {
       const label = findRegion("human", key)?.label ?? key;
 
       if (mode === "signal") {
-        if (activeTargetSignal) {
-          // On Allen coronal slices (which lack data-dkt), paint cortical lobes by strongest-magnitude area;
-          // on Surface views, paintParcel overrides every DKT parcel individually.
-          const lobeAreas = GANDAL_AREAS.filter((a) => a.lobeKey === key);
-          if (atlas === "coronal" && lobeAreas.length > 0) {
-            let bestLfc: number | null = null;
-            for (const a of lobeAreas) {
-              const v = humanAreaStats.get(a.key)?.[contrast].log2fc ?? null;
-              if (v !== null && (bestLfc === null || Math.abs(v) > Math.abs(bestLfc))) {
-                bestLfc = v;
-              }
-            }
-            const p = divergingLogFcPaint(bestLfc);
-            return {
-              fill: p.fill,
-              ink: p.ink,
-              countText: "",
-              ariaLabel: `${label}: strongest Brodmann area log2FC ${fmtShortLogFc(bestLfc)}`,
-            };
-          }
+        if (!activeEffects) {
           return {
             fill: UNASSAYED_FILL,
             ink: "#1f2937",
             countText: "",
-            ariaLabel: `${label}: not individually assayed in Gandal 2022`,
+            ariaLabel: `${label}: enter both a perturbed and measured gene to view effects across studies`,
           };
         }
-
-        if (activePertSignal) {
-          const shiKey = humanToShiKey(key);
-          const n = signalData?.mouse.regions[shiKey]?.nDegs ?? 0;
-          const p = degCountPaint(n);
-          const cortexNote = HUMAN_CORTICAL_LOBE_KEYS.has(key)
-            ? " (Shi 2026 whole isocortex)"
-            : "";
+        const eff = regionEffects.get(key);
+        if (!eff || eff.n === 0) {
+          return {
+            fill: UNASSAYED_FILL,
+            ink: "#1f2937",
+            countText: "",
+            ariaLabel: `${label}: not tested by matching studies`,
+          };
+        }
+        if (activeMetric === "direction") {
+          const p = directionAgreementPaint(eff.directionScore);
+          const dirTxt = eff.k > 0 ? fmtDirectionShort(eff) : "0 sig";
           return {
             fill: p.fill,
             ink: p.ink,
-            countText: HUMAN_CORTICAL_LOBE_KEYS.has(key)
-              ? ""
-              : n > 0
-                ? n.toLocaleString()
-                : "0",
-            ariaLabel: `${label}${cortexNote}: ${n.toLocaleString()} DEGs (FDR < 0.05)`,
+            countText: `${eff.k}/${eff.n}`,
+            ariaLabel: `${label}: ${eff.k} of ${eff.n} studies significant (${dirTxt})`,
           };
         }
-
-        if (activePairSignal) {
-          const shiKey = humanToShiKey(key);
-          const pr = signalData?.pair?.regions[shiKey] ?? null;
-          if (!pr || pr.log2fc === null) {
-            return {
-              fill: ZERO_SIGNAL_FILL,
-              ink: "#1f2937",
-              countText: "",
-              ariaLabel: `${label}: no significant pair hit (FDR < 0.05)`,
-            };
-          }
-          const p = divergingLogFcPaint(pr.log2fc);
-          return {
-            fill: p.fill,
-            ink: p.ink,
-            countText: HUMAN_CORTICAL_LOBE_KEYS.has(key) ? "" : fmtShortLogFc(pr.log2fc),
-            ariaLabel: `${label}: pair log2FC ${fmtShortLogFc(pr.log2fc)}, min FDR ${fmtShortFdr(pr.minFdr)}`,
-          };
-        }
-
+        const p = fracSigPaint(eff.k, eff.n);
         return {
-          fill: UNASSAYED_FILL,
-          ink: "#1f2937",
-          countText: "",
-          ariaLabel: `${label}: enter a gene to view quantitative signal`,
+          fill: p.fill,
+          ink: p.ink,
+          countText: `${eff.k}/${eff.n}`,
+          ariaLabel: `${label}: ${eff.k} of ${eff.n} studies significant`,
         };
       }
 
-      // Coverage mode
       const { tissue, inVitro } = splitInVitro(tallies.get(key)?.specific ?? []);
       return {
         fill: regionFill(tissue.length, inVitro.length),
@@ -563,42 +561,34 @@ export default function RegionsPage() {
         }`,
       };
     },
-    [
-      mode,
-      activeTargetSignal,
-      activePertSignal,
-      activePairSignal,
-      atlas,
-      humanAreaStats,
-      contrast,
-      signalData,
-      tallies,
-    ],
+    [mode, activeEffects, regionEffects, activeMetric, tallies],
   );
 
-  const paintParcel = useMemo(() => {
-    if (!activeTargetSignal) return undefined;
-    return (dkt: string, regionKey: string): RegionPaint | null => {
-      const area = DKT_TO_GANDAL_AREA.get(dkt);
-      const dktLabel = formatDktParcel(dkt);
-      if (!area) {
-        return {
-          fill: UNASSAYED_FILL,
-          ink: "#1f2937",
-          countText: "",
-          ariaLabel: `${dktLabel} (${regionKey}): not individually assayed in Gandal 2022`,
-        };
+  const paintEffectsBucket = useCallback(
+    (key: string): CoarseBucketPaint => {
+      if (!activeEffects) {
+        return { fill: UNASSAYED_FILL, subtitle: "Enter a gene pair above" };
       }
-      const stat = humanAreaStats.get(area.key)?.[contrast] ?? null;
-      const p = divergingLogFcPaint(stat?.log2fc ?? null);
+      const eff = regionEffects.get(key);
+      if (!eff || eff.n === 0) {
+        return { fill: UNASSAYED_FILL, subtitle: "0 matching studies" };
+      }
+      const p =
+        activeMetric === "direction"
+          ? directionAgreementPaint(eff.directionScore)
+          : fracSigPaint(eff.k, eff.n);
+      const dirSuffix =
+        eff.k > 0 && (eff.nUp > 0 || eff.nDown > 0)
+          ? ` · ${fmtDirectionShort(eff)}`
+          : "";
       return {
         fill: p.fill,
-        ink: p.ink,
-        countText: "",
-        ariaLabel: `${dktLabel} (approx. ${area.shortLabel}): log2FC ${fmtShortLogFc(stat?.log2fc ?? null)}, FDR ${fmtShortFdr(stat?.fdr ?? null)}`,
+        border: eff.k > 0 ? `2px solid ${SIGNIFICANT_ROW.accent}` : undefined,
+        subtitle: `${eff.k} / ${eff.n} studies sig${dirSuffix}`,
       };
-    };
-  }, [activeTargetSignal, humanAreaStats, contrast]);
+    },
+    [activeEffects, regionEffects, activeMetric],
+  );
 
   // ── Overlay Rings ──────────────────────────────────────────────────────
   const rings: Ring[] = useMemo(() => {
@@ -610,181 +600,41 @@ export default function RegionsPage() {
           out.push({ key: r.key, style: "invitro" });
         }
       }
-      const bucket =
-        findRegion("human", bucketHover ?? "") ?? (selection?.kind === "coarse" ? selection : null);
-      for (const k of bucket?.covers ?? []) out.push({ key: k, style: "cover" });
-    } else if (activePertSignal || activePairSignal) {
-      // Green significance ring on pair hits with FDR < 0.05
-      if (activePairSignal && signalData?.pair) {
-        for (const [shiKey, pr] of Object.entries(signalData.pair.regions)) {
-          if (pr.minFdr !== null && pr.minFdr < 0.05) {
-            for (const hk of shiRegionToHumanKeys(shiKey)) {
-              out.push({ key: hk, style: "significant" });
-            }
-          }
-        }
-      }
-      const spanTargets =
-        multiHoverSpans ??
-        (selectedMultiClass
-          ? signalData?.mouse.multiRegionClasses.find((c) => c.cellType === selectedMultiClass)
-              ?.spans ?? null
-          : null);
-      for (const shiKey of spanTargets ?? []) {
-        for (const hk of shiRegionToHumanKeys(shiKey)) {
-          out.push({ key: hk, style: "cover" });
-        }
-      }
     }
 
-    if (hoverInfo?.regionKey && !hoveredAreaKey) {
+    const bucket =
+      findRegion("human", bucketHover ?? "") ?? (selection?.kind === "coarse" ? selection : null);
+    for (const k of bucket?.covers ?? []) out.push({ key: k, style: "cover" });
+
+    if (hoverInfo?.regionKey) {
       out.push({ key: hoverInfo.regionKey, style: "hover" });
     }
-    if (selection?.kind === "drawn" && !(activeTargetSignal && areaParam)) {
+    if (selection?.kind === "drawn") {
       out.push({ key: selection.key, style: "selected" });
     }
     return out;
-  }, [
-    mode,
-    tallies,
-    bucketHover,
-    selection,
-    activePertSignal,
-    activePairSignal,
-    signalData,
-    multiHoverSpans,
-    selectedMultiClass,
-    hoverInfo,
-    hoveredAreaKey,
-    activeTargetSignal,
-    areaParam,
-  ]);
-
-  const parcelRings: ParcelRing[] = useMemo(() => {
-    if (!activeTargetSignal) return [];
-    const out: ParcelRing[] = [];
-    for (const area of GANDAL_AREAS) {
-      const fdr = humanAreaStats.get(area.key)?.[contrast].fdr ?? null;
-      if (fdr !== null && fdr < 0.05) {
-        for (const dkt of area.dktParcels) out.push({ dkt, style: "significant" });
-      }
-    }
-    const hoverArea = hoveredAreaKey
-      ? GANDAL_AREAS.find((a) => a.key === hoveredAreaKey)
-      : hoverInfo?.dkt
-        ? DKT_TO_GANDAL_AREA.get(hoverInfo.dkt)
-        : undefined;
-    if (hoverArea) {
-      for (const dkt of hoverArea.dktParcels) out.push({ dkt, style: "hover" });
-    }
-    if (areaParam) {
-      const selArea = GANDAL_AREAS.find((a) => a.key === areaParam);
-      if (selArea) {
-        for (const dkt of selArea.dktParcels) out.push({ dkt, style: "selected" });
-      }
-    }
-    return out;
-  }, [activeTargetSignal, humanAreaStats, contrast, hoveredAreaKey, hoverInfo, areaParam]);
+  }, [mode, tallies, bucketHover, selection, hoverInfo]);
 
   // ── Structure Tree Metadata ────────────────────────────────────────────
   const getTreeNodeMeta = useCallback(
     (node: StructureNode): TreeNodeMeta | null => {
+      if (!node.regionKey) return null;
       if (mode === "signal") {
-        if (signalRole === "target") {
-          if (node.areaKey) {
-            const stat = humanAreaStats.get(node.areaKey)?.[contrast] ?? null;
-            if (!activeTargetSignal || !stat) return { fill: UNASSAYED_FILL, valueText: "—" };
-            const sig = stat.fdr !== null && stat.fdr < 0.05;
-            return {
-              fill: divergingLogFcPaint(stat.log2fc).fill,
-              valueText: fmtShortLogFc(stat.log2fc),
-              significant: sig,
-              title: `${node.label}: log2FC ${fmtShortLogFc(stat.log2fc)}, FDR ${fmtShortFdr(stat.fdr)}`,
-            };
-          }
-          if (node.regionKey === "cortex" && activeTargetSignal && signalData?.human.wholeCortex) {
-            const wc = signalData.human.wholeCortex[contrast];
-            return {
-              fill: divergingLogFcPaint(wc.log2fc).fill,
-              valueText: fmtShortLogFc(wc.log2fc),
-              significant: wc.fdr !== null && wc.fdr < 0.05,
-              title: `Whole cortex: log2FC ${fmtShortLogFc(wc.log2fc)}, FDR ${fmtShortFdr(wc.fdr)}`,
-            };
-          }
-          if (node.regionKey && findRegion("human", node.regionKey)?.kind === "drawn") {
-            const lobeAreas = GANDAL_AREAS.filter((a) => a.lobeKey === node.regionKey);
-            if (!activeTargetSignal || lobeAreas.length === 0) {
-              return { fill: UNASSAYED_FILL, valueText: lobeAreas.length === 0 ? "n/a" : "—" };
-            }
-            const sigN = lobeAreas.filter((a) => {
-              const fdr = humanAreaStats.get(a.key)?.[contrast].fdr;
-              return fdr !== null && fdr !== undefined && fdr < 0.05;
-            }).length;
-            let bestLfc: number | null = null;
-            for (const a of lobeAreas) {
-              const v = humanAreaStats.get(a.key)?.[contrast].log2fc ?? null;
-              if (v !== null && (bestLfc === null || Math.abs(v) > Math.abs(bestLfc))) bestLfc = v;
-            }
-            return {
-              fill: divergingLogFcPaint(bestLfc).fill,
-              valueText: `${sigN}/${lobeAreas.length}`,
-              significant: sigN > 0,
-              title: `${node.label}: ${sigN} of ${lobeAreas.length} Brodmann areas at FDR < 0.05`,
-            };
-          }
-          return null;
-        }
-
-        if (signalRole === "perturbed") {
-          if (!node.regionKey) return null;
-          if (node.regionKey === "cortex") {
-            const n = activePertSignal ? (signalData?.mouse.regions.cortex?.nDegs ?? 0) : 0;
-            return {
-              fill: activePertSignal ? degCountPaint(n).fill : ZERO_SIGNAL_FILL,
-              valueText: activePertSignal ? n.toLocaleString() : "—",
-              title: `Cerebral cortex (Shi 2026 mouse whole isocortex): ${n.toLocaleString()} DEGs`,
-            };
-          }
-          if (HUMAN_CORTICAL_LOBE_KEYS.has(node.regionKey)) {
-            const n = activePertSignal ? (signalData?.mouse.regions.cortex?.nDegs ?? 0) : 0;
-            return {
-              fill: activePertSignal ? degCountPaint(n).fill : ZERO_SIGNAL_FILL,
-              valueText: "ctx",
-              title: `${node.label}: inherits whole-cortex Shi 2026 count (${n.toLocaleString()} DEGs; no lobe breakdown)`,
-            };
-          }
-          const rDef = findRegion("human", node.regionKey);
-          if (!rDef || rDef.kind !== "drawn") return null;
-          const n = activePertSignal ? (signalData?.mouse.regions[node.regionKey]?.nDegs ?? 0) : 0;
-          return {
-            fill: activePertSignal ? degCountPaint(n).fill : ZERO_SIGNAL_FILL,
-            valueText: activePertSignal ? n.toLocaleString() : "—",
-            title: `${rDef.label}: ${n.toLocaleString()} DEGs (FDR < 0.05)`,
-          };
-        }
-
-        if (signalRole === "pair") {
-          if (!node.regionKey) return null;
-          const shiKey = humanToShiKey(node.regionKey);
-          const pr = activePairSignal ? (signalData?.pair?.regions[shiKey] ?? null) : null;
-          const rDef = findRegion("human", node.regionKey);
-          if (node.regionKey !== "cortex" && (!rDef || rDef.kind !== "drawn")) return null;
-          if (!pr || pr.log2fc === null) {
-            return { fill: ZERO_SIGNAL_FILL, valueText: "—" };
-          }
-          return {
-            fill: divergingLogFcPaint(pr.log2fc).fill,
-            valueText: fmtShortLogFc(pr.log2fc),
-            significant: pr.minFdr !== null && pr.minFdr < 0.05,
-            title: `${node.label}: pair log2FC ${fmtShortLogFc(pr.log2fc)}, FDR ${fmtShortFdr(pr.minFdr)}`,
-          };
-        }
-
-        return null;
+        if (!activeEffects) return { fill: UNASSAYED_FILL, valueText: "—" };
+        const eff = regionEffects.get(node.regionKey);
+        if (!eff || eff.n === 0) return { fill: UNASSAYED_FILL, valueText: "—" };
+        const p =
+          activeMetric === "direction"
+            ? directionAgreementPaint(eff.directionScore)
+            : fracSigPaint(eff.k, eff.n);
+        return {
+          fill: p.fill,
+          valueText: `${eff.k}/${eff.n}`,
+          significant: eff.k > 0,
+          title: `${node.label}: ${eff.k} of ${eff.n} studies significant`,
+        };
       }
 
-      // Coverage mode
-      if (!node.regionKey) return null;
       const items = tallies.get(node.regionKey)?.specific ?? [];
       const { tissue, inVitro } = splitInVitro(items);
       return {
@@ -796,105 +646,44 @@ export default function RegionsPage() {
         }`,
       };
     },
-    [
-      mode,
-      signalRole,
-      humanAreaStats,
-      contrast,
-      activeTargetSignal,
-      signalData,
-      activePertSignal,
-      activePairSignal,
-      tallies,
-    ],
+    [mode, activeEffects, regionEffects, activeMetric, tallies],
   );
 
-  // ── Live Anchored Hover Readout ────────────────────────────────────────
+  // ── Live Anchored Hover Readout (fixed single-line height → zero jitter) ─
   const hoverReadout = useMemo(() => {
-    if (hoveredAreaKey && activeTargetSignal) {
-      const area = GANDAL_AREAS.find((a) => a.key === hoveredAreaKey);
-      const stat = area ? humanAreaStats.get(area.key)?.[contrast] : null;
-      if (area) {
-        return {
-          primary: area.label,
-          sub: area.dktParcels.length ? "Highlighted on DKT surface" : "Chart only (not in DKT)",
-          metric: stat
-            ? `log2FC ${fmtShortLogFc(stat.log2fc)} · FDR ${fmtShortFdr(stat.fdr)}`
-            : "—",
-        };
-      }
-    }
     if (!hoverInfo) return null;
     const region = findRegion("human", hoverInfo.regionKey);
     const regionLabel = region?.label ?? hoverInfo.regionKey;
     const subStructure = hoverInfo.dkt
-      ? `DKT parcel: ${formatDktParcel(hoverInfo.dkt)}`
+      ? formatDktParcel(hoverInfo.dkt)
       : hoverInfo.allenAcronym
-        ? `Allen structure: ${hoverInfo.allenAcronym}${hoverInfo.allenName ? ` (${hoverInfo.allenName})` : ""}`
+        ? `${hoverInfo.allenAcronym}${hoverInfo.allenName ? ` (${hoverInfo.allenName})` : ""}`
         : undefined;
 
     if (mode === "signal") {
-      if (activeTargetSignal) {
-        const area = hoverInfo.dkt ? DKT_TO_GANDAL_AREA.get(hoverInfo.dkt) : undefined;
-        if (hoverInfo.dkt && !area) {
-          return {
-            primary: formatDktParcel(hoverInfo.dkt),
-            sub: `${regionLabel} · Not individually assayed in Gandal 2022`,
-            metric: "Not assayed",
-          };
-        }
-        if (area) {
-          const stat = humanAreaStats.get(area.key)?.[contrast] ?? null;
-          return {
-            primary: `${formatDktParcel(hoverInfo.dkt!)} · approx. ${area.shortLabel}`,
-            sub: regionLabel,
-            metric: stat
-              ? `log2FC ${fmtShortLogFc(stat.log2fc)} · FDR ${fmtShortFdr(stat.fdr)}${
-                  stat.fdr !== null && stat.fdr < 0.05 ? " *" : ""
-                }`
-              : "—",
-          };
-        }
-        const lobeAreas = GANDAL_AREAS.filter((a) => a.lobeKey === hoverInfo.regionKey);
+      if (!activeEffects) {
         return {
           primary: regionLabel,
           sub: subStructure,
-          metric:
-            lobeAreas.length > 0
-              ? `${lobeAreas.length} Brodmann area${lobeAreas.length === 1 ? "" : "s"} (click to inspect)`
-              : "Not assayed in Gandal 2022",
+          metric: "Enter perturbed + target pair",
         };
       }
-
-      if (activePertSignal) {
-        const shiKey = humanToShiKey(hoverInfo.regionKey);
-        const n = signalData?.mouse.regions[shiKey]?.nDegs ?? 0;
-        return {
-          primary: HUMAN_CORTICAL_LOBE_KEYS.has(hoverInfo.regionKey)
-            ? `${regionLabel} (whole cortex)`
-            : regionLabel,
-          sub: subStructure ?? "Shi 2026 mouse in vivo (homologous structure)",
-          metric: `${n.toLocaleString()} DEGs (FDR < 0.05)`,
-        };
-      }
-
-      if (activePairSignal) {
-        const shiKey = humanToShiKey(hoverInfo.regionKey);
-        const pr = signalData?.pair?.regions[shiKey] ?? null;
+      const eff = regionEffects.get(hoverInfo.regionKey);
+      if (!eff || eff.n === 0) {
         return {
           primary: regionLabel,
           sub: subStructure,
-          metric:
-            pr && pr.log2fc !== null
-              ? `log2FC ${fmtShortLogFc(pr.log2fc)} · FDR ${fmtShortFdr(pr.minFdr)}`
-              : "No significant pair hit",
+          metric: "Not tested here",
         };
       }
-
+      const dirPart =
+        eff.k > 0 && (eff.nUp > 0 || eff.nDown > 0)
+          ? ` · ${fmtDirectionShort(eff)}`
+          : "";
       return {
         primary: regionLabel,
         sub: subStructure,
-        metric: "Enter a gene above",
+        metric: `${eff.k}/${eff.n} studies sig${dirPart}`,
       };
     }
 
@@ -904,45 +693,183 @@ export default function RegionsPage() {
       sub: subStructure,
       metric: `${plural(tissue.length, "tissue dataset")}${inVitro.length ? ` + ${inVitro.length} in vitro` : ""}`,
     };
-  }, [
-    hoveredAreaKey,
-    activeTargetSignal,
-    humanAreaStats,
-    contrast,
-    hoverInfo,
-    mode,
-    activePertSignal,
-    activePairSignal,
-    signalData,
-    tallies,
-  ]);
+  }, [hoverInfo, mode, activeEffects, regionEffects, tallies]);
 
-  // 3D Locator state synced to the active 2D view / coronal slice.
+  // 3D Locator state: two parallel sagittal planes (surface) OR all 5 coronal planes (coronal)
   const locatorSection: LocatorSection = useMemo(() => {
-    if (atlas === "coronal" && activeCoronal) {
+    if (atlas === "coronal") {
       return {
         kind: "coronal",
-        apPosition: activeCoronal.apPosition ?? 0,
-        label: `Coronal ${activeCoronal.label}`,
-        sectionNumber: activeCoronal.sectionNumber ?? 0,
+        slices: coronalDrawings.map((d, index) => ({
+          index,
+          apPosition: d.apPosition ?? 0,
+          label: d.label,
+        })),
+        activeSlice: hoveredCoronalSlice,
+        label: "5 coronal planes (1 → 5)",
       };
     }
     return {
       kind: "surface",
-      label: "Lateral + Midsagittal plane",
+      label: "Lateral & midsagittal",
+      activeSurface: hoveredSurfacePane,
     };
-  }, [atlas, activeCoronal]);
+  }, [atlas, coronalDrawings, hoveredCoronalSlice, hoveredSurfacePane]);
+
+  const activeSourceCountMap =
+    mode === "signal" && activeEffects ? effectsSourceCounts : sourceCounts;
 
   return (
     <PageLayout title="Brain Atlas Explorer — SSPsyGene" maxWidth={1440}>
       <h1 className={styles.title}>Brain Atlas Explorer</h1>
       <p className={styles.introCopy}>
-        Explore SSPsyGene&rsquo;s datasets and regional gene signals on a unified
-        human brain (surface, midsagittal, and Allen Human Reference Atlas coronal
-        sections). Use the <strong>Dataset coverage</strong> and{" "}
-        <strong>Gene signal map</strong> toggles below to switch between dataset
-        counts and quantitative differential expression / perturbation readouts.
+        Explore SSPsyGene&rsquo;s datasets and regional gene-pair effects on a
+        unified human brain (lateral/midsagittal planes and Allen Human
+        Reference Atlas coronal sections).
       </p>
+
+      {/* Canonical Controls: separate rows with native radio buttons (XOR) and checkboxes */}
+      <div className={styles.controlRows}>
+        {/* Row 1: Display mode (radio) + optional Effects metric (radio) */}
+        <div role="radiogroup" aria-label="View mode" className={styles.controlRow}>
+          <span className={styles.controlRowLabel}>View mode:</span>
+          <div className={styles.radioGroup}>
+            <span className={styles.radioOptionWrap}>
+              <label className={styles.radioLabel}>
+                <input
+                  type="radio"
+                  name="display-mode"
+                  value="coverage"
+                  data-mode-radio="coverage"
+                  checked={mode === "coverage"}
+                  onChange={() => setQuery({ mode: "coverage", area: null })}
+                />
+                <span>Dataset coverage</span>
+              </label>
+              <InfoTooltip
+                size={14}
+                label="About Dataset coverage mode"
+                text={COVERAGE_TOOLTIP}
+              />
+            </span>
+            <span className={styles.radioOptionWrap}>
+              <label className={styles.radioLabel}>
+                <input
+                  type="radio"
+                  name="display-mode"
+                  value="signal"
+                  data-mode-radio="signal"
+                  checked={mode === "signal"}
+                  onChange={() => setQuery({ mode: "signal", area: null })}
+                />
+                <span>Effects across studies</span>
+              </label>
+              <InfoTooltip
+                size={14}
+                label="About Effects across studies mode"
+                text={SIGNAL_TOOLTIP}
+              />
+            </span>
+          </div>
+
+          {mode === "signal" && signalRole === "pair" && (
+            <div
+              role="radiogroup"
+              aria-label="Effect colour metric"
+              className={`${styles.radioGroup} ${styles.metricRadioDivider}`}
+            >
+              <label className={styles.radioLabel}>
+                <input
+                  type="radio"
+                  name="effects-metric"
+                  value="frac_sig"
+                  data-metric-radio="frac_sig"
+                  checked={activeMetric === "frac_sig"}
+                  onChange={() => setQuery({ metric: null })}
+                />
+                <span>Studies sig (k/n)</span>
+              </label>
+              <label className={styles.radioLabel}>
+                <input
+                  type="radio"
+                  name="effects-metric"
+                  value="direction"
+                  data-metric-radio="direction"
+                  checked={activeMetric === "direction"}
+                  onChange={() => setQuery({ metric: "direction" })}
+                />
+                <span>Direction (up/down)</span>
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Row 2: Brain section selector (separate row, canonical radio buttons) */}
+        <div role="radiogroup" aria-label="Brain view" className={styles.controlRow}>
+          <span className={styles.controlRowLabel}>Brain view:</span>
+          <div className={styles.radioGroup}>
+            {ATLAS_OPTIONS.map((opt) => (
+              <label key={opt.key} className={styles.radioLabel}>
+                <input
+                  type="radio"
+                  name="atlas-presentation"
+                  value={opt.key}
+                  data-atlas-radio={opt.key}
+                  checked={atlas === opt.key}
+                  onChange={() => {
+                    setHoverInfo(null);
+                    setHoveredSurfacePane(null);
+                    setHoveredCoronalSlice(null);
+                    setQuery({
+                      atlas: opt.key === "surface" ? null : opt.key,
+                    });
+                  }}
+                />
+                <span>{opt.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {/* Row 3: Show data from (canonical checkboxes) */}
+        <div role="group" aria-label="Data sources" className={styles.controlRow}>
+          <span className={styles.controlRowLabel}>Show data from:</span>
+          <div className={styles.checkboxGroup}>
+            {visibleSources.map((s) => {
+              const on = sources.has(s.key);
+              const inVitro = isInVitroSource(s.key);
+              return (
+                <label
+                  key={s.key}
+                  title={s.description}
+                  className={styles.checkboxLabel}
+                  style={inVitro ? { color: IN_VITRO.pill.color } : undefined}
+                >
+                  <input
+                    type="checkbox"
+                    data-source-checkbox={s.key}
+                    checked={on}
+                    onChange={() => toggleSource(s.key)}
+                    style={inVitro ? { accentColor: IN_VITRO.stroke } : undefined}
+                  />
+                  <span>
+                    {s.label} ({activeSourceCountMap.get(s.key) ?? 0})
+                  </span>
+                </label>
+              );
+            })}
+            {sources.size < ALL_SOURCES.length && (
+              <button
+                type="button"
+                onClick={() => setQuery({ sources: null })}
+                className={styles.linkBtn}
+              >
+                select all
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
 
       <RegionQueryBar
         perturbed={qPerturbed}
@@ -956,30 +883,14 @@ export default function RegionsPage() {
           });
         }}
         onPickExample={(ex) => {
-          setSelectedMultiClass(null);
-          if (ex.role === "perturbed") {
-            setQuery({
-              perturbed: ex.symbol,
-              target: null,
-              gene: null,
-              mode: "signal",
-              atlas: "coronal",
-              slice: "3",
-              region: null,
-              area: null,
-            });
-          } else {
-            setQuery({
-              perturbed: null,
-              target: ex.symbol,
-              gene: null,
-              mode: "signal",
-              atlas: null,
-              slice: null,
-              region: null,
-              area: null,
-            });
-          }
+          setQuery({
+            perturbed: ex.perturbed,
+            target: ex.target,
+            gene: null,
+            mode: "signal",
+            region: null,
+            area: null,
+          });
         }}
       />
 
@@ -993,220 +904,46 @@ export default function RegionsPage() {
             shown={viewDatasets}
             candidates={candidates}
           />
-          {hasQuantitativeSignal && (
+          {hasPairEffectsData && (
             <div className={styles.speciesBanner} style={BOX.info}>
               <span>
-                Quantitative regional data is available for this query.
+                Study-level significance effects are available for this
+                perturbation → target pair.
               </span>
               <button
                 type="button"
                 className={styles.linkBtn}
                 onClick={() => setQuery({ mode: "signal" })}
               >
-                Switch to Gene signal map →
+                Switch to Effects across studies →
               </button>
             </div>
           )}
         </>
       )}
 
-      <div className={styles.modeBar}>
-        <div className={styles.controlsRow} style={{ marginBottom: 0 }}>
-          <div role="group" aria-label="Display mode" className={styles.modeGroup}>
-            <span className={styles.modeBtnWrap}>
-              <button
-                type="button"
-                data-mode-btn="coverage"
-                aria-pressed={mode === "coverage"}
-                onClick={() => {
-                  setSelectedMultiClass(null);
-                  setQuery({ mode: "coverage", area: null });
-                }}
-                className={styles.toggleBtn}
-                style={
-                  mode === "coverage"
-                    ? {
-                        background: TOGGLE_ON.background,
-                        color: TOGGLE_ON.color,
-                        borderColor: TOGGLE_ON.background,
-                      }
-                    : undefined
-                }
-              >
-                Dataset coverage
-              </button>
-              <InfoTooltip
-                size={14}
-                label="About Dataset coverage mode"
-                text={COVERAGE_TOOLTIP}
-              />
-            </span>
-            <span className={styles.modeBtnWrap} style={{ marginLeft: 6 }}>
-              <button
-                type="button"
-                data-mode-btn="signal"
-                aria-pressed={mode === "signal"}
-                onClick={() => {
-                  setSelectedMultiClass(null);
-                  setQuery({ mode: "signal", area: null });
-                }}
-                className={styles.toggleBtn}
-                style={
-                  mode === "signal"
-                    ? {
-                        background: TOGGLE_ON.background,
-                        color: TOGGLE_ON.color,
-                        borderColor: TOGGLE_ON.background,
-                      }
-                    : undefined
-                }
-              >
-                Gene signal map
-              </button>
-              <InfoTooltip
-                size={14}
-                label="About Gene signal map mode"
-                text={SIGNAL_TOOLTIP}
-              />
-            </span>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Anatomical view"
-            className={styles.tabList}
-            style={{ marginLeft: 12 }}
-          >
-            {ATLAS_TABS.map((t, idx) => {
-              const active = atlas === t.key;
-              return (
-                <button
-                  key={t.key}
-                  id={`atlas-tab-${t.key}`}
-                  ref={(el) => {
-                    atlasTabRefs.current[t.key] = el;
-                  }}
-                  role="tab"
-                  type="button"
-                  aria-selected={active}
-                  aria-controls="brain-tabpanel"
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => {
-                    setHoverInfo(null);
-                    setHoveredAreaKey(null);
-                    setQuery({
-                      atlas: t.key === "surface" ? null : t.key,
-                      slice: t.key === "coronal" ? String(sliceIndex) : null,
-                    });
-                  }}
-                  onKeyDown={(e) => {
-                    let next: AtlasPresentation | null = null;
-                    if (e.key === "ArrowRight") {
-                      next = ATLAS_TABS[(idx + 1) % ATLAS_TABS.length].key;
-                    } else if (e.key === "ArrowLeft") {
-                      next = ATLAS_TABS[(idx - 1 + ATLAS_TABS.length) % ATLAS_TABS.length].key;
-                    } else if (e.key === "Home") {
-                      next = ATLAS_TABS[0].key;
-                    } else if (e.key === "End") {
-                      next = ATLAS_TABS[ATLAS_TABS.length - 1].key;
-                    }
-                    if (next) {
-                      e.preventDefault();
-                      setQuery({
-                        atlas: next === "surface" ? null : next,
-                        slice: next === "coronal" ? String(sliceIndex) : null,
-                      });
-                      atlasTabRefs.current[next]?.focus();
-                    }
-                  }}
-                  className={styles.toggleBtn}
-                  style={
-                    active
-                      ? {
-                          background: TOGGLE_ON.background,
-                          color: TOGGLE_ON.color,
-                          borderColor: TOGGLE_ON.background,
-                        }
-                      : undefined
-                  }
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {mode === "coverage" && (
-        <div role="group" aria-label="Data sources" className={styles.sourcesRow}>
-          <span className={styles.sourcesLabel}>Show data from:</span>
-          {SOURCES.map((s) => {
-            const on = sources.has(s.key);
-            const inVitro = s.key === "in_vitro";
-            return (
-              <button
-                key={s.key}
-                type="button"
-                data-source-chip={s.key}
-                aria-pressed={on}
-                title={s.description}
-                onClick={() => toggleSource(s.key)}
-                className={styles.sourceChip}
-                style={{
-                  border: inVitro ? `1.5px dashed ${IN_VITRO_STROKE}` : "1.5px solid #9ca3af",
-                  background: on
-                    ? inVitro
-                      ? IN_VITRO.pill.background
-                      : TOGGLE_ON.background
-                    : "#ffffff",
-                  color: on ? (inVitro ? IN_VITRO.pill.color : TOGGLE_ON.color) : "#6b7280",
-                }}
-              >
-                {on ? "✓ " : ""}
-                {s.label} ({sourceCounts.get(s.key) ?? 0})
-              </button>
-            );
-          })}
-          {sources.size < ALL_SOURCES.length && (
-            <button
-              type="button"
-              onClick={() => setQuery({ sources: null })}
-              className={styles.linkBtn}
-            >
-              all sources
-            </button>
-          )}
-        </div>
-      )}
-
       {error && <p style={{ color: ERROR_TEXT }}>{error}</p>}
 
-      <div id="brain-tabpanel" role="tabpanel" aria-labelledby={`atlas-tab-${atlas}`}>
+      <div id="brain-tabpanel">
         <div className={styles.explorerGrid}>
           {/* ── Left Rail: 3D Section Locator + Synchronized Structure Hierarchy ── */}
           <div className={styles.treeColumn}>
             <Brain3DLocator section={locatorSection} />
             <RegionStructureTree
               view="human"
-              showBrodmannChildren={mode === "signal" && signalRole === "target"}
+              showBrodmannChildren={false}
               selectedRegionKey={selection?.key ?? null}
               selectedAreaKey={areaParam}
               hoveredRegionKey={hoverInfo?.regionKey ?? null}
-              hoveredAreaKey={hoveredAreaKey}
+              hoveredAreaKey={null}
               getNodeMeta={getTreeNodeMeta}
               onHover={(target) => {
                 if (!target) {
                   setHoverInfo(null);
-                  setHoveredAreaKey(null);
                   setBucketHover(null);
                   return;
                 }
-                if (target.areaKey) {
-                  setHoveredAreaKey(target.areaKey);
-                  setHoverInfo(target.regionKey ? { regionKey: target.regionKey } : null);
-                } else if (target.regionKey) {
-                  setHoveredAreaKey(null);
+                if (target.regionKey) {
                   const r = findRegion("human", target.regionKey);
                   if (r?.kind === "coarse") {
                     setBucketHover(target.regionKey);
@@ -1223,24 +960,25 @@ export default function RegionsPage() {
             />
           </div>
 
-          {/* ── Center Stage: Multi-view 2D Brain Canvas + Scrubber + Charts ── */}
+          {/* ── Center Stage: Multi-view 2D Brain Canvas + Broader Buckets ── */}
           <div className={styles.canvasColumn}>
             <div className={styles.card}>
-              {mode === "signal" && signalRole === "none" && (
-                <div className={styles.signalPromptBox}>
-                  Enter a <strong>perturbed</strong> gene, a <strong>measured</strong> gene,
-                  or <strong>both</strong> above (or click an example chip like{" "}
-                  <strong>SETD1A</strong>, <strong>SCN2A</strong>, or <strong>CNTNAP2</strong>)
-                  to paint quantitative regional signal onto the brain.
+              {mode === "signal" && signalRole !== "pair" && (
+                <div className={styles.signalPromptBox} data-pair-required-prompt>
+                  <strong>Both Perturbed and Measured (target) genes are required</strong>{" "}
+                  in <em>Effects across studies</em> mode. Enter both fields above (or click
+                  a pair like <strong>SETD1A → FBXW5</strong> or{" "}
+                  <strong>SMARCB1 → GRIN2B</strong>) to compare regional effects across
+                  SSPsyGene studies.
                 </div>
               )}
-              {mode === "signal" && signalRole !== "none" && signalLoading && (
+              {mode === "signal" && signalRole === "pair" && signalLoading && (
                 <div className={styles.signalPromptBox}>
-                  Loading quantitative regional signal…
+                  Computing pair effects across SSPsyGene studies…
                 </div>
               )}
               {mode === "signal" &&
-                signalRole !== "none" &&
+                signalRole === "pair" &&
                 !signalLoading &&
                 signalData &&
                 !signalData.found && (
@@ -1249,75 +987,18 @@ export default function RegionsPage() {
                   </div>
                 )}
 
-              {(activePertSignal || activePairSignal) && (
-                <div className={styles.speciesBanner} style={BOX.info}>
-                  <span>
-                    <strong>Mouse in vivo Perturb-seq (Shi et al. 2026)</strong> displayed on
-                    homologous human brain structures.
-                  </span>
-                  {atlas === "surface" && (
-                    <button
-                      type="button"
-                      className={styles.linkBtn}
-                      onClick={() => setQuery({ atlas: "coronal", slice: "3" })}
-                    >
-                      View Coronal sections (Hippocampus &amp; Striatum) →
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Coronal section scrubber (Allen Human Reference Atlas) */}
-              {atlas === "coronal" && coronalDrawings.length > 0 && (
-                <div className={styles.coronalBar} data-coronal-scrubber>
-                  <div className={styles.coronalSliderRow}>
-                    <span>Anterior</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={coronalDrawings.length - 1}
-                      step={1}
-                      value={sliceIndex}
-                      aria-label="Coronal section position (anterior to posterior)"
-                      className={styles.coronalSlider}
-                      onChange={(e) => setQuery({ atlas: "coronal", slice: e.target.value })}
-                    />
-                    <span>Posterior</span>
-                  </div>
-                  <div className={styles.coronalPills} role="group" aria-label="Coronal sections">
-                    {coronalDrawings.map((d, idx) => {
-                      const active = idx === sliceIndex;
-                      return (
-                        <button
-                          key={d.key}
-                          type="button"
-                          data-coronal-pill={idx}
-                          aria-pressed={active}
-                          className={styles.coronalPill}
-                          style={
-                            active
-                              ? {
-                                  background: TOGGLE_ON.background,
-                                  color: TOGGLE_ON.color,
-                                  borderColor: TOGGLE_ON.background,
-                                }
-                              : undefined
-                          }
-                          onClick={() => setQuery({ atlas: "coronal", slice: String(idx) })}
-                        >
-                          {d.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Anchored live hover inspect bar */}
+              {/* Anchored live hover inspect bar (fixed single-line height prevents jitter) */}
               <div className={styles.hoverBar} aria-live="polite" data-hover-bar>
                 {hoverReadout ? (
                   <>
-                    <span>
+                    <span
+                      className={styles.hoverBarLeft}
+                      title={
+                        hoverReadout.sub
+                          ? `${hoverReadout.primary} · ${hoverReadout.sub}`
+                          : hoverReadout.primary
+                      }
+                    >
                       <span className={styles.hoverBarPrimary}>{hoverReadout.primary}</span>
                       {hoverReadout.sub && (
                         <span className={styles.hoverBarSub}>· {hoverReadout.sub}</span>
@@ -1327,66 +1008,62 @@ export default function RegionsPage() {
                   </>
                 ) : (
                   <span className={styles.hoverBarPlaceholder}>
-                    Hover any region or structure to inspect its exact anatomy and values; click to pin details.
+                    Hover any region or structure to inspect anatomy and values; click to pin details.
                   </span>
                 )}
               </div>
 
-              {/* 2D Brain Drawings */}
+              {/* 2D Brain Drawings: side-by-side Lateral/Midsagittal OR 5-slice Coronal Grid */}
               <div
                 className={
-                  visibleDrawings.length > 1
-                    ? styles.dualBrainGrid
-                    : styles.coronalCanvasWrap
+                  atlas === "coronal" ? styles.coronalGrid : styles.dualBrainGrid
                 }
               >
-                {visibleDrawings.map((d) => (
-                  <div key={d.key} className={styles.brainPane}>
+                {visibleDrawings.map((d, idx) => (
+                  <div
+                    key={d.key}
+                    className={
+                      atlas === "coronal" ? styles.coronalPane : styles.brainPane
+                    }
+                    onMouseEnter={() => {
+                      if (d.key === "lateral" || d.key === "medial") {
+                        setHoveredSurfacePane(d.key);
+                      } else if (atlas === "coronal") {
+                        setHoveredCoronalSlice(idx);
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      if (d.key === "lateral" || d.key === "medial") {
+                        setHoveredSurfacePane(null);
+                      } else if (atlas === "coronal") {
+                        setHoveredCoronalSlice(null);
+                      }
+                    }}
+                  >
                     <div className={styles.brainPaneLabel}>
                       <span>{d.label}</span>
-                      <span className={styles.brainPaneSub}>
-                        {d.key === "lateral"
-                          ? "Left hemisphere · anterior ←"
-                          : d.key === "medial"
-                            ? "Midsagittal · anterior ←"
-                            : `Allen Human sec. ${d.sectionNumber} · left hemi (← midline)`}
-                      </span>
                     </div>
-                    <BrainDrawing
-                      drawing={d}
-                      paint={paintRegion}
-                      paintParcel={d.group === "surface" ? paintParcel : undefined}
-                      rings={rings}
-                      parcelRings={d.group === "surface" ? parcelRings : undefined}
-                      selectedKey={selection?.kind === "drawn" ? selection.key : null}
-                      showLabels={mode === "coverage"}
-                      onHoverSub={(info) => {
-                        setHoverInfo(info);
-                        setHoveredAreaKey(null);
-                      }}
-                      onSelect={(k) => {
-                        if (!activeTargetSignal) selectRegion(k, null);
-                      }}
-                      onSelectSub={(info) => {
-                        if (activeTargetSignal) {
-                          const area = info.dkt ? DKT_TO_GANDAL_AREA.get(info.dkt) : undefined;
-                          selectRegion(info.regionKey, area?.key ?? null);
-                        }
-                      }}
-                    />
+                    <div className={atlas === "coronal" ? styles.coronalDrawingBox : undefined}>
+                      <BrainDrawing
+                        drawing={d}
+                        paint={paintRegion}
+                        rings={rings}
+                        selectedKey={selection?.kind === "drawn" ? selection.key : null}
+                        showLabels={mode === "coverage" || activeEffects}
+                        fitBox={atlas === "coronal"}
+                        onHoverSub={(info) => setHoverInfo(info)}
+                        onSelect={(k) => selectRegion(k, null)}
+                      />
+                    </div>
                   </div>
                 ))}
               </div>
 
               <div className={styles.legendRow}>
                 {mode === "signal" ? (
-                  signalRole === "perturbed" ? (
-                    <MouseSignalLegend />
-                  ) : (
-                    <HumanSignalLegend />
-                  )
+                  <StudyEffectsLegend metric={activeMetric} />
                 ) : (
-                  <RegionLegend />
+                  <RegionLegend hasDrawnInVitro={hasDrawnInVitro} />
                 )}
                 <span className={styles.drawingCaption}>
                   {visibleDrawings[0]?.credit && (
@@ -1402,43 +1079,26 @@ export default function RegionsPage() {
                 </span>
               </div>
 
-              {mode === "coverage" && (
-                <CoarseBuckets
-                  view="human"
-                  buckets={coarse}
-                  tallies={tallies}
-                  selectedKey={selection?.key ?? null}
-                  onHover={setBucketHover}
-                  onSelect={(k) => selectRegion(k, null)}
-                />
-              )}
-
-              {activeTargetSignal && signalData && (
-                <GandalBrodmannChart
-                  geneSymbol={signalData.targetGene?.symbol ?? signalData.gene?.symbol ?? ""}
-                  contrast={contrast}
-                  onContrastChange={(c) => setQuery({ contrast: c === "asd" ? null : c })}
-                  wholeCortex={signalData.human.wholeCortex}
-                  areas={signalData.human.areas}
-                  selectedAreaKey={areaParam}
-                  hoveredAreaKey={hoveredAreaKey}
-                  onHoverArea={setHoveredAreaKey}
-                  onSelectArea={(aKey, lobeKey) => selectRegion(lobeKey, aKey)}
-                />
-              )}
-
-              {activePertSignal && signalData && (
-                <ShiMultiRegionPanel
-                  geneSymbol={signalData.perturbedGene?.symbol ?? signalData.gene?.symbol ?? ""}
-                  classes={signalData.mouse.multiRegionClasses}
-                  selectedClass={selectedMultiClass}
-                  onHoverSpans={setMultiHoverSpans}
-                  onSelectClass={(ct) => {
-                    setSelectedMultiClass(ct);
-                    setQuery({ region: null, area: null });
-                  }}
-                />
-              )}
+              {/* Broader brain buckets shown in BOTH modes (with k/n colours in Effects mode) */}
+              <CoarseBuckets
+                view="human"
+                buckets={coarse}
+                tallies={tallies}
+                selectedKey={selection?.key ?? null}
+                onHover={setBucketHover}
+                onSelect={(k) => selectRegion(k, null)}
+                heading={
+                  mode === "signal"
+                    ? "Broader brain regions (effects across studies)"
+                    : "Broader brain regions (no lobe given)"
+                }
+                note={
+                  mode === "signal"
+                    ? "Studies tagged at whole-cortex, forebrain, or whole-brain resolution (including in-vitro organoids and iPSC neurons) are pooled here using the same k / n scale. Click any card to inspect the contributing studies."
+                    : "Datasets tagged with the whole cortex, forebrain, or whole brain (including in-vitro organoids and iPSC neurons) sit here rather than inflating individual lobes. Hover to outline what they span."
+                }
+                paintBucket={mode === "signal" ? paintEffectsBucket : undefined}
+              />
             </div>
           </div>
 
@@ -1453,16 +1113,17 @@ export default function RegionsPage() {
               {mode === "signal" ? (
                 <SignalInspectorPanel
                   signalRole={signalRole}
+                  perturbedQuery={qPerturbed}
+                  targetQuery={qTarget}
                   signal={signalData}
-                  contrast={contrast}
+                  metric={activeMetric}
+                  regionEffects={regionEffects}
+                  filteredStudies={filteredStudies}
                   selectedRegionKey={selection?.key ?? null}
                   selectedAreaKey={areaParam}
-                  selectedMultiClass={selectedMultiClass}
                   excludedCount={excludedCount}
-                  onClose={() => {
-                    setSelectedMultiClass(null);
-                    selectRegion(null, null);
-                  }}
+                  onSelectRegion={(k) => selectRegion(k, null)}
+                  onClose={() => selectRegion(null, null)}
                 />
               ) : loading ? (
                 <p className={styles.loadingText}>Loading datasets…</p>

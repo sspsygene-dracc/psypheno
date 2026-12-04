@@ -27,6 +27,7 @@ export {
   datasetsWithGene,
   filterBySources,
   isInVitro,
+  isInVitroSource,
   parseSources,
   sourcesParam,
   splitInVitro,

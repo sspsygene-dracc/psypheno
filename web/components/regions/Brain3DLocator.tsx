@@ -1,15 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LINK, REGION_RING } from "@/lib/palette";
+import { LINK, REGION_RING, TAG } from "@/lib/palette";
 import styles from "./regions.module.css";
 
+export type LocatorCoronalSlice = {
+  index: number;
+  /** Normalized anterior (+1) to posterior (-1) position along the A-P axis. */
+  apPosition: number;
+  label: string;
+};
+
 export type LocatorSection =
-  | { kind: "surface"; label: string }
+  | {
+      kind: "surface";
+      label: string;
+      /** Optional hovered 2D panel ("lateral" or "medial") to emphasize in 3D. */
+      activeSurface?: "lateral" | "medial" | null;
+    }
   | {
       kind: "coronal";
-      /** Normalized anterior (+1) to posterior (-1) position along the A-P axis. */
-      apPosition: number;
+      /** All coronal cutting planes displayed simultaneously in 3D. */
+      slices: readonly LocatorCoronalSlice[];
+      /** Optional hovered coronal slice index (0-based) to emphasize in 3D. */
+      activeSlice?: number | null;
       label: string;
-      sectionNumber: number;
     };
 
 type Vec3 = [number, number, number];
@@ -40,7 +53,7 @@ function sub(a: Vec3, b: Vec3): Vec3 {
 /**
  * Procedural smooth 3D anatomical human brain mesh (left + right cerebral
  * hemispheres with frontal/temporal/occipital proportions, bilateral
- * cerebellar hemispheres, and brainstem descending ventrally).
+ * cerebellar hemispheres, and brainstem descending ventrally along x = 0).
  *
  * Coordinate convention:
  *   x: left (-1) -> right (+1)
@@ -84,22 +97,19 @@ function buildBrainMesh(): Tri[] {
       14,
       18,
       (u, v) => {
-        const phi = u * Math.PI; // 0 (top) .. pi (bottom)
+        const phi = u * Math.PI;
         const theta = v * Math.PI * 2;
         const sx = Math.sin(phi) * Math.cos(theta);
         const sy = Math.cos(phi);
         const sz = Math.sin(phi) * Math.sin(theta);
 
-        // Flatten medial wall cleanly near x = 0; round lateral convexity outward.
         let x = sx > 0 ? sx * 0.52 : sx * 0.14;
         let y = sy * 0.62 + 0.24;
         const z = sz * 0.96;
 
-        // Frontal pole slightly narrower; parietal slightly broader; occipital tapers back.
         const apFactor = 1 - 0.16 * Math.max(0, z) - 0.12 * Math.max(0, -z - 0.35);
         x *= apFactor;
 
-        // Temporal lobe bulge ventrolaterally in mid-anterior brain.
         const tempMask =
           Math.exp(-Math.pow((z - 0.05) / 0.42, 2)) *
           Math.exp(-Math.pow((sy + 0.55) / 0.45, 2)) *
@@ -107,12 +117,10 @@ function buildBrainMesh(): Tri[] {
         x += 0.12 * tempMask;
         y -= 0.18 * tempMask;
 
-        // Posterior-inferior notch above cerebellum (tentorial surface).
         if (z < -0.15 && sy < -0.25) {
           y += 0.16 * Math.min(1, (-z - 0.15) * 1.4) * Math.min(1, (-sy - 0.25) * 1.8);
         }
 
-        // Subtle anatomical gyral ripple on the outer surface.
         const gyri =
           0.015 * Math.sin(z * 11 + sy * 5) * Math.cos(sx * 7) * Math.max(0, sx);
         x += gyri;
@@ -145,14 +153,13 @@ function buildBrainMesh(): Tri[] {
     );
   }
 
-  // Brainstem (midbrain -> pons bulge -> medulla)
+  // Midline brainstem (midbrain -> pons bulge -> medulla; |x| <= 0.21)
   addGrid(
     10,
     12,
     (u, v) => {
-      const t = u; // 0 (midbrain top) -> 1 (medulla bottom)
+      const t = u;
       const theta = v * Math.PI * 2;
-      // Pontine bulge around t = 0.45
       const ponsBulge = Math.exp(-Math.pow((t - 0.42) / 0.22, 2));
       const rx = 0.15 + 0.06 * ponsBulge - 0.05 * t;
       const rz = 0.14 + 0.08 * ponsBulge - 0.05 * t;
@@ -173,11 +180,9 @@ function rotatePoint(p: Vec3, yaw: number, pitch: number): Vec3 {
   const sy = Math.sin(yaw);
   const cp = Math.cos(pitch);
   const sp = Math.sin(pitch);
-  // Yaw around Y axis
   const x1 = p[0] * cy + p[2] * sy;
   const z1 = -p[0] * sy + p[2] * cy;
   const y1 = p[1];
-  // Pitch around X axis
   const y2 = y1 * cp - z1 * sp;
   const z2 = y1 * sp + z1 * cp;
   return [x1, y2, z2];
@@ -187,9 +192,12 @@ const DEFAULT_YAW = -0.78;
 const DEFAULT_PITCH = 0.24;
 
 /**
- * Interactive 3D human brain section locator (Allen Brain Atlas style).
- * Displays a translucent 3D human brain (cerebrum, cerebellum, brainstem)
- * with a live cutting plane indicating the currently viewed 2D section.
+ * Interactive 3D human brain section locator.
+ *   - Surface & midsagittal mode: displays two parallel rectangular sagittal
+ *     planes — a lateral plane (x = -0.52, clear of the midline brainstem) and
+ *     a medial/midsagittal plane (x = 0, through corpus callosum & brainstem).
+ *   - Coronal sections mode: displays all 5 coronal cutting planes simultaneously
+ *     along the anterior-posterior axis, highlighting whichever slice is hovered.
  */
 export function Brain3DLocator({
   section,
@@ -218,8 +226,8 @@ export function Brain3DLocator({
     ctx.clearRect(0, 0, width, height);
 
     const cx = width * 0.5;
-    const cy = height * 0.5;
-    const scale = Math.min(width, height) * 0.44;
+    const cy = height * 0.52;
+    const scale = Math.min(width, height) * 0.39;
     const cameraZ = 4.2;
 
     const project = (p: Vec3): [number, number, number] => {
@@ -230,7 +238,6 @@ export function Brain3DLocator({
 
     const lightDir = normalize([0.4, 0.7, 0.8]);
 
-    // Transform & sort triangles back-to-front.
     type RenderItem = {
       depth: number;
       draw: () => void;
@@ -242,33 +249,28 @@ export function Brain3DLocator({
       const r1 = rotatePoint(tri.v1, angles.yaw, angles.pitch);
       const r2 = rotatePoint(tri.v2, angles.yaw, angles.pitch);
       const n = normalize(cross(sub(r1, r0), sub(r2, r0)));
-      // Back-face cull outward-facing facets gently (keep faint back silhouettes for glass look)
       const facing = Math.abs(n[2]);
-      const ndl = Math.max(0, Math.abs(n[0] * lightDir[0] + n[1] * lightDir[1] + n[2] * lightDir[2]));
+      const ndl = Math.max(
+        0,
+        Math.abs(n[0] * lightDir[0] + n[1] * lightDir[1] + n[2] * lightDir[2]),
+      );
       const depth = (r0[2] + r1[2] + r2[2]) / 3;
       const p0 = project(tri.v0);
       const p1 = project(tri.v1);
       const p2 = project(tri.v2);
-
-      // In coronal mode, lightly tint the left hemisphere behind the cutting plane
-      const avgZ = (tri.v0[2] + tri.v1[2] + tri.v2[2]) / 3;
-      const inFrontOfSlice =
-        section.kind === "coronal" && avgZ > section.apPosition;
 
       const baseShade =
         tri.part === "brainstem"
           ? [135, 145, 160]
           : tri.part === "cerebellum"
             ? [150, 160, 175]
-            : tri.part === "left_cortex" && section.kind === "surface"
-              ? [170, 185, 205]
-              : [185, 192, 202];
+            : [185, 192, 202];
 
       const lit = 0.55 + 0.45 * ndl;
       const r = Math.min(248, Math.round(baseShade[0] * lit));
       const g = Math.min(248, Math.round(baseShade[1] * lit));
       const b = Math.min(252, Math.round(baseShade[2] * lit));
-      const alpha = inFrontOfSlice ? 0.16 : 0.28 + 0.34 * facing;
+      const alpha = 0.24 + 0.30 * facing;
 
       items.push({
         depth,
@@ -284,47 +286,123 @@ export function Brain3DLocator({
       });
     }
 
-    // Add highlighted cutting plane into depth-sorted list!
-    const planeCorners: Vec3[] =
-      section.kind === "coronal"
-        ? [
-            [-0.95, 0.98, section.apPosition],
-            [0.12, 0.98, section.apPosition],
-            [0.12, -0.88, section.apPosition],
-            [-0.95, -0.88, section.apPosition],
-          ]
-        : [
-            // Midsagittal plane along x = 0
-            [0, 0.98, 1.08],
-            [0, 0.98, -1.08],
-            [0, -0.88, -1.08],
-            [0, -0.88, 1.08],
-          ];
+    const pushPlane = (opts: {
+      corners: Vec3[];
+      fillStyle: string;
+      strokeStyle: string;
+      lineWidth: number;
+      tag?: { pos: Vec3; text: string; color: string; alpha?: number };
+    }) => {
+      const rp = opts.corners.map((c) => rotatePoint(c, angles.yaw, angles.pitch));
+      const planeDepth = rp.reduce((acc, c) => acc + c[2], 0) / 4;
+      const pp = opts.corners.map((c) => project(c));
+      items.push({
+        depth: planeDepth,
+        draw: () => {
+          ctx.beginPath();
+          ctx.moveTo(pp[0][0], pp[0][1]);
+          ctx.lineTo(pp[1][0], pp[1][1]);
+          ctx.lineTo(pp[2][0], pp[2][1]);
+          ctx.lineTo(pp[3][0], pp[3][1]);
+          ctx.closePath();
+          ctx.fillStyle = opts.fillStyle;
+          ctx.fill();
+          ctx.lineWidth = opts.lineWidth;
+          ctx.strokeStyle = opts.strokeStyle;
+          ctx.stroke();
+          if (opts.tag) {
+            const [tx, ty] = project(opts.tag.pos);
+            ctx.save();
+            ctx.globalAlpha = opts.tag.alpha ?? 1;
+            ctx.fillStyle = opts.tag.color;
+            ctx.font = "700 9.5px system-ui, -apple-system, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "bottom";
+            ctx.fillText(opts.tag.text, tx, ty);
+            ctx.restore();
+          }
+        },
+      });
+    };
 
-    const rp = planeCorners.map((c) => rotatePoint(c, angles.yaw, angles.pitch));
-    const planeDepth = rp.reduce((acc, c) => acc + c[2], 0) / 4;
-    const pp = planeCorners.map((c) => project(c));
-    const planeStroke = section.kind === "coronal" ? REGION_RING.selected : LINK.color;
+    if (section.kind === "surface") {
+      const active = section.activeSurface ?? null;
+      // 1. Medial (midsagittal) rectangular plane at x = 0 (cuts corpus callosum + brainstem)
+      pushPlane({
+        corners: [
+          [0, 0.94, 1.04],
+          [0, 0.94, -1.04],
+          [0, -0.84, -1.04],
+          [0, -0.84, 1.04],
+        ],
+        fillStyle:
+          active === "medial"
+            ? "rgba(37, 99, 235, 0.24)"
+            : active === "lateral"
+              ? "rgba(37, 99, 235, 0.05)"
+              : "rgba(37, 99, 235, 0.12)",
+        strokeStyle: LINK.color,
+        lineWidth: active === "medial" ? 2.4 : active === "lateral" ? 1.0 : 1.7,
+        tag: {
+          pos: [0, 0.92, 0.68],
+          text: "Midsagittal",
+          color: LINK.color,
+          alpha: active === "lateral" ? 0.45 : 1,
+        },
+      });
 
-    items.push({
-      depth: planeDepth,
-      draw: () => {
-        ctx.beginPath();
-        ctx.moveTo(pp[0][0], pp[0][1]);
-        ctx.lineTo(pp[1][0], pp[1][1]);
-        ctx.lineTo(pp[2][0], pp[2][1]);
-        ctx.lineTo(pp[3][0], pp[3][1]);
-        ctx.closePath();
-        ctx.fillStyle =
-          section.kind === "coronal"
-            ? "rgba(225, 29, 72, 0.16)"
-            : "rgba(37, 99, 235, 0.12)";
-        ctx.fill();
-        ctx.lineWidth = 1.8;
-        ctx.strokeStyle = planeStroke;
-        ctx.stroke();
-      },
-    });
+      // 2. Properly lateral sagittal rectangular plane at x = -0.58 (strictly lateral cerebral cortex, clear of brainstem & cerebellum)
+      pushPlane({
+        corners: [
+          [-0.58, 0.86, 0.96],
+          [-0.58, 0.86, -0.96],
+          [-0.58, -0.44, -0.96],
+          [-0.58, -0.44, 0.96],
+        ],
+        fillStyle:
+          active === "lateral"
+            ? "rgba(17, 94, 89, 0.24)"
+            : active === "medial"
+              ? "rgba(17, 94, 89, 0.05)"
+              : "rgba(17, 94, 89, 0.13)",
+        strokeStyle: TAG.experiment.color,
+        lineWidth: active === "lateral" ? 2.4 : active === "medial" ? 1.0 : 1.7,
+        tag: {
+          pos: [-0.58, -0.40, 0.80],
+          text: "Lateral",
+          color: TAG.experiment.color,
+          alpha: active === "medial" ? 0.45 : 1,
+        },
+      });
+    } else {
+      // Multi-plane coronal locator: render all 5 Allen coronal planes simultaneously!
+      const activeIdx = section.activeSlice ?? null;
+      for (const sl of section.slices) {
+        const isActive = activeIdx === sl.index;
+        const isDimmed = activeIdx !== null && !isActive;
+        pushPlane({
+          corners: [
+            [-0.92, 0.92, sl.apPosition],
+            [0.08, 0.92, sl.apPosition],
+            [0.08, -0.82, sl.apPosition],
+            [-0.92, -0.82, sl.apPosition],
+          ],
+          fillStyle: isActive
+            ? "rgba(225, 29, 72, 0.26)"
+            : isDimmed
+              ? "rgba(225, 29, 72, 0.05)"
+              : "rgba(225, 29, 72, 0.11)",
+          strokeStyle: REGION_RING.selected,
+          lineWidth: isActive ? 2.4 : isDimmed ? 0.9 : 1.4,
+          tag: {
+            pos: [-0.42, 0.92, sl.apPosition],
+            text: String(sl.index + 1),
+            color: REGION_RING.selected,
+            alpha: isDimmed ? 0.4 : 1,
+          },
+        });
+      }
+    }
 
     items.sort((a, b) => a.depth - b.depth);
     for (const it of items) it.draw();
@@ -337,13 +415,24 @@ export function Brain3DLocator({
     const axes: Array<[Vec3, string]> = [
       [[0, 0.12, 1.16], "A"],
       [[0, 0.12, -1.16], "P"],
-      [[0, 1.06, 0], "D"],
+      [[0, 1.03, -0.35], "D"],
     ];
     for (const [pos, txt] of axes) {
       const [px, py] = project(pos);
       ctx.fillText(txt, px, py);
     }
   }, [mesh, angles, section, width, height]);
+
+  const footerLabel =
+    section.kind === "surface"
+      ? section.activeSurface === "lateral"
+        ? "Lateral plane"
+        : section.activeSurface === "medial"
+          ? "Midsagittal plane"
+          : section.label
+      : section.activeSlice !== null && section.activeSlice !== undefined
+        ? (section.slices[section.activeSlice]?.label ?? section.label)
+        : section.label;
 
   return (
     <div className={styles.locatorCard} data-3d-locator>
@@ -362,7 +451,7 @@ export function Brain3DLocator({
         ref={canvasRef}
         width={width}
         height={height}
-        aria-label={`3D human brain showing ${section.label}`}
+        aria-label={`3D human brain showing ${footerLabel}`}
         className={styles.locatorCanvas}
         style={{ width, height }}
         onPointerDown={(e) => {
@@ -392,7 +481,9 @@ export function Brain3DLocator({
         }}
       />
       <div className={styles.locatorFooter}>
-        <span className={styles.locatorSectionLabel}>{section.label}</span>
+        <span className={styles.locatorSectionLabel} title={footerLabel}>
+          {footerLabel}
+        </span>
         <span className={styles.locatorDragHint}>Drag to rotate</span>
       </div>
     </div>
