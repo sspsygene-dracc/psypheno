@@ -188,14 +188,20 @@ function rotatePoint(p: Vec3, yaw: number, pitch: number): Vec3 {
   return [x1, y2, z2];
 }
 
-const DEFAULT_YAW = -0.78;
-const DEFAULT_PITCH = 0.24;
+const VIEW_ANGLES = {
+  /** Front-oblique 3/4 view showing both parallel sagittal planes side-by-side. */
+  surface: { yaw: -0.36, pitch: 0.24 },
+  /** Left-oblique view (A left, P right) spreading all 5 coronal planes 1 -> 5. */
+  coronal: { yaw: -1.12, pitch: 0.24 },
+} as const;
+
+const ROTATE_DURATION_MS = 420;
 
 /**
  * Interactive 3D human brain section locator.
- *   - Surface & midsagittal mode: displays two parallel rectangular sagittal
- *     planes — a lateral plane (x = -0.52, clear of the midline brainstem) and
- *     a medial/midsagittal plane (x = 0, through corpus callosum & brainstem).
+ *   - Lateral & midsagittal mode: displays two parallel rectangular sagittal
+ *     planes — a lateral plane (x = +0.58, clear of the midline brainstem) and
+ *     a midsagittal plane (x = 0, through corpus callosum & brainstem).
  *   - Coronal sections mode: displays all 5 coronal cutting planes simultaneously
  *     along the anterior-posterior axis, highlighting whichever slice is hovered.
  */
@@ -210,8 +216,64 @@ export function Brain3DLocator({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mesh = useMemo(() => buildBrainMesh(), []);
-  const [angles, setAngles] = useState({ yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH });
+  const [angles, setAngles] = useState<{ yaw: number; pitch: number }>(
+    () => ({ ...VIEW_ANGLES[section.kind] }),
+  );
+  const anglesRef = useRef(angles);
+  useEffect(() => {
+    anglesRef.current = angles;
+  }, [angles]);
+  const animRef = useRef<number | null>(null);
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+
+  const animateTo = (target: { yaw: number; pitch: number }) => {
+    if (animRef.current !== null) {
+      cancelAnimationFrame(animRef.current);
+      animRef.current = null;
+    }
+    if (typeof requestAnimationFrame !== "function") return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const start = { ...anglesRef.current };
+    // Take shortest angular path for yaw (normalize delta into [-pi, pi])
+    let dYaw = ((target.yaw - start.yaw + Math.PI) % (2 * Math.PI)) - Math.PI;
+    if (dYaw < -Math.PI) dYaw += 2 * Math.PI;
+    const dPitch = target.pitch - start.pitch;
+    const snap = reducedMotion || (Math.abs(dYaw) < 1e-3 && Math.abs(dPitch) < 1e-3);
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const p = snap ? 1 : Math.min(1, (now - t0) / ROTATE_DURATION_MS);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const next = {
+        yaw: start.yaw + dYaw * eased,
+        pitch: start.pitch + dPitch * eased,
+      };
+      anglesRef.current = next;
+      setAngles(next);
+      if (p < 1) {
+        animRef.current = requestAnimationFrame(step);
+      } else {
+        animRef.current = null;
+      }
+    };
+    animRef.current = requestAnimationFrame(step);
+  };
+
+  // Auto-rotate to an optimal vantage point whenever the user switches views
+  const prevKindRef = useRef<LocatorSection["kind"]>(section.kind);
+  useEffect(() => {
+    if (prevKindRef.current === section.kind) return;
+    prevKindRef.current = section.kind;
+    animateTo(VIEW_ANGLES[section.kind]);
+  }, [section.kind]);
+
+  useEffect(() => {
+    return () => {
+      if (animRef.current !== null) cancelAnimationFrame(animRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -226,8 +288,8 @@ export function Brain3DLocator({
     ctx.clearRect(0, 0, width, height);
 
     const cx = width * 0.5;
-    const cy = height * 0.52;
-    const scale = Math.min(width, height) * 0.39;
+    const cy = height * 0.5;
+    const scale = Math.min(width, height) * 0.37;
     const cameraZ = 4.2;
 
     const project = (p: Vec3): [number, number, number] => {
@@ -344,20 +406,20 @@ export function Brain3DLocator({
         strokeStyle: LINK.color,
         lineWidth: active === "medial" ? 2.4 : active === "lateral" ? 1.0 : 1.7,
         tag: {
-          pos: [0, 0.92, 0.68],
+          pos: [0, 0.96, 0.92],
           text: "Midsagittal",
           color: LINK.color,
           alpha: active === "lateral" ? 0.45 : 1,
         },
       });
 
-      // 2. Properly lateral sagittal rectangular plane at x = -0.58 (strictly lateral cerebral cortex, clear of brainstem & cerebellum)
+      // 2. Properly lateral sagittal rectangular plane at x = +0.58 (near hemisphere, strictly lateral cerebral cortex, clear of brainstem & cerebellum)
       pushPlane({
         corners: [
-          [-0.58, 0.86, 0.96],
-          [-0.58, 0.86, -0.96],
-          [-0.58, -0.44, -0.96],
-          [-0.58, -0.44, 0.96],
+          [0.58, 0.86, 0.96],
+          [0.58, 0.86, -0.96],
+          [0.58, -0.44, -0.96],
+          [0.58, -0.44, 0.96],
         ],
         fillStyle:
           active === "lateral"
@@ -368,7 +430,7 @@ export function Brain3DLocator({
         strokeStyle: TAG.experiment.color,
         lineWidth: active === "lateral" ? 2.4 : active === "medial" ? 1.0 : 1.7,
         tag: {
-          pos: [-0.58, -0.40, 0.80],
+          pos: [0.58, -0.40, 0.72],
           text: "Lateral",
           color: TAG.experiment.color,
           alpha: active === "medial" ? 0.45 : 1,
@@ -382,10 +444,10 @@ export function Brain3DLocator({
         const isDimmed = activeIdx !== null && !isActive;
         pushPlane({
           corners: [
-            [-0.92, 0.92, sl.apPosition],
-            [0.08, 0.92, sl.apPosition],
-            [0.08, -0.82, sl.apPosition],
-            [-0.92, -0.82, sl.apPosition],
+            [-0.08, 0.92, sl.apPosition],
+            [0.92, 0.92, sl.apPosition],
+            [0.92, -0.82, sl.apPosition],
+            [-0.08, -0.82, sl.apPosition],
           ],
           fillStyle: isActive
             ? "rgba(225, 29, 72, 0.26)"
@@ -395,7 +457,7 @@ export function Brain3DLocator({
           strokeStyle: REGION_RING.selected,
           lineWidth: isActive ? 2.4 : isDimmed ? 0.9 : 1.4,
           tag: {
-            pos: [-0.42, 0.92, sl.apPosition],
+            pos: [0.42, 0.92, sl.apPosition],
             text: String(sl.index + 1),
             color: REGION_RING.selected,
             alpha: isDimmed ? 0.4 : 1,
@@ -415,7 +477,7 @@ export function Brain3DLocator({
     const axes: Array<[Vec3, string]> = [
       [[0, 0.12, 1.16], "A"],
       [[0, 0.12, -1.16], "P"],
-      [[0, 1.03, -0.35], "D"],
+      [[0, 1.12, -0.55], "D"],
     ];
     for (const [pos, txt] of axes) {
       const [px, py] = project(pos);
@@ -441,7 +503,7 @@ export function Brain3DLocator({
         <button
           type="button"
           className={styles.locatorResetBtn}
-          onClick={() => setAngles({ yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH })}
+          onClick={() => animateTo(VIEW_ANGLES[section.kind])}
           title="Reset 3D orientation"
         >
           Reset
@@ -455,12 +517,16 @@ export function Brain3DLocator({
         className={styles.locatorCanvas}
         style={{ width, height }}
         onPointerDown={(e) => {
+          if (animRef.current !== null) {
+            cancelAnimationFrame(animRef.current);
+            animRef.current = null;
+          }
           (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
           dragRef.current = {
             x: e.clientX,
             y: e.clientY,
-            yaw: angles.yaw,
-            pitch: angles.pitch,
+            yaw: anglesRef.current.yaw,
+            pitch: anglesRef.current.pitch,
           };
         }}
         onPointerMove={(e) => {
@@ -468,10 +534,12 @@ export function Brain3DLocator({
           if (!d) return;
           const dx = e.clientX - d.x;
           const dy = e.clientY - d.y;
-          setAngles({
+          const next = {
             yaw: d.yaw + dx * 0.012,
             pitch: Math.max(-1.1, Math.min(1.1, d.pitch + dy * 0.012)),
-          });
+          };
+          anglesRef.current = next;
+          setAngles(next);
         }}
         onPointerUp={() => {
           dragRef.current = null;

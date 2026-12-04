@@ -164,7 +164,6 @@ export function RegionStructureTree({
     >
       <div className={styles.treeHeader}>
         <h2 className={styles.treeTitle}>Structures</h2>
-        <span className={styles.treeHint}>Hover or click</span>
       </div>
       <ul className={styles.treeList}>
         {BRAIN_HIERARCHY[view].map((root) => renderNode(root, 0))}

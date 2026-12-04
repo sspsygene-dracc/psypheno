@@ -4,7 +4,6 @@ import type { Dataset } from "@/components/DatasetItem";
 import { datasetHref } from "@/lib/dataset-format";
 import { modelSystemLabel, stageLabel } from "@/lib/dataset-tags";
 import {
-  IN_VITRO_STROKE,
   SOURCES,
   STUDY_KIND_DESCRIPTIONS,
   STUDY_KIND_LABELS,
@@ -17,7 +16,7 @@ import {
 } from "@/lib/brain-regions";
 import type { RegionGenesResponse, RegionGenesTable } from "@/pages/api/region-genes";
 import type { GeneRef, GeneRegionsTable } from "@/pages/api/gene-regions";
-import { IN_VITRO, LINK, ROLE, TAG, TAG_NAME } from "@/lib/palette";
+import { IN_VITRO, LINK, TAG, TAG_NAME } from "@/lib/palette";
 
 export type AssayLabeler = (d: Dataset) => string;
 
@@ -133,15 +132,11 @@ function GeneRoleLine({ d, gene }: { d: Dataset; gene: GeneInPanel }) {
       <Link
         href={href}
         title={`Gene role: ${title}`}
-        style={{
-          ...chip,
-          textDecoration: "none",
-          ...(role.role === "measured" ? ROLE.measured : ROLE.perturbed),
-        }}
+        style={{ ...linkStyle, fontWeight: 600 }}
       >
         {text}
       </Link>{" "}
-      <span style={{ color: "#6b7280" }}>{ROLE_TEXT[role.role]}</span>
+      <span style={{ color: "#6b7280" }}>— {ROLE_TEXT[role.role]}</span>
       {role.nSig !== undefined && role.nMeasured !== undefined && (
         <span style={{ marginLeft: 6 }}>
           · {role.nSig.toLocaleString()} of {role.nMeasured.toLocaleString()} readouts significant
@@ -168,29 +163,31 @@ function DatasetRow({
       ? [...allTerms.slice(0, MAX_TERMS), `+${allTerms.length - MAX_TERMS} more`]
       : allTerms;
   const inVitro = isInVitro(d);
+  const kindLabel = STUDY_KIND_LABELS[studyKind(d)];
   return (
     <li
       data-table={d.table_name}
       style={{ padding: "6px 0", borderTop: "1px solid #f1f3f5", listStyle: "none" }}
     >
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "baseline" }}>
+      <div>
         <Link href={datasetHref(d)} style={{ ...linkStyle, fontWeight: 600, fontSize: 14 }}>
           {datasetTitle(d)}
         </Link>
-        <KindChip kind={studyKind(d)} />
       </div>
       {gene && <GeneRoleLine d={d} gene={gene} />}
       <div style={{ fontSize: 12, color: "#6b7280", marginTop: 2 }}>
-        {inVitro && <span>{modelSystemLabel(d.model_system ?? "")} · </span>}
+        <span>{kindLabel}</span>
+        {inVitro && <span> · {modelSystemLabel(d.model_system ?? "")}</span>}
         {terms.length > 0 && (
           <span title={`Tagged anatomy${inVitro ? " (intended identity)" : ""}: ${allTerms.join(", ")}`}>
+            {" · "}
             {terms.join(", ")}
           </span>
         )}
         {d.table_name === "shi_2026_deseq2" && (
           <span> (resolved via cell-class anatomy)</span>
         )}
-        {stage && <span>{terms.length > 0 ? " · " : ""}{stage}</span>}
+        {stage && <span> · {stage}</span>}
         <span>
           {" · "}
           <Link href={datasetHref(d)} style={linkStyle}>
@@ -240,19 +237,9 @@ export function DatasetGroups({
           <div
             key={src.key}
             data-source={src.key}
-            style={{
-              marginBottom: 10,
-              ...(inVitro
-                ? {
-                    border: `1.5px dashed ${IN_VITRO_STROKE}`,
-                    background: IN_VITRO.tint,
-                    borderRadius: 8,
-                    padding: "6px 10px",
-                  }
-                : {}),
-            }}
+            style={{ marginBottom: 10 }}
           >
-            <div style={{ fontSize: 13, fontWeight: 700, color: inVitro ? IN_VITRO.pill.color : "#1f2937" }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#1f2937" }}>
               {src.label} <span style={{ fontWeight: 400, color: "#6b7280" }}>({inSource.length})</span>
             </div>
             {inVitro && (

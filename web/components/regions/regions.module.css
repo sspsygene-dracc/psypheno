@@ -493,18 +493,9 @@
 
 .explorerGrid {
   display: grid;
-  grid-template-columns: 235px minmax(0, 1.35fr) minmax(300px, 0.95fr);
+  grid-template-columns: 235px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
-}
-
-@media (max-width: 1120px) {
-  .explorerGrid {
-    grid-template-columns: 220px minmax(0, 1fr);
-  }
-  .inspectorColumn {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (max-width: 780px) {
@@ -522,10 +513,6 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-}
-
-.inspectorColumn {
-  min-width: 0;
 }
 
 /* Mode switcher & quick gene examples */
@@ -613,58 +600,6 @@
   color: #6b7280;
 }
 
-/* Anchored live hover inspect bar (fixed single-line height prevents layout jitter) */
-.hoverBar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: nowrap;
-  padding: 0 10px;
-  margin-bottom: 10px;
-  border-radius: 6px;
-  background: #f8fafc;
-  border: 1px solid #e5e7eb;
-  font-size: 12px;
-  height: 32px;
-  overflow: hidden;
-  box-sizing: border-box;
-}
-
-.hoverBarLeft {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hoverBarPrimary {
-  font-weight: 600;
-  color: #1f2937;
-}
-
-.hoverBarSub {
-  color: #4b5563;
-  margin-left: 6px;
-}
-
-.hoverBarMetric {
-  flex: 0 0 auto;
-  white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  color: #1f2937;
-  font-variant-numeric: tabular-nums;
-}
-
-.hoverBarPlaceholder {
-  color: #6b7280;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Synchronized Structure Tree (left rail) */
 .treeCard {
   background: #ffffff;
@@ -689,11 +624,6 @@
   letter-spacing: 0.4px;
   color: #374151;
   margin: 0;
-}
-
-.treeHint {
-  font-size: 11px;
-  color: #6b7280;
 }
 
 .treeList {

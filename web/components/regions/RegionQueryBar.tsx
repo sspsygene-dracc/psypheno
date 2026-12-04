@@ -216,7 +216,7 @@ export function GeneBanner({
       {offPage > 0 &&
         ` ${offPage} more have no anatomy tag (e.g. curated resources) and are not shown here.`}{" "}
       <Link href={searchHref} className={styles.bannerLink}>
-        all results in the gene search
+        Show raw data tables for this search
       </Link>
       {data.excluded.length > 0 && (
         <div className={styles.bannerExcluded}>

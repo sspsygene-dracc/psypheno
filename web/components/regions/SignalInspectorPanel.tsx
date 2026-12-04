@@ -616,7 +616,7 @@ export function SignalInspectorPanel({
 
         <p className={styles.introPara} style={{ marginTop: 10 }}>
           <Link href={geneSearchHref} style={linkStyle}>
-            → Open {queryDisplay} in gene search
+            → Show raw data tables for {queryDisplay}
           </Link>
         </p>
 
@@ -667,7 +667,7 @@ export function SignalInspectorPanel({
 
       <div className={styles.panelLinks}>
         <Link href={geneSearchHref} style={linkStyle}>
-          → Open {queryDisplay} in gene search
+          → Show raw data tables for {queryDisplay}
         </Link>
       </div>
 
