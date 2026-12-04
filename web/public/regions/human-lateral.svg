@@ -1,8 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 357.1">
-  <!-- ggsegDKT (Desikan-Killiany-Tourville atlas, CC0), lateral view of the left hemisphere.
-       Parcels grouped into lobes by web/lib/regions/dkt-lobes.json.
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 424">
+  <!-- ggsegDKT (Desikan-Killiany-Tourville atlas, CC0), lateral view of the left hemisphere,
+       augmented with anatomical cerebellum and brainstem silhouettes so the full
+       human brain reads clearly. Parcels grouped into lobes by web/lib/regions/dkt-lobes.json.
        Built by data/regions/build_human_svg.py (see makeDoc.txt);
        contract in web/public/regions/README.txt. -->
+  <!-- Anatomical brainstem (pons & medulla) and cerebellum tucked beneath occipital/temporal lobes -->
+  <path data-region="hindbrain" d="M276,326 C268,342 269,360 282,374 C287,384 294,400 299,414 L331,414 C329,394 331,376 336,356 L338,314 Z"/>
+  <path data-region="cerebellum" d="M332,312 C356,294 398,284 446,277 C468,282 480,298 477,320 C473,346 450,367 416,374 C382,380 347,368 331,348 C327,336 327,322 332,312 Z"/>
+  <g fill="none" stroke="#6b7280" stroke-opacity="0.38" stroke-width="1" stroke-linecap="round" pointer-events="none">
+    <!-- Subtle cerebellar folia lines -->
+    <path d="M342,318 C374,308 424,300 468,298"/>
+    <path d="M338,329 C376,320 428,312 473,312"/>
+    <path d="M339,340 C378,332 428,326 468,328"/>
+    <path d="M347,351 C382,345 426,341 458,344"/>
+    <path d="M362,361 C390,358 420,356 442,358"/>
+    <!-- Subtle pontine transverse ridge -->
+    <path d="M278,348 C294,354 312,354 328,348"/>
+  </g>
   <path data-region="frontal" data-dkt="precentral" fill-rule="evenodd" d="M185.7,210.4 L178.9,206.8 L185.1,200.6 L181.1,199.7 L182.6,195.3 L173.6,186.1 L176,180.1 L170.7,176.6 L169.6,167.4 L164.9,163.6 L165.1,153.4 L159.9,148.7 L163.8,130.2 L169.4,126.9 L172.5,116.3 L179.1,112.5 L187.2,94 L194.7,90.5 L198.1,84.8 L195.3,80.8 L210.7,61.6 L205.2,57.4 L208.1,53.3 L200.4,48.3 L222.6,30.1 L221.5,27.3 L241.3,14.8 L302.3,8 L296.3,9.4 L271.2,46.9 L221.3,133.8 L217.1,172.6 L211.9,180.9 L216.5,182.9 L215.8,188 L220.3,188.8 L216.6,193.9 L223,196.9 L216.2,200.8 L221,201.7 L196.7,214.6 L180.5,215.4 L185.7,210.4Z"/>
   <path data-region="frontal" data-dkt="superiorfrontal" fill-rule="evenodd" d="M8,209.5 L12.3,182.7 L25.4,152.5 L47.8,119.9 L77,90.5 L109.1,66.1 L148.8,44.3 L193.9,26.4 L242.1,15.4 L221.5,27.3 L222.6,30.1 L205.6,43.3 L142.5,65.2 L78.1,107.3 L37.1,156.8 L25.2,181.1 L15,214.2 L14.4,248.2 L8.8,232.5 L8,209.5Z"/>
   <path data-region="parietal" data-dkt="supramarginal" fill-rule="evenodd" d="M266.4,192.5 L268.1,180 L263,178.3 L273.4,165.3 L270.4,144.6 L274.9,140.5 L278.4,115 L283.9,106.9 L324.1,78.8 L375.9,96 L373.1,98.1 L377.4,103.5 L372.4,110.3 L375.9,122.4 L372.4,125.5 L376.5,131.6 L375.2,148 L381,156.8 L377.8,166.5 L350,171.1 L346,167.8 L292.4,187.3 L279.6,197 L273.1,198 L266.4,192.5Z"/>
@@ -28,10 +42,14 @@
     <path data-outline="insula" d="M131.1,276.8 L150.2,301.1 L170.3,309.8 L172.8,293.1 L177.8,291.7 L188.5,272.2 L193.5,271.8 L200.6,261.7 L219.8,248.8 L243.3,221.1 L249.4,219.5 L273.7,198.3 L264.3,193.6 L247.6,196.6 L218.5,203.9 L195.9,214.8 L174.1,215.6 L155.1,226.6 L138.7,230.8 L132.5,245.9 L124.8,249.7 L131.1,276.8Z"/>
     <path data-outline="temporal" d="M205.3,347.4 L229.3,349.1 L246.8,345.1 L346.2,308.1 L440.9,282.6 L427.4,281.6 L433.2,277.4 L419.5,275 L415.3,266.7 L419.4,261.3 L414.4,254.2 L430.6,233.5 L430.1,221.3 L417.9,203 L418.9,195.1 L412.4,194.9 L406.6,186.5 L385.8,182.1 L383.9,169.6 L378.6,170.4 L376.2,166.8 L367.2,169.9 L363.8,166.6 L350,171.1 L346,167.8 L285,191.5 L281.3,196 L281.6,197.1 L266.9,201.5 L250,219.1 L243.3,221.1 L237,228.8 L237,228.8 L219.3,249.4 L200.6,261.7 L193.5,271.8 L188.5,272.2 L177.8,291.7 L171.7,295.6 L169.8,307.8 L190.6,337.7 L197.7,341.7 L198.2,343.8 L207.3,346.7 L205.3,347.4Z"/>
     <path data-outline="occipital" d="M421.8,275.8 L433.2,277.4 L427.9,281.8 L454,279.5 L481.8,269.6 L503.5,252.5 L512,228.6 L510.5,210.5 L486.5,158.2 L485.8,161.8 L480.5,157.3 L483.9,164.5 L477.2,158.8 L488.1,182.9 L485.2,184.2 L486.4,200 L482.1,200 L473.3,209.7 L454.9,208.4 L447.1,202.8 L443.8,208.2 L432.1,209.2 L427.3,215.8 L430.6,233.5 L414.1,254.8 L419.5,261.8 L415.3,267.2 L421.8,275.8Z"/>
+    <path data-outline="cerebellum" d="M332,312 C356,294 398,284 446,277 C468,282 480,298 477,320 C473,346 450,367 416,374 C382,380 347,368 331,348 C327,336 327,322 332,312 Z"/>
+    <path data-outline="hindbrain" d="M276,326 C268,342 269,360 282,374 C287,384 294,400 299,414 L331,414 C329,394 331,376 336,356 L338,314 Z"/>
   </g>
   <text data-label-for="frontal" data-ink="auto" x="119.6" y="166.6">Frontal</text>
   <text data-label-for="parietal" data-ink="auto" x="344.1" y="99.3">Parietal</text>
   <text data-label-for="insula" data-ink="auto" x="167.9" y="259.7">Insula</text>
   <text data-label-for="temporal" data-ink="auto" x="311.8" y="261.7">Temporal</text>
   <text data-label-for="occipital" data-ink="auto" x="470" y="226.2">Occipital</text>
+  <text data-label-for="cerebellum" data-ink="auto" x="406" y="336">Cerebellum</text>
+  <text data-label-for="hindbrain" x="266" y="400" text-anchor="end">Brainstem</text>
 </svg>

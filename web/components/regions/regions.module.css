@@ -488,3 +488,837 @@
   font-size: 12px;
   color: #6b7280;
 }
+
+/* ── Allen-style Explorer workstation layout ─────────────────────────── */
+
+.explorerGrid {
+  display: grid;
+  grid-template-columns: 235px minmax(0, 1.35fr) minmax(300px, 0.95fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1120px) {
+  .explorerGrid {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .inspectorColumn {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 780px) {
+  .explorerGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.treeColumn {
+  min-width: 0;
+}
+
+.canvasColumn {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.inspectorColumn {
+  min-width: 0;
+}
+
+/* Mode switcher & quick gene examples */
+.modeBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.modeGroup {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.exampleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #4b5563;
+}
+
+.exampleChip {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.exampleChip:hover {
+  background: #f3f4f6;
+}
+
+/* Side-by-side multi-view brain canvas (Human lateral + medial) */
+.dualBrainGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .dualBrainGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.singleBrainWrap {
+  max-width: 680px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.brainPane {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.brainPaneLabel {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #4b5563;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.brainPaneSub {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #6b7280;
+}
+
+/* Anchored live hover inspect bar */
+.hoverBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  font-size: 12px;
+  min-height: 31px;
+  box-sizing: border-box;
+}
+
+.hoverBarPrimary {
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.hoverBarSub {
+  color: #4b5563;
+  margin-left: 6px;
+}
+
+.hoverBarMetric {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #1f2937;
+  font-variant-numeric: tabular-nums;
+}
+
+.hoverBarPlaceholder {
+  color: #6b7280;
+}
+
+/* Synchronized Structure Tree (left rail) */
+.treeCard {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 10px 8px;
+}
+
+.treeHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 6px 6px;
+  border-bottom: 1px solid #f3f4f6;
+  margin-bottom: 4px;
+}
+
+.treeTitle {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #374151;
+  margin: 0;
+}
+
+.treeHint {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.treeList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.treeItem {
+  margin: 0;
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 5px;
+  padding-right: 4px;
+}
+
+.treeCaretBtn {
+  border: none;
+  background: none;
+  color: #6b7280;
+  cursor: pointer;
+  width: 16px;
+  height: 22px;
+  padding: 0;
+  font-size: 11px;
+  flex: 0 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.treeCaretSpacer {
+  width: 16px;
+  flex: 0 0 16px;
+}
+
+.treeLabelBtn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: none;
+  text-align: left;
+  padding: 4px 4px;
+  cursor: pointer;
+  color: #1f2937;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.treeGroupLabel {
+  flex: 1 1 auto;
+  padding: 4px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.treeSwatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  flex: 0 0 11px;
+  box-sizing: border-box;
+}
+
+.treeLabelText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.treeValue {
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  color: #4b5563;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signal legend ramp */
+.rampBarWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rampBar {
+  display: inline-flex;
+  height: 12px;
+  width: 75px;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid #d1d5db;
+}
+
+.rampStop {
+  flex: 1;
+  height: 100%;
+}
+
+/* Signal charts (Brodmann bars & Shi multi-region cards) */
+.signalChartSection {
+  margin-top: 14px;
+  border-top: 1px solid #e5e7eb;
+  padding-top: 12px;
+}
+
+.signalChartHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.contrastToggle {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.barList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.barRow {
+  display: grid;
+  grid-template-columns: minmax(135px, 1.1fr) minmax(110px, 1fr) minmax(115px, auto);
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #1f2937;
+}
+
+@media (max-width: 600px) {
+  .barRow {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+
+.barLabelCol {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.barShortLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f2937;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.barTagMuted {
+  font-size: 10px;
+  font-weight: 600;
+  color: #6b7280;
+  background: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.barSubLabel {
+  font-size: 11px;
+  color: #6b7280;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.barTrack {
+  position: relative;
+  height: 12px;
+  background: #f3f4f6;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.barZeroLine {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #9ca3af;
+}
+
+.barFill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 2px;
+}
+
+.barNums {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.barLfc {
+  font-weight: 700;
+  color: #1f2937;
+  min-width: 44px;
+  text-align: right;
+}
+
+.barFdr {
+  color: #6b7280;
+  min-width: 72px;
+  text-align: right;
+}
+
+.multiClassGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.multiClassCard {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 7px 9px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #ffffff;
+  cursor: pointer;
+  color: #1f2937;
+}
+
+.multiClassCard:hover {
+  background: #f9fafb;
+}
+
+.multiClassBadge {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.multiClassBody {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.multiClassName {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f2937;
+  line-height: 1.3;
+}
+
+.multiClassMeta {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+/* Signal Inspector Panel */
+.signalClassList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.signalClassCard {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #ffffff;
+}
+
+.signalClassHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.signalClassName {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.signalClassCount {
+  font-size: 12px;
+  color: #374151;
+  white-space: nowrap;
+}
+
+.signalClassSub {
+  font-size: 12px;
+  color: #4b5563;
+  margin-top: 2px;
+}
+
+.signalClassNote {
+  font-size: 11px;
+  color: #6b7280;
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+.areaStatPair {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: #1f2937;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.topDegChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.topDegChip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+  font-size: 11px;
+  padding: 2px 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 5px;
+  background: #f9fafb;
+  color: #1f2937;
+  text-decoration: none;
+}
+
+.topDegChip:hover {
+  background: #f3f4f6;
+}
+
+.topDegName {
+  font-weight: 600;
+}
+
+.summaryStatGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.summaryStatBox {
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: #f9fafb;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.summaryStatLabel {
+  font-size: 11px;
+  font-weight: 700;
+  color: #4b5563;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.summaryStatVal {
+  font-size: 12px;
+  color: #1f2937;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.caveatBox {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.compactList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #374151;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scTableWrap {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.scTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.scTable th {
+  position: sticky;
+  top: 0;
+  background: #f9fafb;
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid #e5e7eb;
+  font-weight: 700;
+  color: #374151;
+}
+
+.scTable td {
+  padding: 4px 6px;
+  border-top: 1px solid #f3f4f6;
+  color: #1f2937;
+}
+
+.signalPromptBox {
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: #f8fafc;
+  font-size: 13px;
+  color: #374151;
+}
+
+/* Mode button with InfoTooltip */
+.modeBtnWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Interactive 3D brain section locator */
+.locatorCard {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.locatorHeader {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+
+.locatorTitle {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #374151;
+}
+
+.locatorResetBtn {
+  border: none;
+  background: none;
+  color: #6b7280;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 2px;
+  text-decoration: underline;
+}
+
+.locatorResetBtn:hover {
+  color: #1f2937;
+}
+
+.locatorCanvas {
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.locatorCanvas:active {
+  cursor: grabbing;
+}
+
+.locatorFooter {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 4px;
+  border-top: 1px solid #f3f4f6;
+  padding-top: 4px;
+}
+
+.locatorSectionLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: #1f2937;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.locatorDragHint {
+  font-size: 10px;
+  color: #6b7280;
+  flex-shrink: 0;
+}
+
+/* Allen Coronal Section Scrubber */
+.coronalBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+}
+
+.coronalSliderRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: #4b5563;
+}
+
+.coronalSlider {
+  flex: 1;
+  cursor: pointer;
+}
+
+.coronalPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.coronalPill {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #374151;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.coronalPill:hover {
+  background: #f3f4f6;
+}
+
+.coronalCanvasWrap {
+  max-width: 295px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* Right-hand side explainer card ("How colours are computed") */
+.explainerCard {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin: 10px 0;
+}
+
+.explainerHeading {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f2937;
+  margin-bottom: 4px;
+}
+
+.explainerText {
+  font-size: 12px;
+  color: #4b5563;
+  margin: 0 0 5px;
+  line-height: 1.45;
+}
+
+.explainerText:last-child {
+  margin-bottom: 0;
+}
+
+/* Cross-species / mode hint banner */
+.speciesBanner {
+  padding: 7px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

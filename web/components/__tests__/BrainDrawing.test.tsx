@@ -135,4 +135,75 @@ describe("BrainDrawing", () => {
     expect(screen.getByRole("button", { name: "Bump 1" })).toBeInTheDocument();
     expect(paintCalls).toHaveBeenCalledTimes(initialCalls);
   });
+
+  it("supports parcel-level painting, parcel rings, hidden labels, and onHoverSub/onSelectSub", async () => {
+    const PARCEL_SVG = `
+      <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+        <path data-region="frontal" data-dkt="parsopercularis" d="M10 10 H40 V40 H10 Z" />
+        <path data-region="frontal" data-dkt="lateralorbitofrontal" d="M45 10 H80 V40 H45 Z" />
+        <text data-label-for="frontal" x="30" y="30">Frontal</text>
+      </svg>
+    `;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => PARCEL_SVG,
+    }) as typeof fetch;
+
+    const onHoverSub = vi.fn();
+    const onSelectSub = vi.fn();
+    const paint = (): RegionPaint => ({
+      fill: "#f1f5f9",
+      ink: "#1f2937",
+      countText: "",
+      ariaLabel: "Frontal",
+    });
+    const paintParcel = (dkt: string): RegionPaint | null =>
+      dkt === "parsopercularis"
+        ? {
+            fill: "#ef4444",
+            ink: "#ffffff",
+            countText: "",
+            ariaLabel: "Pars opercularis: +0.50",
+          }
+        : null;
+
+    render(
+      <BrainDrawing
+        drawing={makeDrawing("/regions/test-brain-parcel.svg")}
+        paint={paint}
+        paintParcel={paintParcel}
+        rings={[]}
+        parcelRings={[{ dkt: "parsopercularis", style: "significant" }]}
+        selectedKey={null}
+        showLabels={false}
+        onHoverSub={onHoverSub}
+        onSelect={vi.fn()}
+        onSelectSub={onSelectSub}
+      />,
+    );
+
+    const parcelBtn = await screen.findByRole("button", {
+      name: "Pars opercularis: +0.50",
+    });
+    expect(document.querySelector('[data-ring="significant"]')).toBeInTheDocument();
+    const labelEl = document.querySelector("text[data-label-for='frontal']") as SVGTextElement;
+    expect(labelEl.style.display).toBe("none");
+
+    fireEvent.mouseMove(parcelBtn);
+    expect(onHoverSub).toHaveBeenCalledWith({
+      regionKey: "frontal",
+      dkt: "parsopercularis",
+      allenAcronym: undefined,
+      allenName: undefined,
+      allenId: undefined,
+    });
+    fireEvent.click(parcelBtn);
+    expect(onSelectSub).toHaveBeenCalledWith({
+      regionKey: "frontal",
+      dkt: "parsopercularis",
+      allenAcronym: undefined,
+      allenName: undefined,
+      allenId: undefined,
+    });
+  });
 });

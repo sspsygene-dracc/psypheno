@@ -116,6 +116,7 @@ describe("API route hardening", () => {
       ["modalities", () => import("@/pages/api/modalities")],
       ["publications", () => import("@/pages/api/publications")],
       ["region-genes", () => import("@/pages/api/region-genes")],
+      ["region-signal", () => import("@/pages/api/region-signal")],
       ["search-text", () => import("@/pages/api/search-text")],
     ];
 

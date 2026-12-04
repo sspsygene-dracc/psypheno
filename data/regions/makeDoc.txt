@@ -65,6 +65,38 @@ Rscript "$REPO/data/regions/export_dkt_polygons.R" sysdata.rda dkt.json
 geo-venv/bin/python "$REPO/data/regions/build_human_svg.py" \
   dkt.json "$REPO/web/lib/regions/dkt-lobes.json" "$REPO/web/public/regions"
 
+# ── Human coronal sections: Allen Human Reference Atlas (34 years) ───────
+# Source: Allen Institute for Brain Science, Allen Human Reference Atlas,
+# atlas id 265297126 ("Human, 34 years, Cortex - Mod. Brodmann"), graphic
+# groups 265297119 ("Atlas - Human") + 266932194 ("Atlas - Human Gyri"),
+# plus human structure ontology (graph_id 10).
+# Five canonical anterior -> posterior coronal sections (left hemisphere):
+#   102291549 (sec 550)  Prefrontal / anterior frontal
+#   111257757 (sec 978)  Striatum & insula
+#   112282851 (sec 1409) Thalamus, hypothalamus & hippocampus
+#   112360888 (sec 1552) Midbrain, thalamus & hippocampus
+#   112363012 (sec 2079) Cerebellum, pons/medulla & occipital
+# Credit shown under the drawing: "Image credit: Allen Institute"
+# (https://alleninstitute.org/citation-policy/).
+# Downloaded 2026-12-04.
+curl -s -g -o structures_human.json \
+  "http://api.brain-map.org/api/v2/data/query.json?criteria=model::Structure,rma::criteria,[graph_id\$eq10],rma::options[num_rows\$eqall][order\$eq'structures.graph_order']"
+for pair in \
+  "102291549:human-coronal-1.svg" \
+  "111257757:human-coronal-2.svg" \
+  "112282851:human-coronal-3.svg" \
+  "112360888:human-coronal-4.svg" \
+  "112363012:human-coronal-5.svg"; do
+  sid="${pair%%:*}"
+  out="${pair##*:}"
+  curl -s -o "human_${sid}.svg" \
+    "http://api.brain-map.org/api/v2/svg_download/${sid}?groups=265297119,266932194"
+  python3 "$REPO/data/regions/build_human_coronal_svg.py" \
+    "human_${sid}.svg" structures_human.json \
+    "$REPO/web/lib/regions/allen-human-regions.json" \
+    "$REPO/web/public/regions/${out}"
+done
+
 # ── Zebrafish ────────────────────────────────────────────────────────────
 # No zebrafish drawing: zebrafish data is shown on the human (and mouse)
 # drawings through the source toggle, at the level its anatomy tags allow

@@ -65,6 +65,14 @@ const HINDBRAIN = "UBERON:0002028";
 const WHOLE_ORGANISM = "UBERON:0000468";
 
 const HUMAN_LOBES = ["frontal", "parietal", "temporal", "occipital", "cingulate", "insula"];
+const HUMAN_FOREBRAIN = [
+  ...HUMAN_LOBES,
+  "hippocampus",
+  "striatum",
+  "thalamus",
+  "hypothalamus",
+];
+const HUMAN_DRAWN = [...HUMAN_FOREBRAIN, "midbrain", "cerebellum", "hindbrain"];
 
 const NOT_REGION_SPECIFIC: RegionDef = {
   key: "none",
@@ -130,8 +138,73 @@ const HUMAN_REGIONS: RegionDef[] = [
     match: ["UBERON:0002022"],
     filterGroup: "UBERON:0002022",
   },
-  // The human drawings (ggsegDKT) show the cortex only. Everything tagged
-  // above the lobe level goes in a bucket, narrowest first.
+  {
+    key: "hippocampus",
+    label: "Hippocampal formation",
+    kind: "drawn",
+    uberon: "UBERON:0002421",
+    match: ["UBERON:0002421"],
+    filterGroup: "UBERON:0002421",
+    note: "Hippocampus (CA1–CA4, dentate gyrus, subiculum); visible in the Allen coronal sections.",
+  },
+  {
+    key: "striatum",
+    label: "Striatum",
+    kind: "drawn",
+    uberon: "UBERON:0002435",
+    match: ["UBERON:0002435"],
+    filterGroup: "UBERON:0002435",
+    note: "Caudate nucleus, putamen, and nucleus accumbens; visible in the Allen coronal sections.",
+  },
+  {
+    key: "thalamus",
+    label: "Thalamus",
+    kind: "drawn",
+    uberon: "UBERON:0001897",
+    match: ["UBERON:0001897"],
+    filterGroup: "UBERON:0001897",
+    note: "Dorsal thalamus and epithalamus; visible in the midsagittal and coronal sections.",
+  },
+  {
+    key: "hypothalamus",
+    label: "Hypothalamus",
+    kind: "drawn",
+    uberon: "UBERON:0001898",
+    match: ["UBERON:0001898"],
+    filterGroup: "UBERON:0001898",
+    note: "Ventral diencephalon; visible in the midsagittal and coronal sections.",
+  },
+  {
+    key: "midbrain",
+    label: "Midbrain",
+    kind: "drawn",
+    uberon: "UBERON:0001891",
+    match: ["UBERON:0001891"],
+    filterGroup: "UBERON:0001891",
+    note: "Mesencephalon (tectum, tegmentum, substantia nigra, VTA); visible in midsagittal and coronal sections.",
+  },
+  {
+    key: "cerebellum",
+    label: "Cerebellum",
+    kind: "drawn",
+    uberon: "UBERON:0002037",
+    match: ["UBERON:0002037"],
+    filterGroup: "UBERON:0002037",
+    note: "Cerebellar cortex and deep cerebellar nuclei.",
+  },
+  {
+    key: "hindbrain",
+    label: "Pons and medulla",
+    kind: "drawn",
+    uberon: HINDBRAIN,
+    // Not closureHits(hindbrain): UBERON puts the cerebellum in the hindbrain,
+    // and the cerebellum is drawn separately.
+    match: ["UBERON:0000988", "UBERON:0001896"],
+    exact: [HINDBRAIN, "UBERON:0002298"],
+    filterGroup: HINDBRAIN,
+    note: "Brainstem below the midbrain: pons and medulla oblongata.",
+  },
+  // Datasets tagged above a drawn structure go in a coarse bucket, narrowest first.
   {
     key: "cortex",
     label: "Cerebral cortex, no lobe given",
@@ -142,18 +215,18 @@ const HUMAN_REGIONS: RegionDef[] = [
     covers: HUMAN_LOBES,
     filterGroup: CEREBRAL_CORTEX,
     note:
-      "Tagged “cerebral cortex” without a lobe, e.g. mouse cortex, cortical organoids, fetal cortical cultures. They cover the whole cortex, so they are not counted in any lobe.",
+      "Tagged “cerebral cortex” without a lobe (e.g. whole-cortex samples or cortical organoids). Not counted in any single lobe.",
   },
   {
     key: "forebrain",
-    label: "Forebrain, no lobe given",
+    label: "Forebrain, no subregion given",
     kind: "coarse",
     uberon: FOREBRAIN,
     match: [FOREBRAIN],
-    covers: HUMAN_LOBES,
+    covers: HUMAN_FOREBRAIN,
     filterGroup: FOREBRAIN,
     note:
-      "Tagged forebrain or telencephalon (e.g. forebrain-patterned neurons, telencephalic organoids), or a subcortical forebrain structure this cortical drawing does not show.",
+      "Tagged forebrain or telencephalon without a finer structure (e.g. forebrain-patterned organoids or neurons).",
   },
   {
     key: "brain",
@@ -161,10 +234,10 @@ const HUMAN_REGIONS: RegionDef[] = [
     kind: "coarse",
     uberon: BRAIN,
     match: [BRAIN],
-    covers: HUMAN_LOBES,
+    covers: HUMAN_DRAWN,
     filterGroup: BRAIN,
     note:
-      "Tagged “brain”: whole-brain samples (mouse, zebrafish) and neural cells without a regional identity (e.g. NGN2 iNeurons), or a brain structure outside the forebrain that this drawing does not show.",
+      "Tagged “brain”: whole-brain samples and neural cultures without a regional identity.",
   },
   NOT_REGION_SPECIFIC,
 ];

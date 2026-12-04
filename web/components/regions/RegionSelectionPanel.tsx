@@ -197,36 +197,60 @@ export function RegionSelectionPanel({
 
 export function RegionIntro({
   datasets,
-  view,
-  geneMode,
+  queryRole,
+  excludedCount,
 }: {
   datasets: Dataset[];
-  view: BrainView;
-  geneMode: boolean;
+  /** Active gene-query state so the colour explanation matches what is painted. */
+  queryRole: "none" | "perturbed" | "target" | "pair" | "either";
+  /** Datasets excluded from the brain map (whole-organism, cell lines, curated). */
+  excludedCount: number;
 }) {
   const bySource = SOURCES.map(
     (s) => [s.label, datasets.filter((d) => datasetSource(d) === s.key).length] as const,
   );
+  const colourExplanation =
+    queryRole === "perturbed"
+      ? "Each region is shaded (light to dark blue) by the number of tissue datasets in which the queried gene was perturbed. Regions with 0 matching datasets are neutral grey."
+      : queryRole === "target"
+        ? "Each region is shaded (light to dark blue) by the number of tissue datasets in which the queried gene was measured as a readout (appearing in a table does not imply significance)."
+        : queryRole === "pair"
+          ? "Each region is shaded (light to dark blue) by the number of tissue datasets containing at least one row where the first gene was perturbed and the second was measured."
+          : queryRole === "either"
+            ? "Each region is shaded (light to dark blue) by the number of tissue datasets where the queried gene was perturbed or measured."
+            : "Each region is shaded (light to dark blue) by its number of tissue datasets. Dashed violet borders mark in-vitro models (organoids, iPSC-derived cells, cultures), which represent an intended regional identity rather than tissue.";
+
   return (
     <div className={styles.introBox}>
       <h2 className={styles.introHeading}>Pick a region</h2>
       <p className={styles.introPara}>
-        {geneMode
-          ? "Regions are coloured by the gene's datasets only; the label shows the count. Click a region for its datasets."
-          : "Each label shows the region's dataset count. Click a region for its datasets, links to the Full datasets page and the matrix, and the perturbed genes with what changed."}
+        Click any structure on the brain or in the left-hand hierarchy to inspect
+        its datasets, perturbed genes, and links to the Full datasets page and
+        cross-modality matrix. Datasets from all model organisms map onto
+        homologous human anatomy via UBERON.
       </p>
-      <p className={styles.introPara}>
-        Human tissue data is postmortem, mostly case vs control; perturbations
-        come from mouse and zebrafish in vivo and from in-vitro systems, which
-        mostly name no lobe.
-        {view === "human" && " Use the Mouse brain view to see them on mouse anatomy."}
-      </p>
+
+      <div className={styles.explainerCard}>
+        <div className={styles.explainerHeading}>How colours are computed</div>
+        <p className={styles.explainerText}>{colourExplanation}</p>
+        <p className={styles.explainerText}>
+          Datasets tagged only at a broader level (e.g. whole cortex, forebrain,
+          or whole brain) sit in the coarse buckets below the drawing rather than
+          inflating individual subregions.
+        </p>
+      </div>
+
       <p className={styles.introShown}>
-        Shown: {bySource.map(([l, n]) => `${l} ${n}`).join(" · ")}
+        Active datasets on map: {bySource.map(([l, n]) => `${l} ${n}`).join(" · ")}
       </p>
+
       <p className={styles.introFootnote}>
-        Datasets without an anatomy tag (curated databases and gene lists) are
-        not on this page.
+        <strong>Not shown on this map:</strong> datasets without a brain-region
+        assignment — such as whole-organism behavioural screens, non-brain cell
+        lines, and curated gene lists ({excludedCount} currently in the portal).{" "}
+        <Link href="/full-datasets" style={linkStyle}>
+          Browse all datasets on Full datasets →
+        </Link>
       </p>
     </div>
   );

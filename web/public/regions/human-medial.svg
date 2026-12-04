@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 359.7">
-  <!-- ggsegDKT (Desikan-Killiany-Tourville atlas, CC0), medial view of the right hemisphere.
-       Parcels grouped into lobes by web/lib/regions/dkt-lobes.json.
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 424">
+  <!-- ggsegDKT (Desikan-Killiany-Tourville atlas, CC0), medial view of the right hemisphere,
+       augmented into a midsagittal cross-section with corpus callosum, thalamus, hypothalamus,
+       midbrain, pons/medulla, and cerebellum. Parcels grouped into lobes by web/lib/regions/dkt-lobes.json.
        Built by data/regions/build_human_svg.py (see makeDoc.txt);
        contract in web/public/regions/README.txt. -->
   <path data-region="frontal" data-dkt="superiorfrontal" fill-rule="evenodd" d="M8,212.8 L12.7,186.9 L29,148.6 L50.6,118.1 L82.2,86.1 L121.4,58.8 L163.7,38.3 L252.8,12.5 L219.6,24.3 L224,26.6 L218,34.2 L225.6,46 L220.5,55.1 L229.7,68.8 L221.1,84.2 L211.2,86.4 L207.8,90.9 L180.2,96.4 L172.4,107.9 L131.2,122.8 L127.8,128.7 L103.3,142 L89,167.4 L68.2,183.1 L57.8,226.1 L64.2,231.1 L65.8,239.2 L73.2,243.3 L75.6,256.5 L84.9,260.7 L88,269.5 L65,265.6 L55.9,267.5 L21.8,245.3 L14.1,248.9 L22,267.5 L10.2,245 L8,212.8Z"/>
@@ -34,10 +35,36 @@
     <path data-outline="temporal" d="M183.5,313.6 L178.9,312.6 L178.3,314.6 L171.2,311.6 L168.8,313.1 L191.2,344.4 L193.1,344.8 L193.1,345.3 L217,351.7 L266.5,340.4 L266.2,339.2 L319.5,317.9 L330.7,314 L339.6,310.1 L441.2,281.6 L443.5,278.5 L379,279.3 L349.1,287 L348.6,287.3 L341.9,285.7 L349.8,267.9 L344.2,266.4 L344.6,249.1 L334.1,249.7 L333,263.4 L326.6,267.4 L321.6,278.5 L269.1,311 L261.9,317.8 L259.9,317 L216.3,335.9 L207.9,335.5 L203.9,331.3 L196.5,334.2 L183.5,313.6Z"/>
     <path data-outline="insula" d=""/>
   </g>
+  <!-- Midsagittal deep structures, brainstem & cerebellum -->
+  <!-- Corpus callosum & fornix (non-clickable anatomical white-matter landmark) -->
+  <path fill="#f8fafc" stroke="#9ca3af" stroke-width="1.2" pointer-events="none" d="M119,232 C116,214 128,191 154,174 C188,152 240,149 286,162 C308,169 321,182 321,197 C321,210 310,217 298,214 C289,211 286,202 288,193 C288,184 274,176 244,174 C205,171 168,182 149,204 C140,214 139,224 146,232 C152,238 148,244 138,244 C127,244 121,240 119,232 Z"/>
+  <path fill="#f3f4f6" stroke="#9ca3af" stroke-width="1" pointer-events="none" d="M168,242 C178,212 208,191 248,188 C268,187 284,193 292,202 L286,209 C275,202 260,198 242,199 C210,201 186,218 178,244 Z"/>
+  <!-- Thalamus, Hypothalamus, Midbrain, Pons & Medulla, Cerebellum -->
+  <path data-region="thalamus" d="M204,226 C204,207 224,198 248,200 C272,202 288,214 286,230 C284,246 266,256 242,255 C218,254 204,243 204,226 Z"/>
+  <path data-region="hypothalamus" d="M180,256 C182,243 194,238 208,241 C222,244 231,253 230,264 C228,274 216,282 200,282 C188,282 179,272 180,256 Z"/>
+  <path data-region="midbrain" d="M236,254 L283,246 C292,256 297,270 295,286 L252,296 C244,284 238,270 236,254 Z"/>
+  <path data-region="hindbrain" d="M250,296 L295,286 C301,299 306,312 316,322 C306,334 301,347 302,362 C304,380 310,398 315,414 L285,414 C278,396 270,376 265,356 C244,352 232,336 235,317 C237,306 242,300 250,296 Z"/>
+  <path data-region="cerebellum" d="M318,322 C324,296 348,280 384,277 C426,274 464,288 468,314 C472,340 448,367 412,374 C376,380 338,368 320,348 C316,340 316,330 318,322 Z"/>
+  <!-- Subtle arbor vitae & brainstem texture -->
+  <g fill="none" stroke="#6b7280" stroke-opacity="0.45" stroke-width="1.1" stroke-linecap="round" pointer-events="none">
+    <path d="M332,324 C356,322 378,318 400,312 M364,320 C376,306 394,296 416,294 M372,321 C390,324 410,328 432,326 M358,324 C370,340 388,350 412,352 M344,326 C352,342 364,354 382,360"/>
+    <path d="M242,324 C258,329 274,329 292,324"/>
+  </g>
+  <g fill="none" stroke="#374151" stroke-width="1.6" stroke-linejoin="round" pointer-events="none">
+    <path data-outline="thalamus" d="M204,226 C204,207 224,198 248,200 C272,202 288,214 286,230 C284,246 266,256 242,255 C218,254 204,243 204,226 Z"/>
+    <path data-outline="hypothalamus" d="M180,256 C182,243 194,238 208,241 C222,244 231,253 230,264 C228,274 216,282 200,282 C188,282 179,272 180,256 Z"/>
+    <path data-outline="midbrain" d="M236,254 L283,246 C292,256 297,270 295,286 L252,296 C244,284 238,270 236,254 Z"/>
+    <path data-outline="hindbrain" d="M250,296 L295,286 C301,299 306,312 316,322 C306,334 301,347 302,362 C304,380 310,398 315,414 L285,414 C278,396 270,376 265,356 C244,352 232,336 235,317 C237,306 242,300 250,296 Z"/>
+    <path data-outline="cerebellum" d="M318,322 C324,296 348,280 384,277 C426,274 464,288 468,314 C472,340 448,367 412,374 C376,380 338,368 320,348 C316,340 316,330 318,322 Z"/>
+  </g>
   <text data-label-for="frontal" data-ink="auto" x="59.7" y="162">Frontal</text>
   <text data-label-for="parietal" data-ink="auto" x="390.8" y="119.5">Parietal</text>
   <text data-label-for="cingulate" data-ink="auto" x="107.2" y="179.8">Cingulate</text>
   <text data-label-for="occipital" data-ink="auto" x="455.5" y="213.4">Occipital</text>
   <text data-label-for="temporal" data-ink="auto" x="334.7" y="302.7">Temporal</text>
-  <text data-label-for="insula" data-ink="auto" x="165.8" y="314.8">Insula</text>
+  <text data-label-for="thalamus" data-ink="auto" x="245" y="232">Thalamus</text>
+  <text data-label-for="hypothalamus" x="168" y="276" text-anchor="end">Hypothal.</text>
+  <text data-label-for="midbrain" data-ink="auto" x="266" y="274">Midbrain</text>
+  <text data-label-for="hindbrain" x="256" y="396" text-anchor="end">Pons/medulla</text>
+  <text data-label-for="cerebellum" data-ink="auto" x="396" y="334">Cerebellum</text>
 </svg>

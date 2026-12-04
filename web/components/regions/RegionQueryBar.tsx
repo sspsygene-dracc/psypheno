@@ -5,6 +5,7 @@ import InfoTooltip from "@/components/InfoTooltip";
 import SearchBar from "@/components/SearchBar";
 import { datasetTitle, geneSearchHref } from "@/components/regions/RegionPanel";
 import { BOX } from "@/lib/palette";
+import { SIGNAL_EXAMPLE_GENES } from "@/lib/regions/signal-defs";
 import type { GeneRef, GeneRegionsResponse } from "@/pages/api/gene-regions";
 import type { SearchSuggestion } from "@/state/SearchSuggestion";
 import styles from "./regions.module.css";
@@ -33,10 +34,12 @@ export function RegionQueryBar({
   perturbed,
   target,
   onChange,
+  onPickExample,
 }: {
   perturbed: string | null;
   target: string | null;
   onChange: (p: { perturbed?: string | null; target?: string | null }) => void;
+  onPickExample?: (ex: { symbol: string; role: "perturbed" | "target" }) => void;
 }) {
   const sym = (s: SearchSuggestion | null) =>
     s ? (s.humanSymbol ?? s.mouseSymbols?.[0] ?? s.searchQuery) : null;
@@ -99,6 +102,22 @@ export function RegionQueryBar({
         Fill in one field to see where a gene was <strong>perturbed</strong> or{" "}
         <strong>measured</strong>; fill in both for the datasets that perturbed
         the first and measured the second (the home page&rsquo;s pair search).
+        {onPickExample && (
+          <span className={styles.exampleRow}>
+            <span>Try:</span>
+            {SIGNAL_EXAMPLE_GENES.map((ex) => (
+              <button
+                key={ex.symbol}
+                type="button"
+                className={styles.exampleChip}
+                title={ex.hint}
+                onClick={() => onPickExample(ex)}
+              >
+                {ex.symbol}
+              </button>
+            ))}
+          </span>
+        )}
       </p>
     </section>
   );

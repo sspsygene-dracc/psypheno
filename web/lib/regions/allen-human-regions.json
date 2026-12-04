@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "Allen Human Brain Atlas (structure graph 10, atlas 265297126) structures -> /regions human region keys.",
+    "Hand-curated. Rules are tried in order; a drawn Allen structure goes to the FIRST rule",
+    "whose `allen` ids include the structure or one of its ancestors (structure_id_path).",
+    "Order matters: hippocampal formation (4249) and cingulate gyrus (4220) sit under limbic lobe (4219),",
+    "and parahippocampal gyrus (4242) also sits under limbic lobe (4219) and maps to temporal lobe.",
+    "`uberon` must equal the region's id in web/lib/regions/region-defs.ts (checked by tests).",
+    "Used by data/regions/build_human_coronal_svg.py and web/lib/__tests__/brain-regions.test.ts."
+  ],
+  "rules": [
+    { "region": "hippocampus", "uberon": "UBERON:0002421", "allen": [{ "id": 4249, "acronym": "HiF" }] },
+    { "region": "cingulate", "uberon": "UBERON:0003027", "allen": [{ "id": 4220, "acronym": "CgG" }] },
+    { "region": "frontal", "uberon": "UBERON:0001870", "allen": [{ "id": 4009, "acronym": "FL" }] },
+    { "region": "parietal", "uberon": "UBERON:0001872", "allen": [{ "id": 4084, "acronym": "PL" }] },
+    { "region": "temporal", "uberon": "UBERON:0016538", "allen": [{ "id": 4132, "acronym": "TL" }, { "id": 4242, "acronym": "PHG" }] },
+    { "region": "occipital", "uberon": "UBERON:0002021", "allen": [{ "id": 4180, "acronym": "OL" }] },
+    { "region": "insula", "uberon": "UBERON:0002022", "allen": [{ "id": 4268, "acronym": "Ins" }] },
+    { "region": "striatum", "uberon": "UBERON:0002435", "allen": [{ "id": 4277, "acronym": "Str" }] },
+    { "region": "thalamus", "uberon": "UBERON:0001897", "allen": [{ "id": 4392, "acronym": "TH" }, { "id": 4520, "acronym": "ET" }] },
+    { "region": "hypothalamus", "uberon": "UBERON:0001898", "allen": [{ "id": 4540, "acronym": "Hy" }] },
+    { "region": "midbrain", "uberon": "UBERON:0001891", "allen": [{ "id": 9001, "acronym": "MES" }] },
+    { "region": "cerebellum", "uberon": "UBERON:0002037", "allen": [{ "id": 4696, "acronym": "Cb" }] },
+    { "region": "hindbrain", "uberon": "UBERON:0002028", "allen": [{ "id": 9131, "acronym": "Pons" }, { "id": 9512, "acronym": "MY" }] }
+  ]
+}

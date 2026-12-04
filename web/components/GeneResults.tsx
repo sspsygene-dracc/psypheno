@@ -11,6 +11,7 @@ import Pagination from "@/components/Pagination";
 import DestinationBadge from "@/components/DestinationBadge";
 import PillLegend from "@/components/PillLegend";
 import { BOX, LINK, TAG, TEXT } from "@/lib/palette";
+import { REGIONS_ENABLED } from "@/lib/features";
 import { datasetHref, formatTableName } from "@/lib/dataset-format";
 import { useMediaQuery } from "@/lib/use-media-query";
 
@@ -349,7 +350,54 @@ export default function GeneResults({
           marginLeft: showToc && data.length === 0 ? 244 : undefined,
         }}
       >
-        <h2 style={{ marginBottom: 4 }}>Results for {geneDisplayName}</h2>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "baseline",
+            flexWrap: "wrap",
+            gap: 8,
+            marginBottom: 4,
+          }}
+        >
+          <h2 style={{ margin: 0 }}>Results for {geneDisplayName}</h2>
+          {REGIONS_ENABLED &&
+            ((perturbedGene && perturbedGene.kind !== "control") ||
+              (targetGene && targetGene.kind !== "control")) && (() => {
+              const pSym =
+                perturbedGene && perturbedGene.kind !== "control"
+                  ? (perturbedGene.humanSymbol ??
+                    perturbedGene.mouseSymbols?.[0] ??
+                    perturbedGene.displayLabel)
+                  : null;
+              const tSym =
+                targetGene && targetGene.kind !== "control"
+                  ? (targetGene.humanSymbol ??
+                    targetGene.mouseSymbols?.[0] ??
+                    targetGene.displayLabel)
+                  : null;
+              const q = new URLSearchParams({ mode: "signal" });
+              if (pSym) q.set("perturbed", pSym);
+              if (tSym) q.set("target", tSym);
+              if (pSym && !tSym) {
+                q.set("atlas", "coronal");
+                q.set("slice", "3");
+              }
+              return (
+                <Link
+                  href={`/regions?${q.toString()}`}
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: LINK.color,
+                    textDecoration: "none",
+                  }}
+                >
+                  Explore on Brain Atlas →
+                </Link>
+              );
+            })()}
+        </div>
         <PillLegend dimensions={["assay"]} roles style={{ marginBottom: 12 }} />
         {/* The "all controls" sentinel isn't a real gene to describe, so it
             gets no side panel — otherwise it renders a misleading
