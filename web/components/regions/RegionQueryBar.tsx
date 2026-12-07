@@ -36,11 +36,13 @@ function urlSuggestion(symbol: string | null): SearchSuggestion | null {
 export function RegionQueryBar({
   perturbed,
   target,
+  examples = SIGNAL_EXAMPLE_QUERIES,
   onChange,
   onPickExample,
 }: {
   perturbed: string | null;
   target: string | null;
+  examples?: readonly SignalExampleQuery[];
   onChange: (p: { perturbed?: string | null; target?: string | null }) => void;
   onPickExample?: (ex: SignalExampleQuery) => void;
 }) {
@@ -66,7 +68,7 @@ export function RegionQueryBar({
         <div className={styles.queryInputFlex}>
           <SearchBar
             ariaLabel={title}
-            placeholder={which === "perturbed" ? "e.g. SHANK3" : "e.g. CNR1"}
+            placeholder={which === "perturbed" ? "e.g. SIN3A" : "e.g. APLP1"}
             value={values[which]}
             extraBody={{ direction: which }}
             onSelect={(s) => onChange({ [which]: sym(s) })}
@@ -108,17 +110,29 @@ export function RegionQueryBar({
         {onPickExample && (
           <span className={styles.exampleRow}>
             <span>Try:</span>
-            {SIGNAL_EXAMPLE_QUERIES.map((ex) => (
-              <button
-                key={ex.label}
-                type="button"
-                className={styles.exampleChip}
-                title={ex.hint}
-                onClick={() => onPickExample(ex)}
-              >
-                {ex.label}
-              </button>
-            ))}
+            {examples.map((ex) => {
+              const norm = (s: string | null) => (s ?? "").trim().toUpperCase();
+              const isActive =
+                norm(perturbed) === norm(ex.perturbed) &&
+                norm(target) === norm(ex.target);
+              return (
+                <button
+                  key={ex.label}
+                  type="button"
+                  aria-pressed={isActive}
+                  data-example-chip={ex.label}
+                  className={
+                    isActive
+                      ? `${styles.exampleChip} ${styles.exampleChipActive}`
+                      : styles.exampleChip
+                  }
+                  title={ex.hint}
+                  onClick={() => onPickExample(ex)}
+                >
+                  {ex.label}
+                </button>
+              );
+            })}
           </span>
         )}
       </p>

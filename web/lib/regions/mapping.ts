@@ -26,11 +26,46 @@ export const CELL_CLASS_RESOLVED_REGIONS: Readonly<
 };
 
 /**
- * Where a dataset goes on a view: explicit cell-class-resolved structures when
- * declared, else the drawn regions it names, else the narrowest coarse bucket
- * that holds it, else "not region-specific" (`none`).
+ * Resolve one row-level UBERON term list (+ optional closure) to the region
+ * key(s) of a view: matching drawn regions, else the narrowest coarse bucket.
+ */
+export function uberonClosureToRegionKeys(
+  ids: readonly string[],
+  closure: readonly string[] | undefined,
+  view: BrainView,
+): string[] {
+  const effectiveClosure = closure && closure.length > 0 ? closure : ids;
+  const fake: RegionDataset = {
+    table_name: "",
+    gene_species: "human",
+    anatomy: ids.map((id) => ({ id, label: id })),
+    anatomy_closure: effectiveClosure,
+  };
+  const regions = REGIONS[view];
+  const drawn = regions
+    .filter((r) => r.kind === "drawn" && isSpecific(fake, r))
+    .map((r) => r.key);
+  if (drawn.length > 0) return drawn;
+  const coarse = regions.find((r) => r.kind === "coarse" && isSpecific(fake, r));
+  return coarse ? [coarse.key] : [];
+}
+
+/**
+ * Where a dataset goes on a view:
+ *   1. DB-driven `anatomy_map` (union of all mapped row-level UBERON terms),
+ *   2. Fallback `CELL_CLASS_RESOLVED_REGIONS` for DBs predating `anatomy_map`,
+ *   3. Drawn regions matched by table-level `anatomy` / `anatomy_closure`,
+ *   4. Narrowest coarse bucket, else "not region-specific" (`none`).
  */
 export function placeOnView(d: RegionDataset, view: BrainView): string[] {
+  if (d.anatomy_map && Object.keys(d.anatomy_map).length > 0) {
+    const out = new Set<string>();
+    for (const [val, ids] of Object.entries(d.anatomy_map)) {
+      const closure = d.anatomy_map_closure?.[val];
+      for (const k of uberonClosureToRegionKeys(ids, closure, view)) out.add(k);
+    }
+    if (out.size > 0) return Array.from(out);
+  }
   const resolved = CELL_CLASS_RESOLVED_REGIONS[d.table_name]?.[view];
   if (resolved && resolved.length > 0) return [...resolved];
   const regions = REGIONS[view];
@@ -55,11 +90,17 @@ export type RegionTally<D> = {
 export function regionTallies<D extends RegionDataset>(
   datasets: readonly D[],
   view: BrainView,
+  regionOverrides?: ReadonlyMap<string, readonly string[]>,
 ): Map<string, RegionTally<D>> {
   const out = new Map<string, RegionTally<D>>();
   for (const r of REGIONS[view]) out.set(r.key, { specific: [], broader: [] });
   for (const d of datasets) {
-    for (const k of placeOnView(d, view)) out.get(k)!.specific.push(d);
+    const override = regionOverrides?.get(d.table_name);
+    const keys =
+      override && override.length > 0
+        ? override.filter((k) => out.has(k))
+        : placeOnView(d, view);
+    for (const k of keys) out.get(k)!.specific.push(d);
   }
   for (const r of REGIONS[view]) {
     if (r.kind !== "drawn") continue;

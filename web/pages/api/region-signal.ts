@@ -13,10 +13,11 @@ import {
   NOT_PERTURBED_TABLES,
   datasetSource,
   placeOnView,
+  uberonClosureToRegionKeys,
   type RegionDataset,
   type SourceKey,
 } from "@/lib/brain-regions";
-import type { AnatomyTerm } from "@/lib/dataset-tags";
+import { parseAnatomyMap, type AnatomyTerm } from "@/lib/dataset-tags";
 import {
   GANDAL_AREAS,
   GANDAL_SC_REGION_TO_LOBE,
@@ -715,7 +716,10 @@ export default withApiHandler(
                   ${optCol("pvalue_column")},
                   ${optCol("effect_column")},
                   ${optCol("significant_only")},
-                  ${optCol("not_perturbed_reason")}
+                  ${optCol("not_perturbed_reason")},
+                  ${optCol("anatomy_column")},
+                  ${optCol("anatomy_map")},
+                  ${optCol("anatomy_map_closure")}
              FROM data_tables
             ORDER BY table_name`,
         )
@@ -735,6 +739,9 @@ export default withApiHandler(
         effect_column: string | null;
         significant_only: string | null;
         not_perturbed_reason: string | null;
+        anatomy_column: string | null;
+        anatomy_map: string | null;
+        anatomy_map_closure: string | null;
       }>;
 
       const labelOf = (r: (typeof catalog)[number]) =>
@@ -749,6 +756,8 @@ export default withApiHandler(
           .split(",")
           .map((s) => s.trim())
           .filter(Boolean);
+        const anatomyMap = parseAnatomyMap(r.anatomy_map);
+        const anatomyMapClosure = parseAnatomyMap(r.anatomy_map_closure);
         const ds: RegionDataset = {
           table_name: r.table_name,
           gene_species: r.gene_species ?? "human",
@@ -756,6 +765,9 @@ export default withApiHandler(
           model_system: r.model_system,
           anatomy,
           anatomy_closure: anatomyClosure,
+          anatomy_column: r.anatomy_column,
+          anatomy_map: anatomyMap,
+          anatomy_map_closure: anatomyMapClosure,
         };
         const source = datasetSource(ds);
         if (!source) continue;
@@ -1118,6 +1130,95 @@ export default withApiHandler(
         const sigCond = `(${statExpr}) IS NOT NULL AND (${statExpr}) < 0.05`;
 
         try {
+          // Row-wise multi-region resolution whenever the dataset declares
+          // `anatomy_column` + `anatomy_map` in config.yaml.
+          if (r.anatomy_column && anatomyMap) {
+            const safeAnatCol = sanitizeIdentifier(r.anatomy_column);
+            if (columnExists(db, r.table_name, safeAnatCol)) {
+              const grouped = db
+                .prepare(
+                  `SELECT b.${safeAnatCol} AS anat_val,
+                          COUNT(*) AS n_rows,
+                          SUM(CASE WHEN ${sigCond} THEN 1 ELSE 0 END) AS n_sig,
+                          MIN(${fdrExpr}) AS best_fdr,
+                          MIN(${pvalExpr}) AS best_pval,
+                          SUM(CASE WHEN ${sigCond} AND ${effExpr} > 0 THEN 1 ELSE 0 END) AS n_up,
+                          SUM(CASE WHEN ${sigCond} AND ${effExpr} < 0 THEN 1 ELSE 0 END) AS n_down
+                     ${built.fromAndWhere}
+                    GROUP BY b.${safeAnatCol}`,
+                )
+                .all(...built.params) as Array<{
+                anat_val: string | null;
+                n_rows: number;
+                n_sig: number | null;
+                best_fdr: unknown;
+                best_pval: unknown;
+                n_up: number | null;
+                n_down: number | null;
+              }>;
+              const byReg = new Map<
+                string,
+                {
+                  nRows: number;
+                  nSig: number;
+                  nUp: number;
+                  nDown: number;
+                  bestFdr: number | null;
+                  bestPval: number | null;
+                }
+              >();
+              for (const g of grouped) {
+                if (!g.anat_val) continue;
+                const ids = anatomyMap[g.anat_val];
+                if (!ids) continue;
+                const rks = uberonClosureToRegionKeys(
+                  ids,
+                  anatomyMapClosure?.[g.anat_val],
+                  "human",
+                );
+                for (const rk of rks) {
+                  const cur = byReg.get(rk) ?? {
+                    nRows: 0,
+                    nSig: 0,
+                    nUp: 0,
+                    nDown: 0,
+                    bestFdr: null,
+                    bestPval: null,
+                  };
+                  cur.nRows += g.n_rows;
+                  cur.nSig += g.n_sig ?? 0;
+                  cur.nUp += g.n_up ?? 0;
+                  cur.nDown += g.n_down ?? 0;
+                  const f = num(g.best_fdr);
+                  const p = num(g.best_pval);
+                  if (f !== null && (cur.bestFdr === null || f < cur.bestFdr)) cur.bestFdr = f;
+                  if (p !== null && (cur.bestPval === null || p < cur.bestPval)) cur.bestPval = p;
+                  byReg.set(rk, cur);
+                }
+              }
+              const isPertOnly = pCid !== null && tCid === null;
+              for (const [rk, agg] of byReg.entries()) {
+                studies.push({
+                  tableName: r.table_name,
+                  label: studyLabel,
+                  source,
+                  modelSystem: r.model_system,
+                  regionKey: rk,
+                  significant: agg.nSig > 0,
+                  sigRule: useFdr ? "fdr<0.05" : "p<0.05",
+                  nRows: agg.nRows,
+                  nSigRows: agg.nSig,
+                  bestFdr: agg.bestFdr,
+                  bestPval: agg.bestPval,
+                  bestEffect: null,
+                  direction: isPertOnly ? null : calcDirection(agg.nUp, agg.nDown),
+                  significantOnly: Boolean(r.significant_only),
+                });
+              }
+              continue;
+            }
+          }
+
           const agg = db
             .prepare(
               `SELECT COUNT(*) AS n_rows,

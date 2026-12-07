@@ -11,6 +11,9 @@ export type RegionDataset = {
   study_kind?: StudyKind | null;
   anatomy?: readonly AnatomyTerm[];
   anatomy_closure?: readonly string[];
+  anatomy_column?: string | null;
+  anatomy_map?: Readonly<Record<string, readonly string[]>> | null;
+  anatomy_map_closure?: Readonly<Record<string, readonly string[]>> | null;
 };
 
 /** Model systems that are actual tissue. */

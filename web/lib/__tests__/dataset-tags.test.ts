@@ -61,6 +61,23 @@ describe("dataset tags", () => {
     const sql = tagSelectSql((c) => c === "model_system");
     expect(sql).toContain("model_system,");
     expect(sql).toContain("NULL AS anatomy_closure");
+    expect(sql).toContain("NULL AS anatomy_map");
+    expect(sql).toContain("NULL AS anatomy_map_closure");
+  });
+
+  it("parses anatomy_map and anatomy_map_closure JSON", () => {
+    const tags = parseTags({
+      model_system: "in_vivo",
+      anatomy: JSON.stringify([{ id: "UBERON:0000955", label: "brain" }]),
+      anatomy_closure: JSON.stringify(["UBERON:0000955"]),
+      anatomy_column: "cell_type",
+      anatomy_map: JSON.stringify({ Thalamus: ["UBERON:0001897"] }),
+      anatomy_map_closure: JSON.stringify({ Thalamus: ["UBERON:0001897", "UBERON:0000955"] }),
+      stage: null,
+      stage_detail: null,
+    });
+    expect(tags.anatomy_map).toEqual({ Thalamus: ["UBERON:0001897"] });
+    expect(tags.anatomy_map_closure).toEqual({ Thalamus: ["UBERON:0001897", "UBERON:0000955"] });
   });
 });
 

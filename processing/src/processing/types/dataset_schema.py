@@ -121,6 +121,7 @@ _KNOWN_TABLE_KEYS: frozenset[str] = frozenset(
         "stage_detail",
         "experiment_type",
         "anatomy_column",
+        "anatomy_map",
         "study_kind",
         "not_perturbed_reason",
         # Internal: the dataset-level tags, validated and stamped in by

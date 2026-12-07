@@ -157,6 +157,8 @@ def load_data_tables(
         anatomy TEXT,
         anatomy_closure TEXT,
         anatomy_column TEXT,
+        anatomy_map TEXT,
+        anatomy_map_closure TEXT,
         anatomy_region TEXT,
         stage TEXT,
         stage_detail TEXT,
@@ -358,6 +360,12 @@ def load_data_tables(
                 )
             ),
             "anatomy_column": table_config.tags.anatomy_column,
+            "anatomy_map": json.dumps(table_config.tags.anatomy_map_dict())
+            if table_config.tags.anatomy_map
+            else None,
+            "anatomy_map_closure": json.dumps(table_config.tags.anatomy_map_closure())
+            if table_config.tags.anatomy_map
+            else None,
             "anatomy_region": table_config.tags.coarse_region(),
             "study_kind": table_config.study_kind,
             "not_perturbed_reason": table_config.not_perturbed_reason,

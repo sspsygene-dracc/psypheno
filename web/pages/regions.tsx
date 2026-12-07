@@ -57,6 +57,8 @@ import { REGIONS_ENABLED } from "@/lib/features";
 import { ERROR_TEXT, IN_VITRO, SIGNIFICANT_ROW } from "@/lib/palette";
 import { REGION_DRAWINGS, type RegionDrawing } from "@/lib/region-drawings";
 import {
+  COVERAGE_EXAMPLE_QUERIES,
+  SIGNAL_EXAMPLE_QUERIES,
   UNASSAYED_FILL,
   directionAgreementPaint,
   fracSigPaint,
@@ -145,9 +147,15 @@ export default function RegionsPage() {
 
   const [genes, setGenes] = useState<RegionGenesResponse | null>(null);
   const [genesLoading, setGenesLoading] = useState(false);
-  const [geneData, setGeneData] = useState<GeneRegionsResponse | null>(null);
+  const [geneResult, setGeneResult] = useState<{
+    key: string;
+    data: GeneRegionsResponse;
+  } | null>(null);
   const [geneLoading, setGeneLoading] = useState(false);
-  const [signalData, setSignalData] = useState<RegionSignalResponse | null>(null);
+  const [signalResult, setSignalResult] = useState<{
+    key: string;
+    data: RegionSignalResponse | null;
+  } | null>(null);
   const [signalLoading, setSignalLoading] = useState(false);
 
   const allHumanDrawings = REGION_DRAWINGS.human;
@@ -233,10 +241,16 @@ export default function RegionsPage() {
     };
   }, [modalities, assayTypes]);
 
+  const geneData = geneKey && geneResult?.key === geneKey ? geneResult.data : null;
+  const genePending = Boolean(geneKey) && (geneLoading || geneResult?.key !== geneKey);
+  const signalData = pairKey && signalResult?.key === pairKey ? signalResult.data : null;
+  const signalPending = Boolean(pairKey) && (signalLoading || signalResult?.key !== pairKey);
+
   // Coverage gene filter: fetch tables matching query.
   useEffect(() => {
     if (!geneKey) {
-      setGeneData(null);
+      setGeneResult(null);
+      setGeneLoading(false);
       return;
     }
     const ctrl = new AbortController();
@@ -247,16 +261,19 @@ export default function RegionsPage() {
     setGeneLoading(true);
     fetch(`/api/gene-regions?${params.toString()}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((j: GeneRegionsResponse) => setGeneData(j))
+      .then((j: GeneRegionsResponse) => setGeneResult({ key: geneKey, data: j }))
       .catch((e) => {
         if (e?.name !== "AbortError") {
-          setGeneData({
-            perturbed: null,
-            target: null,
-            either: null,
-            notFound: [],
-            tables: [],
-            excluded: [],
+          setGeneResult({
+            key: geneKey,
+            data: {
+              perturbed: null,
+              target: null,
+              either: null,
+              notFound: [],
+              tables: [],
+              excluded: [],
+            },
           });
         }
       })
@@ -270,7 +287,7 @@ export default function RegionsPage() {
   // SSPsyGene-wide regional pair effects: fetched ONLY when both perturbed & target are supplied.
   useEffect(() => {
     if (!pairKey || !qPerturbed || !qTarget) {
-      setSignalData(null);
+      setSignalResult(null);
       setSignalLoading(false);
       return;
     }
@@ -279,13 +296,12 @@ export default function RegionsPage() {
       perturbed: qPerturbed,
       target: qTarget,
     });
-    setSignalData(null);
     setSignalLoading(true);
     fetch(`/api/region-signal?${params.toString()}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((j: RegionSignalResponse) => setSignalData(j))
+      .then((j: RegionSignalResponse) => setSignalResult({ key: pairKey, data: j }))
       .catch((e) => {
-        if (e?.name !== "AbortError") setSignalData(null);
+        if (e?.name !== "AbortError") setSignalResult({ key: pairKey, data: null });
       })
       .finally(() => {
         if (!ctrl.signal.aborted) setSignalLoading(false);
@@ -342,7 +358,19 @@ export default function RegionsPage() {
     return m;
   }, [candidates]);
 
-  const tallies = useMemo(() => regionTallies(viewDatasets, "human"), [viewDatasets]);
+  const geneRegionOverrides = useMemo(() => {
+    if (!geneMode || !geneData || geneData.notFound.length > 0) return undefined;
+    const m = new Map<string, readonly string[]>();
+    for (const t of geneData.tables) {
+      if (t.regions && t.regions.length > 0) m.set(t.table, t.regions);
+    }
+    return m.size > 0 ? m : undefined;
+  }, [geneMode, geneData]);
+
+  const tallies = useMemo(
+    () => regionTallies(viewDatasets, "human", geneRegionOverrides),
+    [viewDatasets, geneRegionOverrides],
+  );
   const coarse = REGIONS.human.filter((r) => r.kind === "coarse");
   const noneRegion = REGIONS.human.find((r) => r.kind === "none")!;
 
@@ -656,6 +684,50 @@ export default function RegionsPage() {
   const activeSourceCountMap =
     mode === "signal" && activeEffects ? effectsSourceCounts : sourceCounts;
 
+  const activeQueryLabel = useMemo(() => {
+    if (qPerturbed && qTarget) return `${qPerturbed} → ${qTarget}`;
+    if (qPerturbed) return `${qPerturbed} (perturbed)`;
+    if (qTarget) return `→ ${qTarget} (measured)`;
+    if (qGene) return qGene;
+    return null;
+  }, [qPerturbed, qTarget, qGene]);
+
+  const isDiagramLoading =
+    mode === "signal"
+      ? signalRole === "pair" && signalPending
+      : geneMode && genePending;
+
+  const loadedRegionSummary = useMemo(() => {
+    if (!activeQueryLabel || isDiagramLoading) return null;
+    if (mode === "signal") {
+      if (signalRole !== "pair" || !signalData || !signalData.found) return null;
+      const sigTables = new Map<string, boolean>();
+      for (const st of filteredStudies) {
+        sigTables.set(st.tableName, Boolean(sigTables.get(st.tableName)) || st.significant);
+      }
+      const nStudies = sigTables.size;
+      const kStudies = Array.from(sigTables.values()).filter(Boolean).length;
+      const nRegions = Array.from(regionEffects.values()).filter((r) => r.n > 0).length;
+      return `${kStudies} of ${nStudies} ${nStudies === 1 ? "study" : "studies"} significant · ${plural(nRegions, "region")} with data`;
+    }
+    if (!geneData || geneData.notFound.length > 0) return null;
+    const nRegions = REGIONS.human.filter(
+      (r) => r.kind !== "none" && (tallies.get(r.key)?.specific.length ?? 0) > 0,
+    ).length;
+    return `${plural(viewDatasets.length, "matching dataset")} · ${plural(nRegions, "region")} highlighted`;
+  }, [
+    activeQueryLabel,
+    isDiagramLoading,
+    mode,
+    signalRole,
+    signalData,
+    filteredStudies,
+    regionEffects,
+    geneData,
+    tallies,
+    viewDatasets.length,
+  ]);
+
   return (
     <PageLayout title="Brain Atlas Explorer — SSPsyGene" maxWidth={1440}>
       <h1 className={styles.title}>Brain Atlas Explorer</h1>
@@ -811,6 +883,7 @@ export default function RegionsPage() {
       <RegionQueryBar
         perturbed={qPerturbed}
         target={qTarget}
+        examples={mode === "signal" ? SIGNAL_EXAMPLE_QUERIES : COVERAGE_EXAMPLE_QUERIES}
         onChange={(p) => {
           setQuery({
             ...p,
@@ -832,7 +905,7 @@ export default function RegionsPage() {
 
       {geneMode && mode === "coverage" && (
         <GeneBanner
-          loading={geneLoading}
+          loading={genePending}
           data={geneData}
           query={{ perturbed: qPerturbed, target: qTarget, gene: qGene }}
           datasets={datasets}
@@ -882,23 +955,64 @@ export default function RegionsPage() {
           {/* ── Center Stage: Multi-view 2D Brain Canvas + Broader Buckets ── */}
           <div className={styles.canvasColumn}>
             <div className={styles.card}>
+              {activeQueryLabel &&
+                (mode === "coverage" || signalRole === "pair") && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    data-brain-status={isDiagramLoading ? "loading" : "loaded"}
+                    className={styles.brainStatusBar}
+                  >
+                    <span className={styles.brainStatusLeft}>
+                      {isDiagramLoading ? (
+                        <>
+                          <span className={styles.brainStatusSpinner} aria-hidden="true" />
+                          <span>
+                            Loading <strong>{activeQueryLabel}</strong>…
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            Showing: <strong>{activeQueryLabel}</strong>
+                          </span>
+                          {loadedRegionSummary && (
+                            <span className={styles.brainStatusMeta}>
+                              · {loadedRegionSummary}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.linkBtn}
+                      onClick={() =>
+                        setQuery({
+                          perturbed: null,
+                          target: null,
+                          gene: null,
+                          region: null,
+                          area: null,
+                        })
+                      }
+                    >
+                      Reset
+                    </button>
+                  </div>
+                )}
               {mode === "signal" && signalRole !== "pair" && (
                 <div className={styles.signalPromptBox} data-pair-required-prompt>
                   <strong>Both Perturbed and Measured (target) genes are required</strong>{" "}
                   in <em>Effects across studies</em> mode. Enter both fields above (or click
-                  a pair like <strong>SETD1A → FBXW5</strong> or{" "}
-                  <strong>SMARCB1 → GRIN2B</strong>) to compare regional effects across
+                  a pair like <strong>ZBTB7A → ATP1B2</strong> or{" "}
+                  <strong>SIN3A → APLP1</strong>) to compare regional effects across
                   SSPsyGene studies.
-                </div>
-              )}
-              {mode === "signal" && signalRole === "pair" && signalLoading && (
-                <div className={styles.signalPromptBox}>
-                  Computing pair effects across SSPsyGene studies…
                 </div>
               )}
               {mode === "signal" &&
                 signalRole === "pair" &&
-                !signalLoading &&
+                !signalPending &&
                 signalData &&
                 !signalData.found && (
                   <div className={styles.signalPromptBox}>
@@ -907,11 +1021,20 @@ export default function RegionsPage() {
                 )}
 
               {/* 2D Brain Drawings: side-by-side Lateral/Midsagittal OR 5-slice Coronal Grid */}
-              <div
-                className={
-                  atlas === "coronal" ? styles.coronalGrid : styles.dualBrainGrid
-                }
-              >
+              <div className={styles.brainCanvasStage}>
+                {isDiagramLoading && (
+                  <div className={styles.brainLoadingOverlay} aria-hidden="true">
+                    <span className={styles.brainLoadingPill}>
+                      <span className={styles.brainStatusSpinner} />
+                      <span>Loading {activeQueryLabel}…</span>
+                    </span>
+                  </div>
+                )}
+                <div
+                  className={`${
+                    atlas === "coronal" ? styles.coronalGrid : styles.dualBrainGrid
+                  }${isDiagramLoading ? ` ${styles.brainCanvasDimmed}` : ""}`}
+                >
                 {visibleDrawings.map((d, idx) => (
                   <div
                     key={d.key}
@@ -950,6 +1073,7 @@ export default function RegionsPage() {
                     </div>
                   </div>
                 ))}
+                </div>
               </div>
 
               <div className={styles.legendRow}>

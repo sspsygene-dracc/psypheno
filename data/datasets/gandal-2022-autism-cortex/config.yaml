@@ -213,6 +213,10 @@ tables:
       - UBERON:0001872  # parietal lobe
       - UBERON:0002021  # occipital lobe
     anatomy_column: region
+    anatomy_map:
+      PFC: UBERON:0000451       # prefrontal cortex
+      Parietal: UBERON:0001872  # parietal lobe
+      Occipital: UBERON:0002021 # occipital lobe
     assay: expression
     condition:
       - autism

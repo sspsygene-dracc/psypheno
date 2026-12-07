@@ -11,6 +11,8 @@ value replaces the dataset value; a key a table does not set is inherited.
     stage_detail: "NGN2 day 28"   # optional short free text
     experiment_type: crispri      # one of EXPERIMENT_TYPES
     anatomy_column: brodmann_area # optional, table level only
+    anatomy_map:                  # optional, table level only (requires anatomy_column)
+      PFC: UBERON:0000451         # maps anatomy_column values -> UBERON CURIE(s)
 
 See docs/adding-datasets.md ("Dataset tags") for how to choose values.
 """
@@ -73,7 +75,7 @@ TAG_KEYS: tuple[str, ...] = (
     "experiment_type",
 )
 # Accepted at table level only.
-TABLE_ONLY_TAG_KEYS: tuple[str, ...] = ("anatomy_column",)
+TABLE_ONLY_TAG_KEYS: tuple[str, ...] = ("anatomy_column", "anatomy_map")
 
 # Coarse anatomical regions (/matrix "Group columns by: Region"). A table can
 # carry several UBERON terms; it is assigned the FIRST region below that covers
@@ -156,7 +158,23 @@ class DatasetTags:
     stage: str | None = None
     stage_detail: str | None = None
     anatomy_column: str | None = None
+    anatomy_map: tuple[tuple[str, tuple[str, ...]], ...] = ()
     experiment_type: str | None = None
+
+    def anatomy_map_dict(self) -> dict[str, list[str]]:
+        """JSON/DB representation: {column_value: [UBERON:...]}."""
+        return {k: list(v) for k, v in self.anatomy_map}
+
+    def anatomy_map_closure(self) -> dict[str, list[str]]:
+        """Per-value UBERON closure (each mapped term + all its ancestors)."""
+        terms = uberon_terms()
+        out: dict[str, list[str]] = {}
+        for k, ids in self.anatomy_map:
+            acc: set[str] = set(ids)
+            for t in ids:
+                acc |= terms[t].ancestors
+            out[k] = sorted(acc)
+        return out
 
     def anatomy_terms(self) -> list[dict[str, str]]:
         """[{id, label}] in config order — the DB/API representation."""
@@ -292,12 +310,54 @@ def resolve_table_tags(
             normalize_column(anatomy_column) if normalize_column else anatomy_column
         )
 
+    anatomy_map: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    raw_anatomy_map = table_raw.get("anatomy_map")
+    if raw_anatomy_map is not None:
+        if anatomy_column is None:
+            raise ValueError(
+                f"{context}: anatomy_map requires anatomy_column to be set."
+            )
+        if not isinstance(raw_anatomy_map, dict) or not raw_anatomy_map:
+            raise ValueError(
+                f"{context}: anatomy_map must be a non-empty mapping of "
+                f"column value -> UBERON CURIE(s); got {raw_anatomy_map!r}."
+            )
+        terms = uberon_terms()
+        parsed_entries: list[tuple[str, tuple[str, ...]]] = []
+        for raw_key, raw_val in raw_anatomy_map.items():
+            if not isinstance(raw_key, str) or not raw_key.strip():
+                raise ValueError(
+                    f"{context}: anatomy_map keys must be non-empty strings; "
+                    f"got {raw_key!r}."
+                )
+            vals = [raw_val] if isinstance(raw_val, str) else raw_val
+            if (
+                not isinstance(vals, list)
+                or not vals
+                or not all(isinstance(v, str) for v in vals)
+            ):
+                raise ValueError(
+                    f"{context}: anatomy_map[{raw_key!r}] must be an UBERON "
+                    f"CURIE or non-empty list of UBERON CURIEs; got {raw_val!r}."
+                )
+            cleaned_vals = [v.strip() for v in vals]
+            unknown = [v for v in cleaned_vals if v not in terms]
+            if unknown:
+                raise ValueError(
+                    f"{context}: anatomy_map[{raw_key!r}] term(s) {unknown} "
+                    f"are not in the vendored UBERON list ({uberon_terms_path().name})."
+                )
+            deduped = tuple(dict.fromkeys(cleaned_vals))
+            parsed_entries.append((raw_key.strip(), deduped))
+        anatomy_map = tuple(parsed_entries)
+
     tags = DatasetTags(
         model_system=merged.get("model_system"),
         anatomy=merged.get("anatomy", ()),
         stage=merged.get("stage"),
         stage_detail=merged.get("stage_detail"),
         anatomy_column=anatomy_column,
+        anatomy_map=anatomy_map,
         experiment_type=merged.get("experiment_type"),
     )
 

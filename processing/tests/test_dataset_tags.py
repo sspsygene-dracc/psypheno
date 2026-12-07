@@ -271,11 +271,83 @@ def test_tag_keys_are_recognized_without_unknown_key_warnings(
     with caplog.at_level(logging.WARNING):
         _load(
             tmp_path,
-            tables=[_table("t1", stage="adult", anatomy_column="brodmann_area")],
+            tables=[
+                _table(
+                    "t1",
+                    stage="adult",
+                    anatomy_column="brodmann_area",
+                    anatomy_map={"BA9": NEOCORTEX},
+                )
+            ],
             model_system="postmortem",
             anatomy=[NEOCORTEX],
         )
     assert "unknown" not in caplog.text
+
+
+# ── anatomy_map ─────────────────────────────────────────────────────────
+
+
+def test_anatomy_map_normalizes_single_and_list_values(tmp_path: Path) -> None:
+    cfg = _load(
+        tmp_path,
+        tables=[
+            _table(
+                "t1",
+                anatomy_column="region",
+                anatomy_map={
+                    "PFC": NEOCORTEX,
+                    "Whole": [BRAIN, BRAIN],
+                },
+            )
+        ],
+        model_system="postmortem",
+        anatomy=[BRAIN],
+    )
+    assert cfg.tables[0].tags.anatomy_map_dict() == {
+        "PFC": [NEOCORTEX],
+        "Whole": [BRAIN],
+    }
+
+
+def test_anatomy_map_requires_anatomy_column(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="anatomy_map requires anatomy_column"):
+        _load(
+            tmp_path,
+            tables=[_table("t1", anatomy_map={"PFC": NEOCORTEX})],
+            model_system="postmortem",
+            anatomy=[NEOCORTEX],
+        )
+
+
+def test_anatomy_map_rejects_unknown_uberon(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="not in the vendored UBERON list"):
+        _load(
+            tmp_path,
+            tables=[
+                _table(
+                    "t1",
+                    anatomy_column="region",
+                    anatomy_map={"PFC": "UBERON:9999999"},
+                )
+            ],
+            model_system="postmortem",
+            anatomy=[NEOCORTEX],
+        )
+
+
+def test_anatomy_map_is_table_level_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        cfg = _load(
+            tmp_path,
+            model_system="postmortem",
+            anatomy=[NEOCORTEX],
+            anatomy_map={"PFC": NEOCORTEX},
+        )
+    assert "unknown top-level YAML key" in caplog.text
+    assert cfg.tables[0].tags.anatomy_map == ()
 
 
 # ── Link-only datasets ──────────────────────────────────────────────────

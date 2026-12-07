@@ -254,6 +254,7 @@ _OPTIONAL_DATA_TABLE_COLUMNS = (
     "model_system",
     "anatomy",
     "anatomy_column",
+    "anatomy_map",
     "stage",
     "stage_detail",
     "experiment_type",
@@ -264,6 +265,7 @@ _TAG_COLUMNS = (
     "model_system",
     "anatomy",
     "anatomy_column",
+    "anatomy_map",
     "stage",
     "stage_detail",
     "experiment_type",
@@ -468,9 +470,12 @@ def _table_metadata_dict(table_row: sqlite3.Row) -> dict[str, object]:
     for col in _TAG_COLUMNS:
         if col not in keys or table_row[col] is None:
             continue
-        md[col] = (
-            _parse_json_list(table_row[col]) if col == "anatomy" else table_row[col]
-        )
+        if col == "anatomy":
+            md[col] = _parse_json_list(table_row[col])
+        elif col == "anatomy_map":
+            md[col] = _parse_json_dict(table_row[col])
+        else:
+            md[col] = table_row[col]
     publication: dict[str, object] = {}
     if table_row["publication_title"]:
         publication["title"] = table_row["publication_title"]

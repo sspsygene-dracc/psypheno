@@ -194,6 +194,7 @@ export default function BrainDrawing({
       const isHovered = hoverKeys.has(key);
       el.style.opacity = isFocused ? "1" : isHovered ? "0.65" : "0.22";
       el.style.filter = isHovered && isFocused ? "brightness(0.92)" : "";
+      el.style.transition = "fill 260ms ease, opacity 200ms ease";
       // data-region-stroke="fill": the file draws a region as many pieces and
       // ships its own merged outlines, so hide the internal piece boundaries.
       el.style.stroke = strokeFill ? p.fill : parcelPaint ? "#9ca3af" : "#ffffff";

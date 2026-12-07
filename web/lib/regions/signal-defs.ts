@@ -648,36 +648,71 @@ export type SignalExampleQuery = {
   hint: string;
 };
 
+/** Example queries for Dataset coverage (default mode): varied cortical target patterns + multi-region pairs. */
+export const COVERAGE_EXAMPLE_QUERIES: readonly SignalExampleQuery[] = [
+  {
+    label: "→ NRXN1",
+    perturbed: null,
+    target: "NRXN1",
+    hint: "Measured NRXN1: dense multi-lobe human cortex + subcortical coverage",
+  },
+  {
+    label: "→ C4A",
+    perturbed: null,
+    target: "C4A",
+    hint: "Measured C4A: lighter pan-cortical coverage across all 5 lobes",
+  },
+  {
+    label: "→ CCL26",
+    perturbed: null,
+    target: "CCL26",
+    hint: "Measured CCL26: frontal & temporal lobes only",
+  },
+  {
+    label: "SIN3A → APLP1",
+    perturbed: "SIN3A",
+    target: "APLP1",
+    hint: "Perturbed SIN3A → measured APLP1 across thalamus, midbrain, cerebellum & cortex",
+  },
+  {
+    label: "CIC → PAFAH1B3",
+    perturbed: "CIC",
+    target: "PAFAH1B3",
+    hint: "Perturbed CIC → measured PAFAH1B3 across thalamus, midbrain, striatum, cortex & forebrain",
+  },
+];
+
+/** Example Perturbed → Target pairs for Effects across studies: varied regions & up/down directions. */
 export const SIGNAL_EXAMPLE_QUERIES: readonly SignalExampleQuery[] = [
   {
-    label: "SETD1A → FBXW5",
-    perturbed: "SETD1A",
-    target: "FBXW5",
-    hint: "Perturbed SETD1A → measured FBXW5 across 5 Shi 2026 brain cell classes",
+    label: "ZBTB7A → ATP1B2",
+    perturbed: "ZBTB7A",
+    target: "ATP1B2",
+    hint: "Upregulated across 15 Shi 2026 classes (thalamus, midbrain, cerebellum, hippocampus & cortex)",
   },
   {
-    label: "SMARCB1 → GRIN2B",
-    perturbed: "SMARCB1",
-    target: "GRIN2B",
-    hint: "Convergent pair downregulated across multiple SSPsyGene RNA studies",
+    label: "SRSF1 → PSIP1",
+    perturbed: "SRSF1",
+    target: "PSIP1",
+    hint: "Upregulated across 20 Shi 2026 classes (thalamus, midbrain, cerebellum, striatum & cortex)",
   },
   {
-    label: "TBR1 → ATP1B1",
-    perturbed: "TBR1",
-    target: "ATP1B1",
-    hint: "Convergent pair upregulated across multiple SSPsyGene RNA studies",
+    label: "SIN3A → APLP1",
+    perturbed: "SIN3A",
+    target: "APLP1",
+    hint: "Multi-study upregulated pair (thalamus, midbrain, cerebellum & cortex across Shi 2026 + Zheng 2026)",
   },
   {
-    label: "CHD8 → USP11",
-    perturbed: "CHD8",
-    target: "USP11",
-    hint: "Perturbed CHD8 → measured USP11 across 4 Shi 2026 brain cell classes",
+    label: "CIC → PAFAH1B3",
+    perturbed: "CIC",
+    target: "PAFAH1B3",
+    hint: "Multi-study upregulated pair (thalamus, midbrain, striatum, cortex & forebrain; no cerebellum)",
   },
   {
-    label: "EP300 → FAT3",
-    perturbed: "EP300",
-    target: "FAT3",
-    hint: "Convergent pair significant across multiple SSPsyGene RNA studies",
+    label: "YY1 → WSB1",
+    perturbed: "YY1",
+    target: "WSB1",
+    hint: "Downregulated across thalamus, midbrain, cerebellum & cortex (blue in Direction view)",
   },
 ];
 

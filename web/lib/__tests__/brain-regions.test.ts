@@ -565,6 +565,33 @@ describe("gene view", () => {
     expect(filterBySources(shown, parseSources("mouse_in_vivo")).map((d) => d.table_name)).toEqual(["ko"]);
     expect(regionTallies(shown, "human").get("cortex")!.specific).toEqual([ko, org]);
   });
+
+  it("places a dataset using DB-driven anatomy_map and honors row-level regionOverrides", () => {
+    const multi = ds([BRAIN], {
+      ...mouseVivo,
+      table_name: "future_multi_region",
+      anatomy_column: "region_col",
+      anatomy_map: {
+        Thalamus: ["UBERON:0001897"],
+        Cerebellum: ["UBERON:0002037"],
+        PanBrain: [BRAIN],
+      },
+      anatomy_map_closure: {
+        Thalamus: ["UBERON:0001897", BRAIN],
+        Cerebellum: ["UBERON:0002037", BRAIN],
+        PanBrain: [BRAIN],
+      },
+    });
+    // Unfiltered: union of all mapped regions
+    expect(placeOnView(multi, "human").sort()).toEqual(["brain", "cerebellum", "thalamus"]);
+    // Gene-filtered override: only Thalamus matched
+    const overrides = new Map<string, readonly string[]>([
+      ["future_multi_region", ["thalamus"]],
+    ]);
+    const t = regionTallies([multi], "human", overrides);
+    expect(t.get("thalamus")!.specific).toEqual([multi]);
+    expect(t.get("cerebellum")!.specific).toEqual([]);
+  });
 });
 
 describe("links", () => {

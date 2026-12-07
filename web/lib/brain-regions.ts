@@ -46,6 +46,7 @@ export {
   placeOnView,
   regionFill,
   regionTallies,
+  uberonClosureToRegionKeys,
   type RegionTally,
 } from "./regions/mapping";
 

@@ -24,6 +24,8 @@ export type DatasetTags = {
   /** Tagged ids plus every is_a/part_of ancestor (for region filtering). */
   anatomy_closure: string[];
   anatomy_column: string | null;
+  anatomy_map?: Record<string, string[]> | null;
+  anatomy_map_closure?: Record<string, string[]> | null;
   stage: string | null;
   stage_detail: string | null;
   /** dataset_tags EXPERIMENT_TYPES key (how the genes were perturbed, if at all). */
@@ -168,6 +170,8 @@ export const EMPTY_TAGS: DatasetTags = {
   anatomy: [],
   anatomy_closure: [],
   anatomy_column: null,
+  anatomy_map: null,
+  anatomy_map_closure: null,
   stage: null,
   stage_detail: null,
   experiment_type: null,
@@ -179,6 +183,8 @@ export type RawTagColumns = {
   anatomy: string | null;
   anatomy_closure: string | null;
   anatomy_column?: string | null;
+  anatomy_map?: string | null;
+  anatomy_map_closure?: string | null;
   stage: string | null;
   stage_detail: string | null;
   experiment_type?: string | null;
@@ -189,6 +195,8 @@ const TAG_COLUMNS = [
   "anatomy",
   "anatomy_closure",
   "anatomy_column",
+  "anatomy_map",
+  "anatomy_map_closure",
   "stage",
   "stage_detail",
   "experiment_type",
@@ -238,12 +246,41 @@ function parseIdList(raw: string | null | undefined): string[] {
   }
 }
 
+export function parseAnatomyMap(
+  raw: string | null | undefined,
+): Record<string, string[]> | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const out: Record<string, string[]> = {};
+    let count = 0;
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (Array.isArray(val)) {
+        const ids = val.filter((x): x is string => typeof x === "string");
+        if (ids.length > 0) {
+          out[k] = ids;
+          count++;
+        }
+      } else if (typeof val === "string" && val.trim()) {
+        out[k] = [val.trim()];
+        count++;
+      }
+    }
+    return count > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseTags(r: RawTagColumns): DatasetTags {
   return {
     model_system: r.model_system ?? null,
     anatomy: parseAnatomy(r.anatomy),
     anatomy_closure: parseIdList(r.anatomy_closure),
     anatomy_column: r.anatomy_column ?? null,
+    anatomy_map: parseAnatomyMap(r.anatomy_map),
+    anatomy_map_closure: parseAnatomyMap(r.anatomy_map_closure),
     stage: r.stage ?? null,
     stage_detail: r.stage_detail ?? null,
     experiment_type: r.experiment_type ?? null,

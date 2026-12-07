@@ -93,6 +93,32 @@ tables:
 
     organism: "Mus musculus (whole brain, in vivo)"
     organism_key: mouse
+    anatomy_column: cell_type
+    anatomy_map:
+      # Unambiguous single-region Allen Brain Cell Atlas classes
+      "L2-3 Intratelencephalic Cortex Glutamatergic": UBERON:0000956 # cerebral cortex
+      "L4-5 Intratelencephalic Cortex Glutamatergic": UBERON:0000956 # cerebral cortex
+      "L5 Extratelencephalic Cortex Glutamatergic": UBERON:0000956   # cerebral cortex
+      "L5-6 Intratelencephalic Glutamatergic": UBERON:0000956        # cerebral cortex
+      "CA3 CA2-FC DG Glutamatergic": UBERON:0002421                  # hippocampal formation
+      "CNU-LGE LSX GABAergic": UBERON:0002435                        # striatum
+      "Thalamus Prkcd Grin2c Glutamatergic": UBERON:0001897          # thalamus
+      "MH-LH Thalamus Glutamatergic": UBERON:0001897                 # thalamus
+      "Midbrain Glutamatergic": UBERON:0001891                       # midbrain
+      "Cerebellum GABAergic": UBERON:0002037                         # cerebellum
+      # Multi-region / pan-brain classes -> whole brain (avoiding double-counting)
+      "L2-3 Intratelencephalic ENT PPP RSP Glutamatergic": UBERON:0000955
+      "L2-3 Intratelencephalic PIR AON ENT Glutamatergic": UBERON:0000955
+      "NP-CT-L6b-OB Glutamatergic": UBERON:0000955
+      "MEA LA CA1 DG Glutamatergic": UBERON:0000955
+      "CTX-CGE GABAergic": UBERON:0000955
+      "Parvalbumin GABAergic": UBERON:0000955
+      "Somatostatin GABAergic": UBERON:0000955
+      "CNU-MGE GABAergic": UBERON:0000955
+      "CNU-HYa Hypothalamus GABAergic": UBERON:0000955
+      "CNU-HYa Hypothalamus MM Glutamatergic": UBERON:0000955
+      "Midbrain Pons Medulla GABAergic": UBERON:0000955
+      "Pons Medulla Pineal Glutamatergic": UBERON:0000955
     assay: perturbation_deg
     condition:
       - autism
