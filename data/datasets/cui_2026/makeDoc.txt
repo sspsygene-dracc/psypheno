@@ -2,7 +2,10 @@
 # Molecular Psychiatry (2026) 31:4995–5013
 # doi: 10.1038/s41380-026-03587-3
 #
-# Source: Supplementary Table 1 (Fig3D_deseq__XPO7LoF sheet)
+# Source:
+#   - Supplementary Table 1 (Fig3D_deseq__XPO7LoF sheet — bulk RNA-seq DEGs)
+#   - Supplementary Table 2 (Fig5B_Cytoplasmic_heterozygous, Fig5C_Cytoplasmic_homozygous,
+#     Fig5I_5J_SynapticProteome — Day 42 TMT-MS differential proteomics)
 # Downloaded from: https://www.nature.com/articles/s41380-026-03587-3#Sec27
 # (Supplementary information section, "Supplementary Data 1")
 # Refresh cadence: static (published paper, supplementary tables won't change)

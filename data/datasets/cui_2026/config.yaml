@@ -1,5 +1,7 @@
 deployTo:
   - dev
+  - int
+  - prod
 model_system: ineurons
 experiment_type: crispr_ko
 anatomy:
@@ -48,6 +50,8 @@ tables:
         message: "Initial data load — 103,464 DEG rows; XPO7+/- and XPO7-/- at day 28, 42, 56"
       - date: "2026-11-04"
         message: "Added to the overview matrix."
+      - date: "2026-12-08"
+        message: "Promoted dataset to int and prod (peer-reviewed Molecular Psychiatry publication) and refreshed DEG output alongside new Day 42 TMT-MS proteomics table."
 
     shortLabel: cui_2026_deg
     mediumLabel: "Cui 2026 - XPO7 LoF DEGs in iPSC Glutamatergic Neurons"
@@ -129,3 +133,133 @@ tables:
       padj: >
         Benjamini-Hochberg adjusted p-value (FDR) from DESeq2 Wald test
         (XPO7 LoF vs. parental control neurons). Cui et al. 2026.
+
+  - table: cui_2026_proteomics
+    overview_matrix: true
+    overview_matrix_condition_columns: [fraction, genotype]
+    stage: in_vitro
+    stage_detail: "forebrain-patterned NGN2, day 42"
+    changelog:
+      - date: "2026-12-08"
+        message: "Initial data load — 16,908 Day 42 TMT-MS differential proteomics rows across Cytoplasmic and Synaptic fractions for XPO7+/- and XPO7-/- vs. parental controls."
+
+    shortLabel: cui_2026_proteomics
+    mediumLabel: "Cui 2026 - XPO7 LoF Day 42 Cytoplasmic & Synaptic Proteomics"
+    longLabel: "Differential protein abundance from TMT-MS proteomics of cytoplasmic and synaptic fractions in XPO7 loss-of-function iPSC-derived glutamatergic neurons at day 42 (Cui et al. 2026)"
+    description: >
+      Differential protein abundance from tandem mass tag mass spectrometry
+      (TMT-MS) proteomics of human iPSC-derived glutamatergic neurons
+      (forebrain-patterned NGN2, day 42) carrying CRISPR-Cas9 loss-of-function
+      mutations in the schizophrenia risk gene XPO7 (Exportin-7). Covers both
+      heterozygous (XPO7+/-) and homozygous (XPO7-/-) LoF genotypes versus
+      isogenic parental controls across two subcellular fractions: Cytoplasmic
+      (Supplementary Table 2, Fig5B_Cytoplasmic_heterozygous: 3,228 proteins;
+      Fig5C_Cytoplasmic_homozygous: 3,794 proteins) and Synaptic
+      (Fig5I_5J_SynapticProteome: 4,943 proteins × 2 genotypes = 9,886 rows).
+      Both standard limma moderated t-test statistics and DEqMS peptide-count-
+      adjusted statistics (sca_t, sca_pval, sca_padj) are retained. GSEA
+      summary sheets (Fig5A, Fig5H MSigDB/SynGO) are excluded.
+
+    source: >
+      Supplementary Table 2, sheets "Fig5B_Cytoplasmic_heterozygous",
+      "Fig5C_Cytoplasmic_homozygous", and "Fig5I_5J_SynapticProteome".
+      Cui et al. 2026, Molecular Psychiatry 31:4995–5013,
+      doi:10.1038/s41380-026-03587-3
+
+    in_path: cui_2026_proteomics.tsv
+    separator: "\t"
+
+    organism: "Homo sapiens (iPSC-derived glutamatergic neurons)"
+    organism_key: human
+    assay: perturbation
+    condition:
+      - scz
+    categories:
+      - proteomics
+      - TMT-MS
+      - iPSC neurons
+      - glutamatergic
+      - CRISPR-Cas9
+      - limma
+      - DEqMS
+      - human
+      - schizophrenia
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: human
+        perturbed_or_target: perturbed
+      - column_name: gene
+        link_table_name: target_gene
+        species: human
+        perturbed_or_target: target
+
+    pvalue_column: pval
+    fdr_column: padj
+    effect_column: logfc
+
+    columnLabels:
+      uniprot_id: "UniProt ID"
+      ave_expr: "AveExpr"
+      t_stat: "t-statistic"
+      sca_t: "DEqMS t-stat"
+      sca_pval: "DEqMS p-value"
+      sca_padj: "DEqMS p-adj."
+
+    fieldLabels:
+      perturbed_gene: >
+        Gene disrupted by CRISPR-Cas9 loss-of-function. Always XPO7
+        (Exportin-7), a schizophrenia risk gene. HGNC symbol.
+        Cui et al. 2026, Molecular Psychiatry.
+      genotype: >
+        XPO7 loss-of-function genotype: "XPO7+/-" = heterozygous LoF
+        (one allele disrupted); "XPO7-/-" = homozygous LoF (both alleles
+        disrupted), compared against isogenic parental controls.
+        Cui et al. 2026, Fig. 5B–C, 5I–J.
+      fraction: >
+        Subcellular fraction profiled by TMT-MS proteomics at day 42 of
+        neuronal differentiation: "Cytoplasmic" (cytosolic proteome) or
+        "Synaptic" (synaptosome-enriched proteome). Cui et al. 2026, Fig. 5.
+      uniprot_id: >
+        UniProtKB accession identifier for the quantified protein entry
+        (source column Row.names). Multiple UniProt isoforms can map to
+        the same gene symbol. Cui et al. 2026.
+      gene: >
+        Target gene encoding the quantified protein. HGNC symbol normalized
+        from the source gene annotation; original value preserved in gene_raw.
+        Cui et al. 2026.
+      logfc: >
+        Log2 fold change in protein abundance (XPO7 LoF vs. parental control
+        neurons) estimated by limma linear modeling of TMT-MS intensities.
+        Positive = increased abundance in XPO7 LoF. Cui et al. 2026.
+      ave_expr: >
+        Average log2 TMT-MS protein abundance across all samples in the
+        differential proteomics contrast (limma AveExpr). Empty where source
+        spreadsheet contained an Excel formula error (#NAME?). Cui et al. 2026.
+      t_stat: >
+        Empirical Bayes moderated t-statistic from limma for the XPO7 LoF
+        vs. parental control protein abundance contrast. Cui et al. 2026.
+      pval: >
+        Nominal two-sided p-value from the limma moderated t-test (XPO7 LoF
+        vs. parental control neurons). Empty where missing in source data.
+        Cui et al. 2026.
+      padj: >
+        Benjamini-Hochberg adjusted p-value (FDR) from the limma moderated
+        t-test across all quantified proteins in the fraction and genotype
+        contrast. Cui et al. 2026.
+      peptide_count: >
+        Number of unique/razor peptides (spectra count) used to quantify
+        this protein in the TMT-MS experiment (DEqMS count). Cui et al. 2026.
+      sca_t: >
+        DEqMS spectra-count-adjusted moderated t-statistic, which models
+        peptide-count-dependent variance across proteins. Empty where NA
+        in source data. Cui et al. 2026.
+      sca_pval: >
+        Nominal p-value corresponding to the DEqMS spectra-count-adjusted
+        moderated t-statistic (sca.P.Value). Empty where NA in source data.
+        Cui et al. 2026.
+      sca_padj: >
+        Benjamini-Hochberg adjusted p-value (FDR) from DEqMS
+        spectra-count-adjusted testing (sca.adj.pval). Empty where NA in
+        source data. Cui et al. 2026.
