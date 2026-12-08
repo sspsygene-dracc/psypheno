@@ -158,7 +158,7 @@ class Run:
         r: Any = _fake_r,
         **kw: Any,
     ) -> int:
-        real = collection.collect_pvalues_for_tables
+        real = collection.collect_pvalues_all_regulations
 
         def spy(*a, **k):
             self.scans += 1
@@ -168,7 +168,7 @@ class Run:
         with patch(
             "processing.combined_pvalues.r_runner.call_r_combine", side_effect=r
         ), patch(
-            "processing.combined_pvalues.runner.collect_pvalues_for_tables",
+            "processing.combined_pvalues.runner.collect_pvalues_all_regulations",
             side_effect=spy,
         ):
             run_meta_analysis(
@@ -188,7 +188,7 @@ def run(tmp_path: Path) -> Run:
 
 
 def test_first_run_builds_and_records_fingerprint(run: Run):
-    assert run() == 6
+    assert run() == 2
     info = meta_info(run.meta_db)
     assert info["source_build_uuid"] == main_uuid(run.main_db)
     assert info["input_fingerprint"]
@@ -243,7 +243,7 @@ def test_already_current_is_a_no_op(run: Run):
 
 def test_force_rebuilds(run: Run):
     run()
-    assert run(force=True) == 6
+    assert run(force=True) == 2
 
 
 def test_changed_pvalue_rebuilds(run: Run):
@@ -253,7 +253,7 @@ def test_changed_pvalue_rebuilds(run: Run):
         "tbl_a", [0.01, 0.021, 0.5], [1, 2, 3], effect=[1.0, -1.0, 2.0]
     )
     build_main_db(run.main_db, tables)
-    assert run() == 6
+    assert run() == 2
 
 
 def test_changed_effect_sign_rebuilds(run: Run):
@@ -263,7 +263,7 @@ def test_changed_effect_sign_rebuilds(run: Run):
         "tbl_a", [0.01, 0.02, 0.5], [1, 2, 3], effect=[1.0, 1.0, 2.0]
     )
     build_main_db(run.main_db, tables)
-    assert run() == 6
+    assert run() == 2
 
 
 def test_changed_gene_link_rebuilds(run: Run):
@@ -271,14 +271,14 @@ def test_changed_gene_link_rebuilds(run: Run):
     tables = _default_tables()
     tables[1] = _table("tbl_b", [0.03, 0.04], [1, 3])
     build_main_db(run.main_db, tables)
-    assert run() == 6
+    assert run() == 2
 
 
 def test_added_meta_table_rebuilds(run: Run):
     run()
     tables = _default_tables() + [_table("tbl_d", [0.05], [1])]
     build_main_db(run.main_db, tables)
-    assert run() == 6
+    assert run() == 2
 
 
 def test_change_to_non_meta_table_is_reused(run: Run):
@@ -292,8 +292,8 @@ def test_change_to_non_meta_table_is_reused(run: Run):
 
 def test_assay_list_change_rebuilds(run: Run):
     run()
-    assert run(assays={"expression", "behavior"}) == 6
-    assert run(assays=None) == 6
+    assert run(assays={"expression", "behavior"}) == 2
+    assert run(assays=None) == 2
 
 
 def test_gene_symbol_change_rebuilds(run: Run):
@@ -302,7 +302,7 @@ def test_gene_symbol_change_rebuilds(run: Run):
     genes = _genes()
     genes[1] = (2, "TP53X", "HGNC:11998", "gene")
     build_main_db(run.main_db, genes=genes)
-    assert run() == 6
+    assert run() == 2
 
 
 def test_gene_kind_change_rebuilds(run: Run):
@@ -310,7 +310,7 @@ def test_gene_kind_change_rebuilds(run: Run):
     genes = _genes()
     genes[2] = (3, "MYGENE", None, "control")
     build_main_db(run.main_db, genes=genes)
-    assert run() == 6
+    assert run() == 2
 
 
 def test_unlinked_gene_change_is_reused(run: Run):
@@ -323,7 +323,7 @@ def test_unlinked_gene_change_is_reused(run: Run):
 def test_code_version_change_rebuilds(run: Run):
     run()
     with patch.object(fingerprint, "code_version", return_value="different"):
-        assert run() == 6
+        assert run() == 2
 
 
 def test_reference_file_change_rebuilds(run: Run, tmp_path: Path):
@@ -332,26 +332,26 @@ def test_reference_file_change_rebuilds(run: Run, tmp_path: Path):
     run(nimh_csv_path=nimh)
     assert run(nimh_csv_path=nimh) == 0
     nimh.write_text("gene_symbol\nTP53\n")
-    assert run(nimh_csv_path=nimh) == 6
+    assert run(nimh_csv_path=nimh) == 2
 
 
 def test_no_index_change_rebuilds(run: Run):
     run()
-    assert run(no_index=True) == 6
+    assert run(no_index=True) == 2
 
 
 def test_source_without_hashes_always_rebuilds(run: Run):
     build_main_db(run.main_db, with_hash=False)
     run()
     assert "input_fingerprint" not in meta_info(run.meta_db)
-    assert run() == 6
+    assert run() == 2
 
 
 def test_incomplete_r_run_is_not_reused(run: Run):
     """R unavailable → no fingerprint recorded → the next run recomputes."""
     run(r=lambda pvalues, use_cache=True: None)
     assert "input_fingerprint" not in meta_info(run.meta_db)
-    assert run() == 6
+    assert run() == 2
     assert "input_fingerprint" in meta_info(run.meta_db)
 
 

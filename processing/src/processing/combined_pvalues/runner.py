@@ -37,8 +37,8 @@ from processing.ops.db_swap import (
 )
 from processing.sql_utils import quote_identifier, sanitize_identifier
 
-from . import r_runner
-from .collection import collect_pvalues_for_tables, filter_collected
+from . import r_cache, r_runner
+from .collection import collect_pvalues_all_regulations, filter_collected
 from .data import (
     CollectedGroup,
     CollectedPvalues,
@@ -152,7 +152,7 @@ class MetaAnalysisRun:
 
         self._echo(f"Derived {len(collected)} groups")
 
-        r_results_by_idx = self._run_r_jobs(collected)
+        r_results_by_idx = self._run_r_jobs(collected, masters=masters)
         self._echo("R jobs done")
 
         self._write_all_results(collected, r_results_by_idx, flagger)
@@ -249,31 +249,31 @@ class MetaAnalysisRun:
     def _collect_master_pvalues(
         self, tables_4col: list[SourceTableQuad]
     ) -> dict[MasterKey, CollectedPvalues]:
-        """Collect master p-value sets, one per (direction × regulation).
+        """Collect master p-value sets for every (direction × regulation).
 
-        Six scans total: target/perturbed × any/up/down. Each filtered group
+        Scans each table once per direction (2 scans total: target, perturbed),
+        partitioning rows into any/up/down in a single pass. Each filtered group
         downstream is derived from its matching master via `filter_collected`.
         """
         click.echo("")
         self._echo(
-            "Collecting p-values (6 master scans by direction × regulation)..."
+            "Collecting p-values (2 master scans by direction, splitting any/up/down)..."
         )
         masters: dict[MasterKey, CollectedPvalues] = {}
         regulations: tuple[Regulation, ...] = ("any", "up", "down")
         for direction in ("target", "perturbed"):
+            by_reg = collect_pvalues_all_regulations(
+                self.conn,
+                tables_4col,
+                direction=direction,
+                src_schema=self.src_schema,
+            )
             for regulation in regulations:
+                masters[(direction, regulation)] = by_reg[regulation]
                 rlbl = "" if regulation == "any" else f", reg={regulation}"
-                masters[(direction, regulation)] = collect_pvalues_for_tables(
-                    self.conn,
-                    tables_4col,
-                    f"[direction={direction}{rlbl}] ",
-                    direction=direction,
-                    regulation=regulation,
-                    src_schema=self.src_schema,
-                )
                 self._echo(
                     f"Master scan done: direction={direction}{rlbl} "
-                    f"({len(masters[(direction, regulation)].all_pvalues)} genes)"
+                    f"({len(by_reg[regulation].all_pvalues)} genes)"
                 )
         return masters
 
@@ -283,34 +283,28 @@ class MetaAnalysisRun:
         masters: dict[MasterKey, CollectedPvalues],
         tables_4col: list[SourceTableQuad],
     ) -> list[CollectedGroup]:
-        # `all_table_names` is regulation-specific: tables without an
-        # effect_column never appear in up/down masters, so the "use master
-        # directly" shortcut needs the regulation-matching set.
-        all_names_by_reg: dict[Regulation, set[str]] = {
-            "any": {t[0] for t in tables_4col},
-            "up": {t[0] for t in tables_4col if t[3]},
-            "down": {t[0] for t in tables_4col if t[3]},
-        }
+        # Precompute which tables actually contributed rows to each master so we
+        # can check `min_tables` and deduplicate `filter_collected()` calls
+        # BEFORE scanning millions of gene entries.
+        master_tables: dict[MasterKey, set[str]] = {}
+        for mkey, master in masters.items():
+            present: set[str] = set()
+            for gene_tbls in master.per_table.values():
+                present.update(gene_tbls.keys())
+            master_tables[mkey] = present
 
-        def _candidate_for(group: ComputeGroup) -> CollectedPvalues:
-            master = masters[(group.direction, group.regulation)]
-            unique = {t[0] for t in group.tables}
-            if unique == all_names_by_reg[group.regulation]:
-                return master
-            return filter_collected(master, unique)
+        # Memoize filtered CollectedPvalues by (direction, regulation, contributing)
+        # so duplicate filter combinations share one object without re-copying.
+        filtered_cache: dict[
+            tuple[str, Regulation, frozenset[str]], CollectedPvalues
+        ] = {}
 
         out: list[CollectedGroup] = []
         for group in groups:
-            master = masters[(group.direction, group.regulation)]
-            candidate = _candidate_for(group)
-
-            # min_tables must be checked against tables that *actually* contribute
-            # in this direction — a filter group may include tables that all lack
-            # the requested direction (pure-target tables in a perturbed group, or
-            # vice versa), which would otherwise produce an empty R job.
-            contributing: set[str] = set()
-            for gene_tbls in candidate.per_table.values():
-                contributing.update(gene_tbls.keys())
+            mkey: MasterKey = (group.direction, group.regulation)
+            master = masters[mkey]
+            requested = {t[0] for t in group.tables}
+            contributing = requested & master_tables[mkey]
 
             if len(contributing) < group.min_tables:
                 click.echo(
@@ -320,8 +314,15 @@ class MetaAnalysisRun:
                 )
                 final_pvalues: CollectedPvalues = CollectedPvalues()
             else:
-                final_pvalues = candidate
-                if candidate is not master:
+                if contributing == master_tables[mkey]:
+                    final_pvalues = master
+                else:
+                    ckey = (group.direction, group.regulation, frozenset(contributing))
+                    cached = filtered_cache.get(ckey)
+                    if cached is None:
+                        cached = filter_collected(master, contributing, copy=False)
+                        filtered_cache[ckey] = cached
+                    final_pvalues = cached
                     click.echo(
                         f"  {group.label}Derived from "
                         f"direction={group.direction}, "
@@ -345,7 +346,9 @@ class MetaAnalysisRun:
         return out
 
     def _run_r_jobs(
-        self, collected: list[CollectedGroup]
+        self,
+        collected: list[CollectedGroup],
+        masters: dict[MasterKey, CollectedPvalues] | None = None,
     ) -> dict[int, dict[int, GeneCombinedPvalues]]:
         # Two groups produce byte-identical R inputs (and the same cache key)
         # iff they share `(direction, regulation)` and the same set of source
@@ -378,62 +381,148 @@ class MetaAnalysisRun:
             )
             for owner_idx in bucket_owner.values()
         ]
-        # We dispatch through `r_runner.call_r_combine` (rather than a local
-        # import) so test patches at `processing.combined_pvalues.r_runner.
-        # call_r_combine` take effect.
-        max_workers = min(len(r_jobs), os.cpu_count() or 4) if r_jobs else 1
+        # Cap workers so high-core hosts don't spawn 100+ concurrent Python
+        # threads contending on the GIL during CSV serialization + 100+ cold
+        # Rscript startups. When `r_runner.call_r_combine` isn't monkey-patched
+        # (production runs), pre-format each master ONCE and partition jobs into
+        # balanced batches so each worker invokes Rscript once across its batch.
+        max_workers = min(len(r_jobs), os.cpu_count() or 4, 48) if r_jobs else 1
+        use_batch = (
+            r_runner.call_r_combine is r_runner._DEFAULT_CALL_R_COMBINE
+            and len(r_jobs) > max_workers
+        )
         total_groups = sum(1 for cg in collected if not cg.pvalues.is_empty())
         dedup_note = (
             f" ({total_groups - len(r_jobs)} duplicate(s) deduplicated)"
             if total_groups > len(r_jobs) else ""
         )
+        batch_note = f" in {max_workers} R batch(es)" if use_batch else ""
         click.echo("")
         self._echo(
             f"Launching {len(r_jobs)} R meta-analysis job(s) "
-            f"with {max_workers} parallel workers{dedup_note}..."
+            f"with {max_workers} parallel workers{batch_note}{dedup_note}..."
         )
 
         r_results_by_idx: dict[int, dict[int, GeneCombinedPvalues]] = {}
 
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            future_to_idx: dict[Any, tuple[int, str]] = {}
-            for job in r_jobs:
-                key = _bucket_key(collected[job.idx])
-                members = bucket_members[key]
-                extra = (
-                    f" (+{len(members) - 1} duplicate group(s))"
-                    if len(members) > 1 else ""
-                )
-                click.echo(f"  {job.label}Submitting R job{extra}...")
-                future = executor.submit(
-                    r_runner.call_r_combine, job.pvalues, self.use_r_cache,
-                )
-                future_to_idx[future] = (job.idx, job.label)
+        if use_batch:
+            preformatted_by_idx: dict[
+                int, tuple[r_cache.PreformattedMaster, frozenset[str]]
+            ] = {}
+            if masters is not None:
+                needed_masters: set[MasterKey] = {
+                    (collected[j.idx].direction, collected[j.idx].regulation)
+                    for j in r_jobs
+                }
+                fmt_masters = {
+                    mkey: r_cache.PreformattedMaster(masters[mkey])
+                    for mkey in needed_masters
+                    if mkey in masters
+                }
+                for j in r_jobs:
+                    cg = collected[j.idx]
+                    mkey: MasterKey = (cg.direction, cg.regulation)
+                    if mkey in fmt_masters:
+                        preformatted_by_idx[j.idx] = (
+                            fmt_masters[mkey],
+                            frozenset(cg.source_table_names),
+                        )
 
-            with tqdm(
-                total=len(future_to_idx),
-                desc="  R jobs",
-                unit="job",
-                dynamic_ncols=True,
-            ) as pbar:
-                for future in as_completed(future_to_idx):
-                    owner_idx, label = future_to_idx[future]
-                    key = _bucket_key(collected[owner_idx])
-                    members = bucket_members[key]
-                    try:
-                        result = future.result()
-                        if result is None:
+            # Sort heaviest jobs first and deal round-robin across workers so
+            # every R batch has a balanced total gene count (no straggler tail).
+            sorted_jobs = sorted(
+                r_jobs, key=lambda j: len(j.pvalues.all_pvalues), reverse=True
+            )
+            batches: list[list[RJobInput]] = [[] for _ in range(max_workers)]
+            for pos, job in enumerate(sorted_jobs):
+                batches[pos % max_workers].append(job)
+
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                future_to_batch: dict[Any, list[RJobInput]] = {}
+                for batch in batches:
+                    for job in batch:
+                        key = _bucket_key(collected[job.idx])
+                        members = bucket_members[key]
+                        extra = (
+                            f" (+{len(members) - 1} duplicate group(s))"
+                            if len(members) > 1 else ""
+                        )
+                        click.echo(f"  {job.label}Submitting R job{extra}...")
+                    future = executor.submit(
+                        r_runner.call_r_combine_batch,
+                        [(j.idx, j.pvalues) for j in batch],
+                        self.use_r_cache,
+                        preformatted_by_idx,
+                    )
+                    future_to_batch[future] = batch
+
+                with tqdm(
+                    total=len(r_jobs),
+                    desc="  R jobs",
+                    unit="job",
+                    dynamic_ncols=True,
+                ) as pbar:
+                    for future in as_completed(future_to_batch):
+                        batch = future_to_batch[future]
+                        try:
+                            batch_results = future.result()
+                        except Exception as e:  # pylint: disable=broad-exception-caught
+                            tqdm.write(click.style(
+                                f"  R batch failed ({len(batch)} jobs): {e}",
+                                fg="red",
+                            ))
                             self.r_complete = False
-                        fanout = result if result is not None else {}
-                    except Exception as e:  # pylint: disable=broad-exception-caught
-                        tqdm.write(click.style(
-                            f"  {label}R job failed: {e}", fg="red",
-                        ))
-                        self.r_complete = False
-                        fanout = {}
-                    for m in members:
-                        r_results_by_idx[m] = fanout
-                    pbar.update(1)
+                            batch_results = {}
+                        for job in batch:
+                            key = _bucket_key(collected[job.idx])
+                            members = bucket_members[key]
+                            result = batch_results.get(job.idx)
+                            if result is None:
+                                self.r_complete = False
+                            fanout = result if result is not None else {}
+                            for m in members:
+                                r_results_by_idx[m] = fanout
+                            pbar.update(1)
+        else:
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                future_to_idx: dict[Any, tuple[int, str]] = {}
+                for job in r_jobs:
+                    key = _bucket_key(collected[job.idx])
+                    members = bucket_members[key]
+                    extra = (
+                        f" (+{len(members) - 1} duplicate group(s))"
+                        if len(members) > 1 else ""
+                    )
+                    click.echo(f"  {job.label}Submitting R job{extra}...")
+                    future = executor.submit(
+                        r_runner.call_r_combine, job.pvalues, self.use_r_cache,
+                    )
+                    future_to_idx[future] = (job.idx, job.label)
+
+                with tqdm(
+                    total=len(future_to_idx),
+                    desc="  R jobs",
+                    unit="job",
+                    dynamic_ncols=True,
+                ) as pbar:
+                    for future in as_completed(future_to_idx):
+                        owner_idx, label = future_to_idx[future]
+                        key = _bucket_key(collected[owner_idx])
+                        members = bucket_members[key]
+                        try:
+                            result = future.result()
+                            if result is None:
+                                self.r_complete = False
+                            fanout = result if result is not None else {}
+                        except Exception as e:  # pylint: disable=broad-exception-caught
+                            tqdm.write(click.style(
+                                f"  {label}R job failed: {e}", fg="red",
+                            ))
+                            self.r_complete = False
+                            fanout = {}
+                        for m in members:
+                            r_results_by_idx[m] = fanout
+                        pbar.update(1)
 
         return r_results_by_idx
 

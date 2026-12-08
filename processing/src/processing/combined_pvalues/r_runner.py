@@ -346,10 +346,15 @@ def call_r_combine(
         )
         return None
 
-    # Cache check first — avoid mkdtemp + disk writes on a hit.
+    # Serialize CSV bytes ONCE and reuse them for both the cache-key hash
+    # and the on-disk write on a cache miss (avoiding double serialization).
     cache_key: str | None = None
+    collapsed_bytes: bytes | None = None
+    raw_bytes: bytes | None = None
     if use_cache:
-        cache_key = r_cache.compute_key_from_pvalues(pvalues, _R_SCRIPT)
+        cache_key, collapsed_bytes, raw_bytes = r_cache.prepare_r_payload(
+            pvalues, _R_SCRIPT
+        )
         hit = r_cache.lookup(cache_key)
         if hit is not None:
             click.echo(f"  R cache hit ({cache_key[:12]})")
@@ -357,7 +362,11 @@ def call_r_combine(
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="sspsygene_combine_"))
     try:
-        write_r_inputs(tmp_dir, pvalues)
+        if collapsed_bytes is not None and raw_bytes is not None:
+            (tmp_dir / "collapsed_pvalues.csv").write_bytes(collapsed_bytes)
+            (tmp_dir / "raw_pvalues.csv").write_bytes(raw_bytes)
+        else:
+            write_r_inputs(tmp_dir, pvalues)
 
         # Resolve Rscript + ensure packages once per run (memoized under a
         # lock), so concurrent jobs don't each re-attempt the install.
@@ -397,3 +406,118 @@ def call_r_combine(
 
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# Sentinel so `runner.py` can detect whether a unit test monkey-patched
+# `r_runner.call_r_combine` and preserve exact single-job dispatch when patched.
+_DEFAULT_CALL_R_COMBINE = call_r_combine
+
+
+def call_r_combine_batch(
+    items: list[tuple[int, CollectedPvalues]],
+    use_cache: bool = True,
+    preformatted_by_idx: dict[
+        int, tuple[r_cache.PreformattedMaster, frozenset[str]]
+    ]
+    | None = None,
+) -> dict[int, dict[int, GeneCombinedPvalues] | None]:
+    """Run a batch of combined-p-value jobs in a SINGLE Rscript invocation.
+
+    Checks `r_cache` per job first; only cache misses are written to temp
+    subdirectories and passed together to `compute_combined.R`, amortizing R
+    startup and package loading across the whole batch.
+    """
+    if not items:
+        return {}
+    if not _R_SCRIPT.exists():
+        click.echo(
+            click.style(
+                f"\n  WARNING: R script not found: {_R_SCRIPT}. "
+                "Combined p-values will not be computed.\n",
+                fg="yellow",
+                bold=True,
+            )
+        )
+        return {idx: None for idx, _ in items}
+
+    script_bytes = _R_SCRIPT.read_bytes()
+    out: dict[int, dict[int, GeneCombinedPvalues] | None] = {}
+    misses: list[tuple[int, str | None, bytes, bytes]] = []
+
+    for idx, pvalues in items:
+        pre = preformatted_by_idx.get(idx) if preformatted_by_idx else None
+        if use_cache:
+            key, collapsed_bytes, raw_bytes = r_cache.prepare_r_payload(
+                pvalues,
+                _R_SCRIPT,
+                r_script_bytes=script_bytes,
+                preformatted=pre,
+            )
+            hit = r_cache.lookup(key)
+            if hit is not None:
+                click.echo(f"  R cache hit ({key[:12]})")
+                out[idx] = parse_r_results(hit)
+                continue
+            misses.append((idx, key, collapsed_bytes, raw_bytes))
+        else:
+            if pre is not None:
+                cb, rb = pre[0].csv_bytes(pre[1])
+            else:
+                cb = r_cache.collapsed_csv_bytes(pvalues)
+                rb = r_cache.raw_csv_bytes(pvalues)
+            misses.append((idx, None, cb, rb))
+
+    if not misses:
+        return out
+
+    rscript = prepare_r()
+    if rscript is None:
+        for idx, _, _, _ in misses:
+            out[idx] = None
+        return out
+
+    batch_root = Path(tempfile.mkdtemp(prefix="sspsygene_combine_batch_"))
+    try:
+        miss_dirs: list[tuple[int, str | None, Path]] = []
+        for idx, key, collapsed_bytes, raw_bytes in misses:
+            job_dir = batch_root / f"job_{idx}"
+            job_dir.mkdir()
+            (job_dir / "collapsed_pvalues.csv").write_bytes(collapsed_bytes)
+            (job_dir / "raw_pvalues.csv").write_bytes(raw_bytes)
+            miss_dirs.append((idx, key, job_dir))
+
+        timeout = max(600, 120 * len(miss_dirs))
+        try:
+            result = subprocess.run(
+                [rscript, str(_R_SCRIPT), *(str(d) for _, _, d in miss_dirs)],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(
+                f"R script batch timed out after {timeout}s"
+            ) from e
+
+        if result.stdout:
+            for line in result.stdout.strip().splitlines():
+                click.echo(line)
+
+        if result.returncode != 0:
+            stderr = result.stderr.strip()
+            raise RuntimeError(
+                f"R script batch failed (exit code {result.returncode}):\n{stderr}"
+            )
+
+        for idx, key, job_dir in miss_dirs:
+            results_path = job_dir / "results.csv"
+            if not results_path.exists():
+                raise RuntimeError(f"R script did not produce {results_path}")
+            if use_cache and key is not None:
+                r_cache.store(key, results_path)
+            out[idx] = parse_r_results(results_path)
+
+        return out
+    finally:
+        shutil.rmtree(batch_root, ignore_errors=True)

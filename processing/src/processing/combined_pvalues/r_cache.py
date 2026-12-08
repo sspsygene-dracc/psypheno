@@ -12,9 +12,7 @@ filter genes upstream, producing strictly different input bytes from
 production runs, so their hashes never collide.
 """
 
-import csv
 import hashlib
-import io
 import os
 import shutil
 import tempfile
@@ -45,21 +43,18 @@ def cache_dir() -> Path:
 def collapsed_csv_bytes(pvalues: CollectedPvalues) -> bytes:
     """Build the bytes of the collapsed_pvalues.csv R input in memory.
 
-    Byte-for-byte identical to what `write_r_inputs` writes to disk: same
-    csv.writer dialect (CRLF line terminator), same row order (genes
-    sorted, per-table buckets sorted by table name), same scientific
-    formatting `:.17e`. So a hash computed over these bytes matches one
-    computed over the on-disk file.
+    Byte-for-byte identical to `csv.writer` output: CRLF line terminators,
+    same row order (genes sorted, per-table buckets sorted by table name),
+    same scientific formatting `:.17e`.
     """
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow(["gene_id", "pvalue"])
-    for gene_id in sorted(pvalues.per_table.keys()):
-        per_tbl = pvalues.per_table[gene_id]
+    per_table = pvalues.per_table
+    lines = ["gene_id,pvalue"]
+    append = lines.append
+    for gene_id in sorted(per_table.keys()):
+        per_tbl = per_table[gene_id]
         for tbl_name in sorted(per_tbl.keys()):
-            collapsed = precollapse(per_tbl[tbl_name])
-            writer.writerow([gene_id, f"{collapsed:.17e}"])
-    return buf.getvalue().encode("utf-8")
+            append(f"{gene_id},{precollapse(per_tbl[tbl_name]):.17e}")
+    return ("\r\n".join(lines) + "\r\n").encode("utf-8")
 
 
 def raw_csv_bytes(pvalues: CollectedPvalues) -> bytes:
@@ -67,13 +62,14 @@ def raw_csv_bytes(pvalues: CollectedPvalues) -> bytes:
 
     See `collapsed_csv_bytes` for the byte-equivalence guarantee.
     """
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    writer.writerow(["gene_id", "pvalue"])
-    for gene_id in sorted(pvalues.all_pvalues.keys()):
-        for pval in pvalues.all_pvalues[gene_id]:
-            writer.writerow([gene_id, f"{pval:.17e}"])
-    return buf.getvalue().encode("utf-8")
+    all_pvalues = pvalues.all_pvalues
+    lines = ["gene_id,pvalue"]
+    append = lines.append
+    for gene_id in sorted(all_pvalues.keys()):
+        prefix = f"{gene_id},"
+        for pval in all_pvalues[gene_id]:
+            append(f"{prefix}{pval:.17e}")
+    return ("\r\n".join(lines) + "\r\n").encode("utf-8")
 
 
 def _frame(h: "hashlib._Hash", name: str, data: bytes) -> None:
@@ -99,6 +95,93 @@ def compute_key(tmp_dir: Path, r_script: Path) -> str:
     return h.hexdigest()
 
 
+def compute_key_from_bytes(
+    collapsed_bytes: bytes,
+    raw_bytes: bytes,
+    r_script_bytes: bytes,
+) -> str:
+    """SHA-256 key from already-serialized R input CSV bytes and script bytes."""
+    h = hashlib.sha256()
+    _frame(h, "collapsed_pvalues.csv", collapsed_bytes)
+    _frame(h, "raw_pvalues.csv", raw_bytes)
+    _frame(h, "compute_combined.R", r_script_bytes)
+    return h.hexdigest()
+
+
+class PreformattedMaster:
+    """Pre-formatted CSV fragments for one master `CollectedPvalues`.
+
+    Formatting `f"{gene_id},{pval:.17e}"` across 6M+ floats takes ~3.5s per job
+    under the Python GIL — doing it ~40 times across derived filter groups
+    accounts for ~100s of wall time. Pre-formatting each `(gene_id, table)`
+    fragment ONCE per master lets every derived group assemble byte-identical
+    `collapsed_pvalues.csv` and `raw_pvalues.csv` via string joins in ~0.05s.
+    """
+
+    def __init__(self, master: CollectedPvalues) -> None:
+        self.sorted_genes: list[int] = sorted(master.per_table.keys())
+        # Per gene: ordered list of (table_name, raw_block) matching
+        # master.per_table[gene_id] insertion order (== all_pvalues order),
+        # plus sorted list of (table_name, collapsed_line) for collapsed_csv.
+        self.raw_by_gene: dict[int, list[tuple[str, str]]] = {}
+        self.collapsed_by_gene: dict[int, list[tuple[str, str]]] = {}
+        for gene_id in self.sorted_genes:
+            per_tbl = master.per_table[gene_id]
+            prefix = f"{gene_id},"
+            raw_list: list[tuple[str, str]] = []
+            col_list: list[tuple[str, str]] = []
+            for tbl_name, pvals in per_tbl.items():
+                raw_list.append(
+                    (tbl_name, "".join(f"{prefix}{p:.17e}\r\n" for p in pvals))
+                )
+            for tbl_name in sorted(per_tbl.keys()):
+                col_list.append(
+                    (tbl_name, f"{prefix}{precollapse(per_tbl[tbl_name]):.17e}\r\n")
+                )
+            self.raw_by_gene[gene_id] = raw_list
+            self.collapsed_by_gene[gene_id] = col_list
+
+    def csv_bytes(self, table_names: frozenset[str] | set[str]) -> tuple[bytes, bytes]:
+        """Assemble `(collapsed_csv_bytes, raw_csv_bytes)` for `table_names`."""
+        col_parts = ["gene_id,pvalue\r\n"]
+        raw_parts = ["gene_id,pvalue\r\n"]
+        col_append = col_parts.append
+        raw_append = raw_parts.append
+        col_by_gene = self.collapsed_by_gene
+        raw_by_gene = self.raw_by_gene
+        for gene_id in self.sorted_genes:
+            for tbl_name, line in col_by_gene[gene_id]:
+                if tbl_name in table_names:
+                    col_append(line)
+            for tbl_name, block in raw_by_gene[gene_id]:
+                if tbl_name in table_names:
+                    raw_append(block)
+        return (
+            "".join(col_parts).encode("utf-8"),
+            "".join(raw_parts).encode("utf-8"),
+        )
+
+
+def prepare_r_payload(
+    pvalues: CollectedPvalues,
+    r_script: Path,
+    r_script_bytes: bytes | None = None,
+    preformatted: tuple[PreformattedMaster, frozenset[str]] | None = None,
+) -> tuple[str, bytes, bytes]:
+    """Serialize R input CSVs once and return `(cache_key, collapsed, raw)`."""
+    if preformatted is not None:
+        master_fmt, tables = preformatted
+        collapsed, raw = master_fmt.csv_bytes(tables)
+    else:
+        collapsed = collapsed_csv_bytes(pvalues)
+        raw = raw_csv_bytes(pvalues)
+    script_bytes = (
+        r_script_bytes if r_script_bytes is not None else r_script.read_bytes()
+    )
+    key = compute_key_from_bytes(collapsed, raw, script_bytes)
+    return key, collapsed, raw
+
+
 def compute_key_from_pvalues(
     pvalues: CollectedPvalues, r_script: Path
 ) -> str:
@@ -108,11 +191,8 @@ def compute_key_from_pvalues(
     round-trip. The byte sequence fed into SHA-256 is byte-identical to
     what `compute_key` would produce over freshly-written input CSVs.
     """
-    h = hashlib.sha256()
-    _frame(h, "collapsed_pvalues.csv", collapsed_csv_bytes(pvalues))
-    _frame(h, "raw_pvalues.csv", raw_csv_bytes(pvalues))
-    _frame(h, "compute_combined.R", r_script.read_bytes())
-    return h.hexdigest()
+    key, _, _ = prepare_r_payload(pvalues, r_script)
+    return key
 
 
 def lookup(key: str) -> Path | None:
