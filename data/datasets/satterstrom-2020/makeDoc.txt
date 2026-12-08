@@ -1,19 +1,27 @@
-# Satterstrom et al. 2020, Cell 180:568-584
-# PMID: 31981491   DOI: 10.1016/j.cell.2019.12.036
+# Provenance for the satterstrom-2020 dataset.
 #
-# Source: Supplementary Table S2 ("TADA FDR Values") downloaded from the
-# paper's supplemental information page on Cell.com.
+# Paper:   Satterstrom et al., "Large-Scale Exome Sequencing Study Implicates
+#          Both Developmental and Functional Changes in the Neurobiology of
+#          Autism", Cell 180(3):568-584.e23 (2020).
+# PMID:    31981491
+# DOI:     10.1016/j.cell.2019.12.036
+# Article: https://doi.org/10.1016/j.cell.2019.12.036
+#          https://www.cell.com/cell/fulltext/S0092-8674(19)31398-4
 #
-# Direct access:
-#   https://www.cell.com/cell/fulltext/S0092-8674(19)31398-4
-#   → Supplemental Information → Table S2 → "Download spreadsheet (175 KB)"
+# Source file: Supplementary Table S2 ("TADA FDR Values"),
+#              saved as `1-s2.0-S0092867419313984-mmc2.xlsx`.
+# Refresh:     One-time (static publication supplementary file).
 #
-# Refresh: one-time (static supplementary file; not a living database).
-
-curl -L -o 1-s2.0-S0092867419313984-mmc2.xlsx \
-  "https://www.cell.com/cms/10.1016/j.cell.2019.12.036/attachment/$(
-    # NOTE: the UUID in the Cell CMS URL must be looked up from the paper
-    # page (see URL above). Paste the full attachment URL here after
-    # retrieving it from the browser's download link.
-    echo 'REPLACE_WITH_FULL_ATTACHMENT_URL'
-  )"
+# Manual download required:
+#   Cell.com serves supplemental attachments behind dynamic CMS URLs and
+#   anti-bot protection, so the spreadsheet cannot be fetched via a stable
+#   direct curl URL. To obtain or verify the raw workbook:
+#     1. Open https://doi.org/10.1016/j.cell.2019.12.036
+#     2. Navigate to Supplemental Information -> Table S2 ("TADA FDR Values")
+#     3. Download the Excel file and save it in this directory as:
+#          1-s2.0-S0092867419313984-mmc2.xlsx
+#
+# Preprocessing:
+#   Run `python preprocess.py` in this directory to regenerate:
+#     - results_autosomal.tsv  (Autosomal sheet -> satterstrom_2020_tada; 17,365 loaded genes)
+#     - results_chrx.tsv       (ChrX sheet      -> satterstrom_2020_chrx; 726 loaded genes)

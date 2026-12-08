@@ -1,62 +1,49 @@
-# ============================================================================
-# OPEN QUESTIONS — resolve before promoting to config.yaml
-#
-#   1. perturbed_or_target: issue text says "target" but docs list
-#      "patient-mutation catalogs, SFARI risk genes" as the perturbed
-#      direction, and SFARI uses perturbed for its human gene table.
-#      Used perturbed here to match SFARI — please confirm or override.
-#
-#   2. ChrX table included (second entry below). Confirm whether to keep
-#      it or drop it — it is a separate TDT+de novo PTV analysis, not TADA.
-#
-#   3. Full author list: the paper has ~45 authors; verify the list below
-#      against the paper PDF (papers/satterstrom_2020.pdf) before sign-off.
-# ============================================================================
-
 publication:
   title: "Large-Scale Exome Sequencing Study Implicates Both Developmental and Functional Changes in the Neurobiology of Autism"
   authors:
-    - F.K. Satterstrom
-    - J.A. Kosmicki
-    - J. Wang
-    - M.S. Breen
-    - S. De Rubeis
-    - J.-Y. An
-    - M. Peng
-    - R.L. Collins
-    - J. Grove
-    - L. Klei
-    - C.R. Stevens
-    - J. Reichert
-    - M.S. Mulhern
-    - M. Artomov
-    - S. Gerges
-    - B. Sheppard
-    - X. Xu
-    - A. Bhaduri
-    - U. Norman
-    - H. Brand
-    - G. Schwartz
-    - R. Nguyen
-    - E.A. Guerreiro
-    - C. Dias
-    - C. Betancur
-    - E.H. Cook
-    - L. Gallagher
-    - M. Gill
-    - J.S. Sutcliffe
-    - A. Thurm
-    - M.E. Zwick
-    - A.D. Børglum
-    - M.W. State
-    - A.E. Cicek
-    - M.E. Talkowski
-    - D.J. Cutler
-    - B. Devlin
-    - S.J. Sanders
-    - K. Roeder
-    - M.J. Daly
-    - J.D. Buxbaum
+    - F. Kyle Satterstrom
+    - Jack A. Kosmicki
+    - Jiebiao Wang
+    - Michael S. Breen
+    - Silvia De Rubeis
+    - Joon-Yong An
+    - Minshi Peng
+    - Ryan Collins
+    - Jakob Grove
+    - Lambertus Klei
+    - Christine Stevens
+    - Jennifer Reichert
+    - Maureen S. Mulhern
+    - Mykyta Artomov
+    - Sherif Gerges
+    - Brooke Sheppard
+    - Xinyi Xu
+    - Aparna Bhaduri
+    - Utku Norman
+    - Harrison Brand
+    - Grace Schwartz
+    - Rachel Nguyen
+    - Elizabeth E. Guerrero
+    - Caroline Dias
+    - Autism Sequencing Consortium
+    - iPSYCH-Broad Consortium
+    - Catalina Betancur
+    - Edwin H. Cook
+    - Louise Gallagher
+    - Michael Gill
+    - James S. Sutcliffe
+    - Audrey Thurm
+    - Michael E. Zwick
+    - Anders D. Børglum
+    - Matthew W. State
+    - A. Ercument Cicek
+    - Michael E. Talkowski
+    - David J. Cutler
+    - Bernie Devlin
+    - Stephan J. Sanders
+    - Kathryn Roeder
+    - Mark J. Daly
+    - Joseph D. Buxbaum
   year: 2020
   journal: "Cell"
   doi: "10.1016/j.cell.2019.12.036"
@@ -79,21 +66,25 @@ deployTo:
 model_system: curated
 experiment_type: human_genetics
 tables:
-  # ---- Table 1: Autosomal TADA statistics (17,484 genes) ------------------
+  # ---- Table 1: Autosomal TADA statistics (17,365 loaded genes) -----------
   - table: satterstrom_2020_tada
     changelog:
       - date: "2026-05-26"
         message: "Initial data load"
+      - date: "2026-12-08"
+        message: "Verified full PubMed author list (PMID 31981491) and finalized dataset metadata and descriptions."
     shortLabel: satterstrom_2020_tada
     mediumLabel: "Satterstrom 2020 - TADA Exome Autism Gene Scores"
     longLabel: "Per-gene TADA FDR q-values from large-scale exome sequencing in Autism (Satterstrom et al. 2020)"
     description: >
       TADA (Transmission and De novo Association) gene-level statistics from
-      the largest ASD exome study at the time of publication (6,430 ASD
-      probands + 2,179 unaffected siblings + DDD replication cohort).
-      Covers 17,484 autosomal protein-coding genes. The 102 genes reaching
-      TADA FDR ≤ 0.1 are the canonical high-confidence ASD gene list widely
-      used as the gold standard for ASD genetic risk (Satterstrom et al. 2020,
+      the largest ASD exome sequencing study at the time of publication
+      (n = 35,584 total samples, 11,986 with ASD, integrating family-based de
+      novo and case-control rare variation alongside DDID/DDD comparison data).
+      Contains 17,365 loaded autosomal protein-coding genes with current HGNC
+      symbols (from 17,484 rows in Table S2). The 102 genes reaching TADA
+      FDR ≤ 0.1 are the canonical high-confidence ASD gene list widely used as
+      the gold standard for ASD genetic risk (Satterstrom et al. 2020,
       Figure 2; Table S2).
     source: "Supplementary Table S2, Autosomal sheet"
     assay: curated
@@ -117,9 +108,6 @@ tables:
       - column_name: gene
         link_table_name: gene
         species: human
-        # OPEN Q1: issue text says "target"; docs/SFARI convention for
-        # patient-mutation / risk-gene catalogs is "perturbed". Using
-        # perturbed to match the SFARI human gene table — confirm.
         perturbed_or_target: perturbed
         non_resolving:
           record_values:
@@ -187,22 +175,23 @@ tables:
       ddid49: "1 if gene is in the 49 predominantly DDID-associated genes (q ≤ 0.1 and DDID-predominant), 0 otherwise"
       function: "Broad functional category assigned by authors (e.g. 'Gene expression regulation', 'Neuronal communication', 'Cell cycle')"
 
-  # ---- Table 2: Chromosome X (727 genes) ----------------------------------
-  # OPEN Q2: confirm whether to keep this table.
-  # This is a separate TDT + de novo PTV analysis, not the autosomal TADA.
+  # ---- Table 2: Chromosome X (726 loaded genes) ---------------------------
   - table: satterstrom_2020_chrx
     changelog:
       - date: "2026-05-26"
         message: "Initial data load"
+      - date: "2026-12-08"
+        message: "Verified full PubMed author list (PMID 31981491) and finalized dataset metadata and descriptions."
     shortLabel: satterstrom_2020_chrx
     mediumLabel: "Satterstrom 2020 - Exome Autism chrX Gene P-values"
     longLabel: "Chromosome X gene-level p-values from Autism exome sequencing (Satterstrom et al. 2020)"
     description: >
-      Chromosome X gene-level statistics from Satterstrom et al. 2020 (Table S2,
-      ChrX sheet). Includes de novo PTV p-values and TDT (Transmission Disequilibrium
-      Test) p-values for 727 X-linked protein-coding genes. The analysis uses a
-      separate model from the autosomal TADA because X-linked inheritance differs
-      between males and females.
+      Chromosome X gene-level statistics from Satterstrom et al. 2020
+      (n = 35,584 total samples, 11,986 with ASD; Table S2, ChrX sheet).
+      Includes de novo PTV p-values and TDT (Transmission Disequilibrium Test)
+      p-values for 726 loaded X-linked protein-coding genes (from 727 rows in
+      Table S2). The analysis uses a separate model from the autosomal TADA
+      because X-linked inheritance differs between males and females.
     source: "Supplementary Table S2, ChrX sheet"
     assay: curated
     condition:
