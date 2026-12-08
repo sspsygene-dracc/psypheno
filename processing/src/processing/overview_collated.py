@@ -37,11 +37,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import defaultdict
 from dataclasses import dataclass
 
 import click
 
-from processing.overview.inference import infer_measured_readout_counts
 from processing.sql_utils import (
     finite_numeric_sql,
     quote_identifier,
@@ -143,15 +143,55 @@ def create_collated_schema(conn: sqlite3.Connection) -> None:
     )
 
 
+@dataclass
+class _SignificantOnlyIndex:
+    """Compact per-source context index for significant-only tables.
+
+    Avoids materializing the full O(genes × targets) inferred Cartesian product
+    (millions of rows for screens like shi_2026_deseq2) before `LIMIT 500` picks
+    the winning readout columns.
+    """
+
+    source: CollateSource
+    reported_pairs: set[tuple[int, int]]
+    gene_contexts: dict[int, set[str]]
+    target_contexts: dict[int, set[str]]
+    context_genes: dict[str, set[int]]
+    library_only: set[int]
+    _measured_genes_cache: dict[int, set[int]]
+
+    def measured_genes_for_target(self, target: int) -> set[int]:
+        """Exact set of perturbed genes inferred or reported to measure `target`."""
+        cached = self._measured_genes_cache.get(target)
+        if cached is not None:
+            return cached
+        ctxs = self.target_contexts.get(target)
+        if not ctxs:
+            res: set[int] = set()
+        else:
+            res = set()
+            for ctx in ctxs:
+                res.update(self.context_genes[ctx])
+        self._measured_genes_cache[target] = res
+        return res
+
+
 def _create_temp_tables(conn: sqlite3.Connection) -> None:
-    for name in ("collate_tests", "collate_pairs", "collate_group_gene", "collate_target"):
+    for name in (
+        "collate_tests",
+        "collate_pairs",
+        "collate_group_gene",
+        "collate_target",
+    ):
         conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
     # Untyped `grp`: compared against the source column with its own type.
     conn.execute("CREATE TEMP TABLE collate_group_gene (grp, gene INTEGER NOT NULL)")
     conn.execute("CREATE TEMP TABLE collate_target (id INTEGER NOT NULL, target INTEGER NOT NULL)")
+    # Holds ONE source table at a time (cleared after each source) so no
+    # multi-million-row index is ever maintained across sources.
     conn.execute(
         """CREATE TEMP TABLE collate_tests (
-        source_table TEXT NOT NULL, gene INTEGER NOT NULL, target INTEGER NOT NULL,
+        gene INTEGER NOT NULL, target INTEGER NOT NULL,
         ctx TEXT NOT NULL, p REAL, fdr REAL, effect REAL)"""
     )
     conn.execute(
@@ -160,10 +200,6 @@ def _create_temp_tables(conn: sqlite3.Connection) -> None:
         source_table TEXT NOT NULL, gene INTEGER NOT NULL, target INTEGER NOT NULL,
         n_rows INTEGER NOT NULL, n_ctx INTEGER NOT NULL,
         min_fdr REAL, best_p REAL, effect REAL, inferred_basis TEXT)"""
-    )
-    conn.execute(
-        "CREATE INDEX temp.collate_pairs_src_gene_target_idx "
-        "ON collate_pairs (source_table, gene, target)"
     )
 
 
@@ -182,17 +218,18 @@ def _load_source_tests(
     safe_p = quote_identifier(source.p_col)
     safe_fdr = quote_identifier(source.fdr_col)
 
+    conn.execute("DELETE FROM temp.collate_tests")
     conn.execute("DELETE FROM temp.collate_group_gene")
     conn.executemany(
         "INSERT INTO temp.collate_group_gene (grp, gene) VALUES (?, ?)",
         [(grp, gene) for grp, genes in group_genes.items() for gene in genes],
     )
+    conn.execute("DROP INDEX IF EXISTS temp.collate_target_id_idx")
     conn.execute("DELETE FROM temp.collate_target")
     conn.execute(
         f"INSERT INTO temp.collate_target (id, target) "
         f"SELECT id, central_gene_id FROM {safe_schema}.{safe_target_link}"
     )
-    conn.execute("DROP INDEX IF EXISTS temp.collate_target_id_idx")
     conn.execute("CREATE INDEX temp.collate_target_id_idx ON collate_target (id)")
     conn.execute("DROP INDEX IF EXISTS temp.collate_group_gene_idx")
     conn.execute("CREATE INDEX temp.collate_group_gene_idx ON collate_group_gene (grp)")
@@ -205,72 +242,279 @@ def _load_source_tests(
     )
     conn.execute(
         f"""INSERT INTO temp.collate_tests
-                (source_table, gene, target, ctx, p, fdr, effect)
-            SELECT ?, gg.gene, ct.target, {context_expr}, {p_expr},
+                (gene, target, ctx, p, fdr, effect)
+            SELECT gg.gene, ct.target, {context_expr}, {p_expr},
                    {fdr_expr}, {effect_expr}
               FROM {safe_schema}.{safe_base} t
               JOIN temp.collate_group_gene gg ON gg.grp = t.{safe_group_col}
               JOIN temp.collate_target ct ON ct.id = t.id""",
-        (source.table_name,),
     )
 
 
-def _write_source_pairs(conn: sqlite3.Connection, source: CollateSource) -> None:
-    """Collapse one table's tests to per-(gene, target) pairs, then add the
-    inferred pairs of a significant-only table."""
-    conn.execute(
-        """INSERT INTO temp.collate_pairs
-               (collate_group, study, study_label, source_table, gene, target,
-                n_rows, n_ctx, min_fdr, best_p, effect, inferred_basis)
-           SELECT ?, ?, ?, ?, a.gene, a.target, a.n_rows, a.n_ctx, a.min_fdr,
-                  b.best_p, b.effect, NULL
+def _write_source_pairs(
+    conn: sqlite3.Connection, source: CollateSource
+) -> _SignificantOnlyIndex | None:
+    """Collapse one table's reported tests to per-(gene, target) pairs.
+
+    For significant-only sources, updates `n_ctx` on reported pairs immediately
+    and returns a compact `_SignificantOnlyIndex` so unreported inferred rows
+    are only materialized later for the winning top-M targets.
+    """
+    if source.context_columns is None:
+        conn.execute(
+            """INSERT INTO temp.collate_pairs
+                   (collate_group, study, study_label, source_table, gene, target,
+                    n_rows, n_ctx, min_fdr, best_p, effect, inferred_basis)
+               SELECT ?, ?, ?, ?, a.gene, a.target, a.n_rows, a.n_ctx, a.min_fdr,
+                      b.best_p, b.effect, NULL
+                 FROM (SELECT gene, target, COUNT(*) AS n_rows,
+                              COUNT(DISTINCT ctx) AS n_ctx, MIN(fdr) AS min_fdr
+                         FROM temp.collate_tests
+                        GROUP BY gene, target) a
+                 -- SQLite: with a single MIN() aggregate, the bare `effect` comes
+                 -- from the row holding that minimum, i.e. the best row.
+                 JOIN (SELECT gene, target, MIN(COALESCE(p, fdr)) AS best_p, effect
+                         FROM temp.collate_tests
+                        GROUP BY gene, target) b
+                   ON b.gene = a.gene AND b.target = a.target""",
+            (
+                source.collate_group,
+                source.study,
+                source.study_label,
+                source.table_name,
+            ),
+        )
+        return None
+
+    # Significant-only: build compact context maps directly from the reported
+    # (gene, ctx, target) triples, adjust n_ctx on reported pairs in Python,
+    # and defer unreported pair expansion until after top-M target ranking.
+    test_rows: list[tuple[int, str, int]] = conn.execute(
+        "SELECT DISTINCT gene, ctx, target FROM temp.collate_tests"
+    ).fetchall()
+    gene_contexts: dict[int, set[str]] = defaultdict(set)
+    target_contexts: dict[int, set[str]] = defaultdict(set)
+    all_contexts: set[str] = set()
+    reported_pairs: set[tuple[int, int]] = set()
+    for gene, ctx, target in test_rows:
+        reported_pairs.add((gene, target))
+        gene_contexts[gene].add(ctx)
+        target_contexts[target].add(ctx)
+        all_contexts.add(ctx)
+
+    library_only = set(source.library_gene_ids) - set(gene_contexts)
+    for gene in library_only:
+        gene_contexts[gene] = set(all_contexts)
+
+    context_genes: dict[str, set[int]] = defaultdict(set)
+    for gene, ctxs in gene_contexts.items():
+        for ctx in ctxs:
+            context_genes[ctx].add(gene)
+
+    reported_agg = conn.execute(
+        """SELECT a.gene, a.target, a.n_rows, a.n_ctx, a.min_fdr,
+                  b.best_p, b.effect
              FROM (SELECT gene, target, COUNT(*) AS n_rows,
                           COUNT(DISTINCT ctx) AS n_ctx, MIN(fdr) AS min_fdr
-                     FROM temp.collate_tests WHERE source_table = ?
+                     FROM temp.collate_tests
                     GROUP BY gene, target) a
-             -- SQLite: with a single MIN() aggregate, the bare `effect` comes
-             -- from the row holding that minimum, i.e. the best row.
              JOIN (SELECT gene, target, MIN(COALESCE(p, fdr)) AS best_p, effect
-                     FROM temp.collate_tests WHERE source_table = ?
+                     FROM temp.collate_tests
                     GROUP BY gene, target) b
-               ON b.gene = a.gene AND b.target = a.target""",
-        (
-            source.collate_group,
-            source.study,
-            source.study_label,
-            source.table_name,
-            source.table_name,
-            source.table_name,
-        ),
-    )
-    if source.context_columns is None:
-        return
-
-    # Significant-only: a pair is measured in every context where the gene was
-    # tested (has a reported row there, or is a library-only gene → every
-    # context) and the readout was reported for someone. Uses the shared
-    # inference helper in overview/inference.py at central-gene level.
-    test_rows: list[tuple[int, str, int]] = conn.execute(
-        "SELECT DISTINCT gene, ctx, target FROM temp.collate_tests "
-        "WHERE source_table = ?",
-        (source.table_name,),
+               ON b.gene = a.gene AND b.target = a.target"""
     ).fetchall()
-    reported_pairs = {(gene, target) for gene, _ctx, target in test_rows}
-    identity_groups = {gene: (gene,) for gene, _ctx, _target in test_rows}
-    measured, library_only = infer_measured_readout_counts(
-        test_rows, identity_groups, source.library_gene_ids
+
+    rows_to_insert = []
+    for gene, target, n_rows, n_ctx, min_fdr, best_p, effect in reported_agg:
+        inferred_n_ctx = len(gene_contexts[gene] & target_contexts[target])
+        rows_to_insert.append(
+            (
+                source.collate_group,
+                source.study,
+                source.study_label,
+                source.table_name,
+                gene,
+                target,
+                n_rows,
+                max(n_ctx, inferred_n_ctx),
+                min_fdr,
+                best_p,
+                effect,
+                None,
+            )
+        )
+    if rows_to_insert:
+        conn.executemany(
+            """INSERT INTO temp.collate_pairs
+                   (collate_group, study, study_label, source_table, gene,
+                    target, n_rows, n_ctx, min_fdr, best_p, effect,
+                    inferred_basis)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            rows_to_insert,
+        )
+
+    return _SignificantOnlyIndex(
+        source=source,
+        reported_pairs=reported_pairs,
+        gene_contexts=dict(gene_contexts),
+        target_contexts=dict(target_contexts),
+        context_genes=dict(context_genes),
+        library_only=library_only,
+        _measured_genes_cache={},
     )
 
-    update_rows: list[tuple[int, str, int, int]] = []
-    insert_rows: list[
-        tuple[str, str, str, str, int, int, int, int, None, None, None, str]
-    ] = []
-    for gene, target_counts in measured.items():
-        basis = "library" if gene in library_only else "screen"
-        for target, n_ctx in target_counts.items():
-            if (gene, target) in reported_pairs:
-                update_rows.append((n_ctx, source.table_name, gene, target))
-            else:
+
+def materialize_collated(
+    conn: sqlite3.Connection,
+    sources: list[CollateSource],
+    group_genes_by_table: dict[str, dict[object, list[int]]],
+    context_exprs: dict[str, str],
+    src_schema: str,
+) -> None:
+    """Build the overview_matrix_collated_* tables from the gene-axis sources."""
+    if not sources:
+        return
+    _create_temp_tables(conn)
+    sig_only_indexes: list[_SignificantOnlyIndex] = []
+    for source in sources:
+        _load_source_tests(
+            conn,
+            source,
+            group_genes_by_table[source.table_name],
+            context_exprs[source.table_name],
+            src_schema,
+        )
+        idx = _write_source_pairs(conn, source)
+        if idx is not None:
+            sig_only_indexes.append(idx)
+    conn.execute("DELETE FROM temp.collate_tests")
+
+    # Step 1: rank candidate targets (HAVING SUM(k) >= 1) using reported pairs
+    # plus exact per-target inferred pair counts — without materializing the
+    # multi-million-row unreported Cartesian product for non-winning targets.
+    conn.execute("DROP TABLE IF EXISTS temp.collate_reported_study")
+    conn.execute(
+        f"""CREATE TEMP TABLE collate_reported_study AS
+            SELECT collate_group, study, gene, target,
+                   CASE WHEN MIN(min_fdr) IS NOT NULL AND MIN(min_fdr) < {SIG_ALPHA}
+                        THEN 1 ELSE 0 END AS significant
+              FROM temp.collate_pairs
+             GROUP BY collate_group, study, gene, target"""
+    )
+
+    # Index significant-only sources by (collate_group, study).
+    sig_by_group_study: dict[tuple[str, str], list[_SignificantOnlyIndex]] = defaultdict(
+        list
+    )
+    for sidx in sig_only_indexes:
+        sig_by_group_study[(sidx.source.collate_group, sidx.source.study)].append(sidx)
+
+    # For studies that have significant-only tables, collect reported genes per
+    # (collate_group, study, target) so we don't double-count pairs already
+    # reported in that study when adding inferred counts to sum_n.
+    reported_genes_for_sig_study: dict[
+        tuple[str, str, int], set[int]
+    ] = defaultdict(set)
+    if sig_by_group_study:
+        sig_studies = sorted({st for _grp, st in sig_by_group_study})
+        placeholders = ",".join("?" for _ in sig_studies)
+        for grp, study, gene, target in conn.execute(
+            f"SELECT collate_group, study, gene, target "
+            f"FROM temp.collate_reported_study WHERE study IN ({placeholders})",
+            sig_studies,
+        ):
+            if (grp, study) in sig_by_group_study:
+                reported_genes_for_sig_study[(grp, study, target)].add(gene)
+
+    groups = sorted({s.collate_group for s in sources})
+    ranked_by_group: dict[str, list[tuple[int, int, int, int]]] = {}
+    selected_targets_by_group: dict[str, set[int]] = {}
+    for group in groups:
+        # Base stats from reported pairs only. An unreported inferred pair has
+        # k = 0, so it never changes HAVING SUM(k) >= 1, n_conv, or sum_k —
+        # only sum_n (the 3rd tie-breaker).
+        reported_stats = conn.execute(
+            """SELECT target, SUM(k >= 2) AS n_conv, SUM(k) AS sum_k,
+                      SUM(n) AS sum_n
+                 FROM (SELECT target, gene, SUM(significant) AS k, COUNT(*) AS n
+                         FROM temp.collate_reported_study
+                        WHERE collate_group = ?
+                        GROUP BY target, gene)
+                GROUP BY target HAVING SUM(k) >= 1""",
+            (group,),
+        ).fetchall()
+
+        group_sig_studies = [
+            (study, idxs)
+            for (g, study), idxs in sig_by_group_study.items()
+            if g == group
+        ]
+        scored: list[tuple[int, int, int, int]] = []
+        for target, n_conv, sum_k, sum_n in reported_stats:
+            extra_n = 0
+            for study, idxs in group_sig_studies:
+                if len(idxs) == 1:
+                    measured_genes = idxs[0].measured_genes_for_target(target)
+                else:
+                    measured_genes = set()
+                    for sidx in idxs:
+                        measured_genes.update(sidx.measured_genes_for_target(target))
+                if measured_genes:
+                    rep = reported_genes_for_sig_study.get((group, study, target))
+                    if rep:
+                        extra_n += len(measured_genes - rep)
+                    else:
+                        extra_n += len(measured_genes)
+            scored.append((target, n_conv, sum_k, sum_n + extra_n))
+
+        scored.sort(key=lambda r: (-r[1], -r[2], -r[3], r[0]))
+        top_ranked = scored[:COLLATED_TOP_M]
+        ranked_by_group[group] = top_ranked
+        selected_targets_by_group[group] = {r[0] for r in top_ranked}
+
+    conn.execute("DROP TABLE IF EXISTS temp.collate_reported_study")
+
+    # Step 2: restrict temp.collate_pairs to winning targets and materialize
+    # unreported inferred pairs ONLY for those top-M targets.
+    conn.execute("DROP TABLE IF EXISTS temp.collate_top_targets")
+    conn.execute(
+        "CREATE TEMP TABLE collate_top_targets ("
+        "collate_group TEXT NOT NULL, target INTEGER NOT NULL, "
+        "PRIMARY KEY (collate_group, target)) WITHOUT ROWID"
+    )
+    conn.executemany(
+        "INSERT INTO temp.collate_top_targets (collate_group, target) VALUES (?, ?)",
+        [
+            (group, target)
+            for group, targets in selected_targets_by_group.items()
+            for target in targets
+        ],
+    )
+    conn.execute(
+        """DELETE FROM temp.collate_pairs
+            WHERE NOT EXISTS (
+                SELECT 1 FROM temp.collate_top_targets t
+                 WHERE t.collate_group = temp.collate_pairs.collate_group
+                   AND t.target = temp.collate_pairs.target
+            )"""
+    )
+
+    for sidx in sig_only_indexes:
+        source = sidx.source
+        top_targets = selected_targets_by_group.get(source.collate_group, set())
+        insert_rows: list[
+            tuple[str, str, str, str, int, int, int, int, None, None, None, str]
+        ] = []
+        for target in top_targets:
+            t_ctxs = sidx.target_contexts.get(target)
+            if not t_ctxs:
+                continue
+            measured_genes = sidx.measured_genes_for_target(target)
+            for gene in measured_genes:
+                if (gene, target) in sidx.reported_pairs:
+                    continue
+                n_ctx = len(sidx.gene_contexts[gene] & t_ctxs)
+                basis = "library" if gene in sidx.library_only else "screen"
                 insert_rows.append(
                     (
                         source.collate_group,
@@ -287,50 +531,18 @@ def _write_source_pairs(conn: sqlite3.Connection, source: CollateSource) -> None
                         basis,
                     )
                 )
-    if update_rows:
-        conn.executemany(
-            "UPDATE temp.collate_pairs SET n_ctx = MAX(n_ctx, ?) "
-            "WHERE source_table = ? AND gene = ? AND target = ?",
-            update_rows,
-        )
-    if insert_rows:
-        conn.executemany(
-            """INSERT INTO temp.collate_pairs
-                   (collate_group, study, study_label, source_table, gene,
-                    target, n_rows, n_ctx, min_fdr, best_p, effect,
-                    inferred_basis)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            insert_rows,
-        )
+        if insert_rows:
+            conn.executemany(
+                """INSERT INTO temp.collate_pairs
+                       (collate_group, study, study_label, source_table, gene,
+                        target, n_rows, n_ctx, min_fdr, best_p, effect,
+                        inferred_basis)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                insert_rows,
+            )
 
-
-def materialize_collated(
-    conn: sqlite3.Connection,
-    sources: list[CollateSource],
-    group_genes_by_table: dict[str, dict[object, list[int]]],
-    context_exprs: dict[str, str],
-    src_schema: str,
-) -> None:
-    """Build the overview_matrix_collated_* tables from the gene-axis sources."""
-    if not sources:
-        return
-    _create_temp_tables(conn)
-    conn.execute(
-        "CREATE INDEX temp.collate_tests_idx ON collate_tests "
-        "(source_table, gene, target)"
-    )
-    for source in sources:
-        _load_source_tests(
-            conn,
-            source,
-            group_genes_by_table[source.table_name],
-            context_exprs[source.table_name],
-            src_schema,
-        )
-        _write_source_pairs(conn, source)
-
-    # Study level: collapse a study's tables; n_tests = how often the study
-    # tested the pair. Significant = any test passed (min FDR < alpha).
+    # Step 3: study-level and cell-level aggregation over ONLY the winning
+    # top-M targets.
     conn.execute("DROP TABLE IF EXISTS temp.collate_study_pairs")
     conn.execute(
         f"""CREATE TEMP TABLE collate_study_pairs AS
@@ -356,10 +568,6 @@ def materialize_collated(
                 ON b.collate_group = a.collate_group AND b.study = a.study
                AND b.gene = a.gene AND b.target = a.target"""
     )
-    conn.execute(
-        "CREATE INDEX temp.collate_study_pairs_idx ON collate_study_pairs "
-        "(collate_group, target, gene)"
-    )
     conn.execute("DROP TABLE IF EXISTS temp.collate_cells")
     conn.execute(
         """CREATE TEMP TABLE collate_cells AS
@@ -382,17 +590,8 @@ def materialize_collated(
         if "mouse_symbols" in gene_columns
         else "human_symbol"
     )
-    groups = sorted({s.collate_group for s in sources})
     for group in groups:
-        ranked = conn.execute(
-            """SELECT target, SUM(k >= 2) AS n_conv, SUM(k) AS sum_k,
-                      SUM(n) AS sum_n
-                 FROM temp.collate_cells WHERE collate_group = ?
-                GROUP BY target HAVING SUM(k) >= 1
-                ORDER BY n_conv DESC, sum_k DESC, sum_n DESC, target ASC
-                LIMIT ?""",
-            (group, COLLATED_TOP_M),
-        ).fetchall()
+        ranked = ranked_by_group[group]
         n_studies = dict(
             conn.execute(
                 """SELECT target, COUNT(DISTINCT study) FROM temp.collate_study_pairs
@@ -431,13 +630,9 @@ def materialize_collated(
             """INSERT INTO overview_matrix_collated_cells
                    (collate_group, target_gene_id, central_gene_id, k, n, n_up,
                     n_down, n_inferred)
-               SELECT c.collate_group, c.target, c.gene, c.k, c.n, c.n_up,
-                      c.n_down, c.n_inferred
-                 FROM temp.collate_cells c
-                 JOIN overview_matrix_collated_columns k
-                   ON k.collate_group = c.collate_group
-                  AND k.target_gene_id = c.target
-                WHERE c.collate_group = ?""",
+               SELECT collate_group, target, gene, k, n, n_up, n_down, n_inferred
+                 FROM temp.collate_cells
+                WHERE collate_group = ?""",
             (group,),
         )
         conn.execute(
@@ -445,14 +640,11 @@ def materialize_collated(
                    (collate_group, target_gene_id, central_gene_id, study,
                     study_label, source_tables, n_tests, min_fdr, best_p, effect,
                     significant, inferred_basis)
-               SELECT s.collate_group, s.target, s.gene, s.study, s.study_label,
-                      s.source_tables, s.n_tests, s.min_fdr, s.best_p, s.effect,
-                      s.significant, s.inferred_basis
-                 FROM temp.collate_study_pairs s
-                 JOIN overview_matrix_collated_columns k
-                   ON k.collate_group = s.collate_group
-                  AND k.target_gene_id = s.target
-                WHERE s.collate_group = ?""",
+               SELECT collate_group, target, gene, study, study_label,
+                      source_tables, n_tests, min_fdr, best_p, effect,
+                      significant, inferred_basis
+                 FROM temp.collate_study_pairs
+                WHERE collate_group = ?""",
             (group,),
         )
         studies = sorted(
@@ -482,6 +674,7 @@ def materialize_collated(
         "collate_pairs",
         "collate_group_gene",
         "collate_target",
+        "collate_top_targets",
         "collate_study_pairs",
         "collate_cells",
     ):
