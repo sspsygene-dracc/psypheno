@@ -73,7 +73,7 @@ import type {
 } from "@/pages/api/region-signal";
 
 /**
- * /regions — Human Brain Atlas Explorer.
+ * /regions — Brain Region View.
  *
  * One unified human brain (covering cerebral cortex, subcortical forebrain,
  * midbrain, cerebellum, and pons/medulla) shown either as:
@@ -729,8 +729,8 @@ export default function RegionsPage() {
   ]);
 
   return (
-    <PageLayout title="Brain Atlas Explorer — SSPsyGene" maxWidth={1440}>
-      <h1 className={styles.title}>Brain Atlas Explorer</h1>
+    <PageLayout title="Brain Region View — SSPsyGene" maxWidth={1440}>
+      <h1 className={styles.title}>Brain Region View</h1>
       <p className={styles.introCopy}>
         Explore SSPsyGene&rsquo;s datasets and regional gene-pair effects on a
         unified human brain (lateral/midsagittal planes and Allen Human
