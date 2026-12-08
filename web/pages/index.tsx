@@ -18,32 +18,50 @@ import {
 import { BOX, ERROR_TEXT } from "@/lib/palette";
 import styles from "./index.module.css";
 
-// Homepage "What's new" box. Every href must exist on prod (the box is
-// shared across instances), so dev-only pages don't belong here yet.
-type NewsItem = { title: string; href?: string; blurb: string };
-const NEWS_DATE = "November 2026";
+// Homepage "What's new" box. Shared across dev/int/prod; items with
+// `requireTable` are shown only when that table is present in the current
+// instance's DB so dev-only previews never leak onto int/prod.
+type NewsItem = {
+  title: string;
+  href?: string;
+  blurb: string;
+  requireTable?: string;
+};
+const NEWS_DATE = "December 2026";
 const NEWS_ITEMS: NewsItem[] = [
   {
-    title: "Overview matrix",
-    href: "/matrix",
+    title: "Brain Region View",
+    href: "/regions",
     blurb:
-      "which perturbed SSPsyGene genes have data in which study, plus a view by readout across studies.",
+      "explore where consortium datasets and gene perturbation effects map across human and mouse brain anatomy.",
   },
   {
-    title: "Dataset filters",
-    href: "/full-datasets",
-    blurb: "narrow the dataset list by species, model system and brain region.",
+    title: "Cui et al. 2026 proteomics & DEGs",
+    href: "/full-datasets?select=cui_2026_proteomics",
+    blurb:
+      "day-42 cytoplasmic and synaptic TMT-MS proteomics alongside bulk RNA-seq in XPO7+/- and XPO7-/- forebrain neurons.",
+    requireTable: "cui_2026_proteomics",
   },
   {
-    title: "Sorted full-dataset tables",
-    href: "/full-datasets",
+    title: "Pruitt et al. 2026 zebrafish behavior & estradiol rescue",
+    href: "/full-datasets?select=pruitt_2026_zf_estradiol_rescue",
     blurb:
-      "tables open sorted by FDR or p-value, and column headers describe what each column holds.",
+      "behavioral fingerprints across 31 zebrafish NDD mutants plus acute and chronic estradiol rescue assays.",
+    requireTable: "pruitt_2026_zf_estradiol_rescue",
   },
   {
-    title: "Volcano plots",
+    title: "Jin Lab Perturb-CLEAR neuronal morphology (dev preview)",
+    href: "/full-datasets?select=jin_2026_ndd_morph_screen",
     blurb:
-      "click a dot to see its gene and values; tables without an FDR are coloured by p-value.",
+      "in vivo mouse P14 cortical morphometrics across 10 NDD genes (first Morphology modality on the overview matrix) and Adnp basal-dendrite validation.",
+    requireTable: "jin_2026_ndd_morph_screen",
+  },
+  {
+    title: "Yale zebrafish L0/L1 bulk RNA-seq (dev preview)",
+    href: "/full-datasets?select=yale_zfish_rnaseq_deg",
+    blurb:
+      "DESeq2 differential expression across 9 zebrafish mutant lines (HET and HOM vs. WT), mapped to human orthologs.",
+    requireTable: "yale_zfish_rnaseq_deg",
   },
 ];
 const NEWS_CHANGELOG_CUTOFF = "2026-06-01";
@@ -68,6 +86,7 @@ export default function Home() {
   const [addedSinceMayCount, setAddedSinceMayCount] = useState<number | null>(
     null,
   );
+  const [loadedTables, setLoadedTables] = useState<Set<string> | null>(null);
   const hydratedFromQuery = useRef<boolean>(false);
 
   // Dataset restrictor (#191): assay / condition / organism filter shared with
@@ -108,7 +127,11 @@ export default function Home() {
       .then((data) => {
         if (cancelled || !Array.isArray(data?.entries)) return;
         const addedTables = new Set<string>();
+        const allTables = new Set<string>();
         for (const entry of data.entries as ChangelogSummaryEntry[]) {
+          if (entry.table_name) {
+            allTables.add(entry.table_name);
+          }
           if (
             entry.is_initial === 1 &&
             entry.date != null &&
@@ -118,6 +141,7 @@ export default function Home() {
             addedTables.add(entry.table_name);
           }
         }
+        setLoadedTables(allTables);
         setAddedSinceMayCount(addedTables.size);
       })
       .catch(() => {});
@@ -439,7 +463,11 @@ export default function Home() {
           </span>
         </div>
         <ul className={styles.newsList}>
-          {NEWS_ITEMS.map((item) => (
+          {NEWS_ITEMS.filter(
+            (item) =>
+              !item.requireTable ||
+              (loadedTables != null && loadedTables.has(item.requireTable)),
+          ).map((item) => (
             <li key={item.title}>
               {item.href ? (
                 <Link href={item.href} className={styles.newsLink}>
