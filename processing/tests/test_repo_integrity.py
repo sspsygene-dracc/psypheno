@@ -12,6 +12,7 @@ Validates:
 from __future__ import annotations
 
 import csv
+import re
 import subprocess
 from collections import Counter
 from pathlib import Path
@@ -278,3 +279,82 @@ def test_no_config_draft_alongside_config_yaml() -> None:
     assert not offenders, (
         "config_DRAFT.yaml coexists with config.yaml in: " + ", ".join(offenders)
     )
+
+
+def test_no_non_prod_datasets_hardcoded_in_web() -> None:
+    """Dev-only and internal-only dataset/table names must never be hardcoded
+    in client-shipped frontend code (pages, components, lib) — those compile
+    into the public prod JS bundle. Server-only API routes under `web/pages/api/`
+    are excluded because they never ship to the browser and guard queries with
+    `tableExists()`."""
+    tc = TablesConfig.from_yaml_root(DATA_DIR, Path("datasets"))
+    non_prod_tokens: set[str] = set()
+    for t in tc.tables:
+        if "prod" not in t.deploy_to:
+            non_prod_tokens.add(t.table)
+            if t.dataset:
+                non_prod_tokens.add(t.dataset)
+
+    if not non_prod_tokens:
+        return
+
+    pattern = re.compile(
+        r"\b(?:" + "|".join(re.escape(tok) for tok in sorted(non_prod_tokens)) + r")\b"
+    )
+    web_root = REPO_ROOT / "web"
+    api_dir = web_root / "pages" / "api"
+    hits: list[str] = []
+    for sub in ("pages", "lib", "components"):
+        base = web_root / sub
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*")):
+            if path.suffix not in (".ts", ".tsx", ".js", ".jsx"):
+                continue
+            if api_dir in path.parents:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for m in pattern.finditer(text):
+                rel = path.relative_to(REPO_ROOT)
+                hits.append(f"{rel}: {m.group(0)}")
+    assert not hits, (
+        "Non-prod dataset/table names found hardcoded in client web/ source "
+        "(would leak into the public JS bundle):\n" + "\n".join(hits)
+    )
+
+
+def test_whats_new_feature_hrefs_exist() -> None:
+    """Every feature item in web/lib/whats-new.ts must have an ISO date and
+    an href matching an actual Next.js page route."""
+    whats_new = REPO_ROOT / "web" / "lib" / "whats-new.ts"
+    text = whats_new.read_text(encoding="utf-8")
+    m = re.search(
+        r"export const FEATURE_NEWS_ITEMS:\s*FeatureNewsItem\[\]\s*=\s*\[(.*?)\];",
+        text,
+        re.S,
+    )
+    assert m, "Could not locate FEATURE_NEWS_ITEMS in web/lib/whats-new.ts"
+    block = m.group(1)
+    dates = re.findall(r'date:\s*"([^"]+)"', block)
+    hrefs = re.findall(r'href:\s*"([^"]+)"', block)
+    assert dates and len(dates) == len(hrefs), (
+        f"Every FEATURE_NEWS_ITEMS entry must declare date and href "
+        f"(found {len(dates)} dates, {len(hrefs)} hrefs)"
+    )
+    for d in dates:
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", d), (
+            f"Invalid ISO date in FEATURE_NEWS_ITEMS: {d!r}"
+        )
+    pages_dir = REPO_ROOT / "web" / "pages"
+    missing: list[str] = []
+    for href in hrefs:
+        route = href.split("?", 1)[0].split("#", 1)[0].strip("/")
+        if not route:
+            continue
+        if not (
+            (pages_dir / f"{route}.tsx").exists()
+            or (pages_dir / f"{route}.ts").exists()
+            or (pages_dir / route / "index.tsx").exists()
+        ):
+            missing.append(href)
+    assert not missing, f"FEATURE_NEWS_ITEMS references missing page route(s): {missing}"
