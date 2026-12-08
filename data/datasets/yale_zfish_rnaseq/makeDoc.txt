@@ -1,0 +1,28 @@
+# Yale (Ellen J. Hoffman lab) — Zebrafish L0/L1 bulk RNA-seq DEGs in 9 NDD risk gene mutants
+# Unpublished SSPsyGene Level 4 (L4) consortium internal data (DEV-ONLY; RM1MH132648).
+#
+# Raw input source (L4 drop date: 2026-12-07):
+#   /hive/groups/SSPsyGene/level4/Yale_zfish_RNAseq/L0_L1_RNAseq_data/
+#
+# Contents:
+#   18 DESeq2 full-table Excel workbooks ("Sheet 1") across 9 zebrafish mutant lines
+#   (arid1, cacna1g, dld1, gabra1, kmt2c, pten, scn1, shank3, smarcc2) x 2 genotypes
+#   (HET vs. WT and HOM vs. WT).
+#   - 7 lines (arid1, cacna1g, dld1, gabra1, kmt2c, shank3, smarcc2): 32,020 genes/table
+#   - 2 lines (pten, scn1): 25,094 genes/table
+#
+# Local copy (gitignored):
+#   cp -r /hive/groups/SSPsyGene/level4/Yale_zfish_RNAseq/L0_L1_RNAseq_data .
+#
+# Orthology reference:
+#   ZFIN human_orthos.txt ($SSPSYGENE_DATA_DIR/homology/human_orthos.txt, fallback
+#   /hive/groups/SSPsyGene/sspsygene_website_dev/data/homology/human_orthos.txt)
+#
+# Preprocessing:
+#   SSPSYGENE_DATA_DIR=/path/to/data python preprocess.py
+# Generates:
+#   yale_zfish_rnaseq_deg.tsv
+#   yale_zfish_rnaseq_deg.tsv.preprocessing.yaml
+#
+# Refresh cadence: update as additional mutant lines, tissue/dpf metadata, or
+# publication details are provided by the Hoffman lab.

@@ -1,0 +1,160 @@
+deployTo:
+  - dev
+model_system: in_vivo
+experiment_type: crispr_ko
+anatomy:
+  - UBERON:0000468  # multicellular organism (tissue confirmation pending: whole larva vs dissected brain)
+stage: larval
+stage_detail: "larval zebrafish (dpf TBD)"
+
+# Unpublished SSPsyGene L4 consortium internal data (DEV-ONLY); no DOI yet.
+# Update publication block, anatomy, and stage_detail once confirmed / published.
+
+publication:
+  title: "Yale zebrafish L0/L1 bulk RNA-seq of 9 NDD risk gene mutants (unpublished L4 data)"
+  authors:
+    - "Ellen J. Hoffman Lab (Yale)"
+  year: 2026
+  journal: "unpublished"
+  doi: null
+  sspsygene_grants:
+    - RM1MH132648
+
+maintainers:
+  - name: Johannes Birgmeier
+    email: jbirgmei@ucsc.edu
+    date: "2026-12-08"
+    comment: >
+      Initial dev-only load of unpublished SSPsyGene L4 bulk RNA-seq DESeq2
+      differential expression tables for 9 zebrafish NDD risk gene mutant lines
+      (HET and HOM vs. WT) from the Ellen J. Hoffman lab (Yale).
+
+tables:
+
+  - table: yale_zfish_rnaseq_deg
+    changelog:
+      - date: "2026-12-08"
+        message: "Initial dev-only data load — 454,664 tested DEG rows across 9 zebrafish NDD mutant lines x 2 genotypes (HET and HOM vs. WT)"
+
+    shortLabel: yale_zfish_rnaseq_deg
+    mediumLabel: "Yale Zebrafish L0/L1 - Bulk RNA-seq DEGs in 9 NDD Risk Gene Mutants (HET & HOM)"
+    longLabel: "Differentially expressed genes from DESeq2 bulk RNA-seq of 9 zebrafish NDD risk gene stable mutant lines (HET and HOM vs. WT; Ellen J. Hoffman lab, Yale)"
+    description: >
+      Differentially expressed genes (DEGs) from DESeq2 bulk RNA-seq of 9
+      zebrafish stable loss-of-function mutant lines for neurodevelopmental
+      disorder (NDD) and autism risk genes: ARID1B (arid1b), CACNA1G (cacna1g),
+      DLL1 (dld), GABRA1 (gabra1), KMT2C (kmt2cab), PTEN (pten), SCN1A
+      (scn1lab), SHANK3 (shank3ab), and SMARCC2 (smarcc2). For each mutant
+      line, both heterozygous (HET vs. WT) and homozygous (HOM vs. WT)
+      comparisons were tested with DESeq2 (18 contrasts total; 3 biological
+      replicates per genotype). Untested zero-expression genes (null DESeq2
+      p-value) were removed, retaining all 454,664 tested rows. Zebrafish
+      target genes were mapped to human HGNC orthologs via ZFIN human_orthos.txt
+      (with direct HGNC matching for Ensembl human-projected uppercase symbols);
+      unmapped zebrafish-specific loci are retained in the table with an empty
+      human_gene value. Unpublished SSPsyGene Level 4 consortium internal data
+      from the Ellen J. Hoffman lab (Yale), restricted to dev only.
+
+    source: >
+      18 DESeq2 full-table Excel workbooks (Sheet 1; 9 mutant lines x HET/HOM
+      vs. WT) received 2026-12-07 from the Ellen J. Hoffman lab (Yale) via
+      SSPsyGene Level 4 data drop.
+
+    in_path: yale_zfish_rnaseq_deg.tsv
+    separator: "\t"
+
+    organism: "Danio rerio (stable mutants)"
+    organism_key: zebrafish
+    assay: perturbation_deg
+    condition:
+      - autism
+      - ndc
+    categories:
+      - bulk RNA-seq
+      - zebrafish
+      - DESeq2
+      - CRISPR
+      - NDD
+      - autism genetics
+      - SSPsyGene
+      - Yale L4
+
+    overview_matrix: true
+    pvalue_column: pvalue
+    fdr_column: padj
+    effect_column: log2foldchange
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: human
+        perturbed_or_target: perturbed
+      - column_name: human_gene
+        link_table_name: target_gene
+        species: human
+        perturbed_or_target: target
+        ignore_empty: true
+
+    columnLabels:
+      zebrafish_ensembl_id: "Zebrafish Ensembl ID"
+      mean_wt: "Mean WT"
+      log2foldchange: "log2FC"
+      lfcse: "LFC SE"
+
+    fieldLabels:
+      perturbed_gene: >
+        Human HGNC symbol for the NDD/autism risk gene whose zebrafish ortholog
+        was disrupted by stable CRISPR knockout (one of 9 genes: ARID1B,
+        CACNA1G, DLL1, GABRA1, KMT2C, PTEN, SCN1A, SHANK3, SMARCC2). Hoffman
+        lab, Yale (unpublished L4 data).
+      zebrafish_mutant: >
+        Zebrafish mutant line symbol disrupted in this experiment (arid1b,
+        cacna1g, dld, gabra1, kmt2cab, pten, scn1lab, shank3ab, smarcc2).
+        Suffix "ab" denotes a combined double-paralog knockout (e.g.,
+        kmt2cab, shank3ab). Hoffman lab, Yale.
+      genotype: >
+        Mutant zygosity compared against wild-type (WT) sibling controls in
+        this DESeq2 contrast: "HET" (heterozygous mutant vs. WT) or "HOM"
+        (homozygous mutant vs. WT). Hoffman lab, Yale.
+      human_gene: >
+        Human HGNC ortholog symbol of the measured zebrafish target gene,
+        mapped from zebrafish_gene via ZFIN human_orthos.txt (preferring exact
+        uppercase match, then alphabetical HGNC symbol for 1-to-many orthologs)
+        plus direct HGNC match for Ensembl human-projected uppercase symbols.
+        Empty for zebrafish-specific loci without a mapped human ortholog.
+        Hoffman lab, Yale.
+      zebrafish_gene: >
+        Zebrafish target gene symbol (GeneName) reported in the DESeq2 table.
+        Empty for Ensembl loci lacking a gene symbol annotation. Hoffman lab,
+        Yale.
+      zebrafish_ensembl_id: >
+        Zebrafish Ensembl gene identifier (ENSDARG...) for the measured target
+        gene (GeneID in source DESeq2 table). Hoffman lab, Yale.
+      gene_type: >
+        Ensembl gene biotype of the zebrafish target gene (e.g.,
+        protein_coding, lincRNA, pseudogene, miRNA). Hoffman lab, Yale.
+      mean_mutant: >
+        Mean DESeq2-normalized expression count across the mutant biological
+        replicates (HET or HOM, n=3) for this contrast. Hoffman lab, Yale.
+      mean_wt: >
+        Mean DESeq2-normalized expression count across the wild-type (WT)
+        control biological replicates (n=3) for this contrast. Hoffman lab,
+        Yale.
+      log2foldchange: >
+        DESeq2 log2 fold change in expression comparing mutant (HET or HOM) vs.
+        wild-type (WT) controls. Positive = upregulated in mutant; negative =
+        downregulated in mutant. Hoffman lab, Yale.
+      lfcse: >
+        Standard error of the DESeq2 log2 fold change estimate (lfcSE).
+        Hoffman lab, Yale.
+      stat: >
+        DESeq2 Wald test statistic (log2FoldChange / lfcSE) for the mutant vs.
+        WT contrast. Hoffman lab, Yale.
+      pvalue: >
+        Nominal two-sided Wald test p-value from DESeq2 (mutant vs. WT).
+        Untested zero-expression genes with null p-value were removed. Hoffman
+        lab, Yale.
+      padj: >
+        Benjamini-Hochberg FDR-adjusted p-value from DESeq2 across tested genes
+        in this contrast. May be null for low-count genes filtered out by
+        DESeq2 independent filtering. Hoffman lab, Yale.

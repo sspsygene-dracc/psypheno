@@ -124,28 +124,31 @@ first-class state**:
 ## Current coverage
 
 Inclusion in `/matrix` is driven strictly by `overview_matrix: true` in a
-table's `config.yaml` (not by `sspsygene_grants`). Currently **12 tables across
-9 datasets** are flagged `overview_matrix: true`:
+table's `config.yaml` (not by `sspsygene_grants`). Currently **15 tables across
+11 datasets** are flagged `overview_matrix: true`:
 
-- **`prod`-labelled (9 tables across 6 datasets — served on `int` and `prod` via
+- **`prod`-labelled (12 tables across 8 datasets — served on `int` and `prod` via
   `sspsygene-overview.db`, as well as `dev`):**
+  - `cui_2026` (2 tables: `cui_2026_deg`, `cui_2026_proteomics`)
   - `dynamic_convergence` (`Perturbed_Baseline_behavior_pvalues`, `behavior`)
   - `hsc-autism-organoid-m5` (2 tables: `hsc_asd_organoid_m5_DE_targets_M5_TFs`, `hsc_asd_organoid_m5_DE_results`)
   - `mouse-perturb-4tf` (2 tables: `mouse_perturb_deg`, `mouse_perturb_clusterprop`)
   - `perturb-fish` (`perturb_fish_astro`)
+  - `pruitt_2026` (`pruitt_2026_zf_behavior`, `behavior`)
   - `shi_2026` (`shi_2026_deseq2`)
   - `wang_2026` (2 `ppi` tables: `wang_2026_ppi`, `wang_2026_mut_ppi`)
 - **`dev`/`int`-only (3 additional tables across 3 datasets — served on `dev`'s
   preview matrix via `sspsygene-overview-all.db`, not on `int`/`prod`):**
-  - `cui_2026` (`cui_2026_deg`, `deployTo: [dev]`)
-  - `pruitt_2026` (`pruitt_2026_zf_behavior`, `behavior`, `deployTo: [dev]`)
+  - `jin_2026_perturb_clear` (`jin_2026_ndd_morph_screen`, `morphology`, `deployTo: [dev]`)
+  - `yale_zfish_rnaseq` (`yale_zfish_rnaseq_deg`, `deployTo: [dev]`)
   - `zheng_2026` (`zheng_2026_deg`, `deployTo: [dev, int]`)
 
 Notes on scope and status:
 
-- **`behavior` and `ppi` are now populated**, while **morphology** and
-  **electrophysiology** remain empty `alwaysShow: true` placeholders until
-  datasets in those modalities land.
+- **`behavior` and `ppi` are populated on `prod`**, **`morphology`** is now
+  populated on `dev` preview (`jin_2026_perturb_clear`), and
+  **electrophysiology** remains an empty `alwaysShow: true` placeholder until a
+  dataset in that modality lands.
 - **`fernando-2025`** (multi-gene CNV intervals rather than single-gene
   perturbations) and **`fleck-organoid-grn`** (GRN inference, not an
   experimental perturbation) are **not** flagged `overview_matrix: true`, though
