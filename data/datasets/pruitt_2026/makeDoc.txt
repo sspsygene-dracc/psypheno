@@ -1,7 +1,8 @@
-# Pruitt et al. 2026 — Zebrafish baseline behavioral phenotypes in NDD mutants
-# bioRxiv preprint, doi:10.64898/2026.02.18.706588
+# Pruitt et al. 2026 — Zebrafish baseline behavioral phenotypes and E2 rescue in NDD mutants
+# bioRxiv preprint (v2), doi:10.64898/2026.02.18.706588
 #
-# Source: Supplementary Tables 10 and 11 (zebrafish baseline behavior)
+# Source: Supplementary Tables 10 and 11 (zebrafish baseline behavior) and
+#         Supplementary Table 12 (acute and chronic 17β-estradiol behavioral rescue)
 # Downloaded from: https://www.biorxiv.org/content/10.64898/2026.02.18.706588
 # (Supplementary material section)
 # Refresh cadence: static (preprint; update if published version differs)

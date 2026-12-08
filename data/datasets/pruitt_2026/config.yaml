@@ -1,5 +1,7 @@
 deployTo:
   - dev
+  - int
+  - prod
 model_system: in_vivo
 experiment_type: crispr_ko
 anatomy:
@@ -61,6 +63,8 @@ tables:
         message: "Initial data load — 744 rows; 31 zebrafish mutants × 24 behavioral parameters"
       - date: "2026-10-30"
         message: "Added to the overview matrix."
+      - date: "2026-12-08"
+        message: "Promoted to dev, int, and prod (public bioRxiv v2 preprint) and refreshed TSV via preprocessing pipeline."
 
     shortLabel: pruitt_2026_zf_behavior
     mediumLabel: "Pruitt 2026 - Zebrafish Baseline Behavioral Phenotypes in 31 NDD Mutants"
@@ -177,3 +181,117 @@ tables:
         comparison on this behavioral parameter. Sign indicates direction:
         positive = mutant higher than control. Pruitt et al. 2026,
         Supplementary Table 11.
+
+  - table: pruitt_2026_zf_estradiol_rescue
+    changelog:
+      - date: "2026-12-08"
+        message: "Initial data load — 192 rows; 4 zebrafish NDD mutants × 2 estradiol regimens (AcuteE2, ChronicE2) × 24 behavioral parameters (Supplementary Table 12)."
+
+    shortLabel: pruitt_2026_zf_estradiol_rescue
+    mediumLabel: "Pruitt 2026 - Zebrafish Acute & Chronic Estradiol Rescue in 4 NDD Mutants"
+    longLabel: "Acute and chronic 17β-estradiol (E2) behavioral rescue across 24 sleep-wake and visual-startle parameters in 4 zebrafish NDD mutants (Pruitt et al. 2026)"
+    description: >
+      Acute and chronic 17β-estradiol (E2) behavioral rescue assays in 4
+      homozygous zebrafish NDD/autism risk gene mutants (ash1l, kmt5b, nrxn1ab,
+      and scn1lab; human orthologs ASH1L, KMT5B, NRXN1, and SCN1A), measured
+      across the same 24 quantitative behavioral parameters as the baseline
+      screen (12 sleep-wake parameters and 12 visual-startle response [VSR]
+      parameters) at 5–7 dpf. Each mutant was tested under two treatment
+      regimens (AcuteE2 and ChronicE2) alongside DMSO vehicle controls and
+      compared against wild-type + DMSO controls using linear mixed models
+      (LMM). Reports baseline mutant+DMSO vs. WT+DMSO effects, treated
+      mutant+E2 vs. WT+DMSO effects, the E2 drug effect (mutant+E2 vs.
+      mutant+DMSO), and the resulting rescue classification (Rescued, Partial
+      rescued, Exacerbated, or Unchanged for parameters with a significant
+      baseline mutant phenotype). Pruitt et al. 2026 preprint (v2),
+      doi:10.64898/2026.02.18.706588, Supplementary Table 12.
+
+    source: >
+      Supplementary Table 12 (Table 12_zfE2_acu_chron_values). Pruitt et al.
+      2026, bioRxiv, doi:10.64898/2026.02.18.706588
+
+    in_path: pruitt_2026_zf_estradiol_rescue.tsv
+    separator: "\t"
+
+    organism: "Danio rerio (larval zebrafish, 5–7 dpf)"
+    organism_key: zebrafish
+    assay: behavior
+    experiment_type: drug_treatment
+    condition:
+      - autism
+      - ndc
+    categories:
+      - zebrafish
+      - behavioral phenotyping
+      - sleep-wake
+      - visual-startle
+      - estradiol
+      - drug rescue
+      - CRISPR
+      - autism genetics
+      - NDD
+
+    gene_mappings:
+      - column_name: human_gene
+        link_table_name: human_gene
+        species: human
+        perturbed_or_target: perturbed
+
+    pvalue_column: drug_effect_pval
+    effect_column: drug_effect_beta
+
+    overview_matrix: false
+
+    fieldLabels:
+      human_gene: >
+        Human HGNC symbol for the autism/NDD risk gene whose zebrafish ortholog
+        was disrupted by loss-of-function mutation (ASH1L, KMT5B, NRXN1, or
+        SCN1A). Mapped from zebrafish gene symbol (scn1lab -> SCN1A; nrxn1ab ->
+        NRXN1). Pruitt et al. 2026.
+      zebrafish_gene: >
+        Zebrafish mutant gene symbol tested in the estradiol rescue assay
+        (ash1l, kmt5b, nrxn1ab, or scn1lab). Suffix "ab" indicates a double
+        paralog knockout (nrxn1a + nrxn1b). Pruitt et al. 2026.
+      regimen: >
+        17β-estradiol (E2) treatment regimen applied to mutant larvae: AcuteE2
+        (acute estradiol exposure) or ChronicE2 (chronic estradiol exposure).
+        Pruitt et al. 2026, Supplementary Table 12.
+      behavioral_parameter: >
+        Behavioral assay and parameter measured at 5–7 dpf (24 parameters
+        total: 12 Sleep-Wake parameters and 12 visual-startle response [VSR-On
+        and VSR-Off] parameters), matching the baseline zebrafish screen.
+        Pruitt et al. 2026, Fig. 4.
+      dmso_beta: >
+        Scaled LMM beta coefficient for vehicle-treated mutant (mutant + DMSO)
+        versus wild-type vehicle control (WT + DMSO), capturing the baseline
+        mutant phenotype in the rescue experiment. Pruitt et al. 2026,
+        Supplementary Table 12.
+      dmso_pval: >
+        LMM p-value for vehicle-treated mutant (mutant + DMSO) versus wild-type
+        vehicle control (WT + DMSO). Pruitt et al. 2026, Supplementary Table 12.
+      drug_beta: >
+        Scaled LMM beta coefficient for estradiol-treated mutant (mutant + E2)
+        versus wild-type vehicle control (WT + DMSO). Values closer to zero
+        than dmso_beta indicate attenuation toward wild-type behavior. Pruitt
+        et al. 2026, Supplementary Table 12.
+      drug_pval: >
+        LMM p-value for estradiol-treated mutant (mutant + E2) versus wild-type
+        vehicle control (WT + DMSO). Pruitt et al. 2026, Supplementary Table 12.
+      drug_effect_beta: >
+        Scaled LMM beta coefficient for the estradiol treatment effect within
+        the mutant (mutant + E2 vs. mutant + DMSO; equals drug_beta minus
+        dmso_beta). Opposite sign to dmso_beta indicates movement toward
+        wild-type; same sign indicates exacerbation. Pruitt et al. 2026,
+        Supplementary Table 12.
+      drug_effect_pval: >
+        LMM p-value testing whether estradiol significantly shifted the mutant
+        behavioral parameter relative to DMSO vehicle (mutant + E2 vs. mutant +
+        DMSO). Pruitt et al. 2026, Supplementary Table 12.
+      rescue_group: >
+        Degree-of-rescue classification assigned by Pruitt et al. 2026 for
+        parameters with a significant baseline mutant phenotype (dmso_pval <
+        0.05): Rescued (mutant + E2 no longer differs significantly from WT +
+        DMSO), Partial rescued (significantly shifted toward WT by E2 but still
+        differing from WT + DMSO), Exacerbated (significantly worsened away
+        from WT by E2), or Unchanged (no significant E2 shift). Empty when no
+        significant baseline mutant phenotype was present (NA in source).
