@@ -82,6 +82,7 @@ assayTypes:
   curated: "Curated Database"
   phenotype: "Phenotype Annotation"
   ppi: "Protein-Protein Interaction"
+  morphology: "Neuronal Morphology"
 
 # Assay types whose per-study p-values are comparable enough to combine in the
 # cross-study meta-analysis (/most-significant). Restricting the combination to
@@ -146,7 +147,8 @@ modalities:
     alwaysShow: true
   - key: morphology
     label: "Morphology"
-    assayTypes: []
+    assayTypes:
+      - morphology
     alwaysShow: true
   - key: electrophysiology
     label: "Electrophysiology"

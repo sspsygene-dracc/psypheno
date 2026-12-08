@@ -1,0 +1,36 @@
+# Jin Lab (SING / Scripps Research) — Perturb-CLEAR in vivo neuronal morphology screen
+# Unpublished SSPsyGene Level 4 (L4) consortium data — DEV-ONLY (deployTo: [dev])
+#
+# Source directory (L4 consortium drop on 2026-12-07):
+#   /hive/groups/SSPsyGene/level4/SING_morph_traces/Jin_Lab_Perturb-CLEAR_morphology_traces/
+#
+# Raw Excel workbooks copied into this directory (gitignored via .gitignore):
+#   1. NDD screen raw metrics and test results.xlsx
+#      - Sheet "NDD screen statistics" (720 rows): linear mixed-effects test results
+#        for 10 NDD/autism risk gene CRISPR perturbations x 2 cortical neuron cell types
+#        (L2/3 IT, L4/5 IT) x 36 dendritic morphology metrics across 4 compartments
+#        (Global, Basal, Oblique, Tuft) at P14.
+#      - Sheet "Adnp basal dendrites" (19 rows): focused L4/5 IT basal dendrite morphology
+#        statistics for Adnp KO in the NDD screen cohort (Pool).
+#      - Additional sheets retained in raw workbook: "NDD screen raw metrics" (909 neurons x
+#        170 morphometrics), "Adnp NMF loadings", "Adnp effects in NMF".
+#   2. NDD screen and Adnp validation sample summary.xlsx
+#      - Sheet "NDD screen metadata" (909 traced neurons across 26 P14 mouse brains):
+#        used to compute per-(CellType, Perturbation) and per-CellType control neuron
+#        and brain counts joined onto jin_2026_ndd_morph_screen.tsv.
+#      - Sheet "Adnp validation metadata" (32 traced L4/5 IT neurons: 18 Adnp across
+#        8 brains, 14 control across 10 brains, all P14).
+#   3. Adnp validation raw metrics and test results.xlsx
+#      - Sheet "Adnp basal metrics" (19 rows): independent validation cohort L4/5 IT basal
+#        dendrite morphology statistics for Adnp KO.
+#      - Sheet "Adnp validation raw metrics" (32 neurons x 169 morphometrics).
+#
+# Preprocessing:
+#   python preprocess.py
+#
+# Generates (gitignored):
+#   jin_2026_ndd_morph_screen.tsv      (720 rows; 10 mouse genes x 2 cell types x 36 metrics)
+#   jin_2026_adnp_basal_morph.tsv      (38 rows; Adnp x 2 cohorts x 19 basal metrics, L4/5 IT)
+#   *.preprocessing.yaml               (Pipeline provenance sidecars)
+#
+# Refresh cadence: update upon receipt of additional L4 drops or publication/preprint release.

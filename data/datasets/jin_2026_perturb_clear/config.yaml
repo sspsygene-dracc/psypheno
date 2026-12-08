@@ -1,0 +1,258 @@
+# Unpublished SSPsyGene Level 4 (L4) consortium data — DEV-ONLY!
+# Do NOT promote to int or prod until cleared for broader release.
+deployTo:
+  - dev
+model_system: in_vivo
+experiment_type: crispr_ko
+anatomy:
+  - UBERON:0000956  # cerebral cortex
+stage: postnatal
+stage_detail: "P14"
+
+publication:
+  title: "Perturb-CLEAR in vivo neuronal morphology screen of NDD risk genes (unpublished L4 data)"
+  authors:
+    - "Xin Jin Lab (SING / Scripps Research)"
+  year: 2026
+  journal: "unpublished"
+  doi: null
+  sspsygene_grants:
+    - RM1MH138309
+    - R01MH137042
+
+maintainers:
+  - name: Johannes Birgmeier
+    email: jbirgmei@ucsc.edu
+    date: "2026-12-08"
+    comment: >
+      Initial L4 consortium data load (dev-only) — Perturb-CLEAR in vivo
+      neuronal morphology screen of 10 NDD/autism risk genes in P14 mouse
+      cortical L2/3 IT and L4/5 IT neurons, plus focused Adnp basal dendrite
+      screen and independent validation statistics (Xin Jin Lab, SING /
+      Scripps Research; Dec 7, 2026 L4 drop).
+
+tables:
+
+  # ── Table 1: 10-gene NDD neuronal morphology screen ─────────────────────────
+  - table: jin_2026_ndd_morph_screen
+    changelog:
+      - date: "2026-12-08"
+        message: "Initial dev-only L4 load — 720 rows (10 mouse NDD genes × 2 cortical cell types × 36 dendritic morphology metrics)."
+
+    shortLabel: jin_2026_ndd_morph_screen
+    mediumLabel: "Jin 2026 - Perturb-CLEAR In Vivo Neuronal Morphology Screen (10 NDD Genes)"
+    longLabel: "Perturb-CLEAR in vivo dendritic morphology screen of 10 NDD/autism risk genes in mouse cortical L2/3 IT and L4/5 IT neurons at P14 (Jin Lab, unpublished L4 data)"
+    description: >
+      Quantitative 3D neuronal morphology perturbation screen using Perturb-CLEAR
+      in the developing mouse cerebral cortex at postnatal day 14 (P14). Ten
+      high-confidence autism/NDD risk genes (Adnp, Arid1b, Cux2, Foxp1, Grin2b,
+      Kmt5b, Med13l, Pogz, Shank3, Syngap1) were targeted by in vivo CRISPR
+      knockout and compared against non-targeting controls across 909 traced
+      intratelencephalic (IT) cortical neurons from 26 brains (804 L2/3 IT
+      neurons and 105 L4/5 IT neurons). Each row reports linear mixed-effects
+      model test statistics for one gene perturbation in one cortical cell type
+      on one of 36 dendritic morphometrics spanning four dendritic compartments
+      (Global, Basal, Oblique, Tuft; 9 metrics per compartment), annotated with
+      perturbed and control neuron and brain counts. Unpublished SSPsyGene
+      Level 4 consortium data from the Xin Jin Lab (SING / Scripps Research).
+
+    source: >
+      NDD screen raw metrics and test results.xlsx (sheet: NDD screen statistics)
+      and NDD screen and Adnp validation sample summary.xlsx (sheet: NDD screen
+      metadata). Xin Jin Lab (SING / Scripps Research), unpublished SSPsyGene L4
+      consortium data (Dec 7, 2026 drop).
+
+    in_path: jin_2026_ndd_morph_screen.tsv
+    separator: "\t"
+
+    organism: "Mus musculus (cerebral cortex, P14, in vivo)"
+    organism_key: mouse
+    assay: morphology
+    condition:
+      - autism
+      - ndc
+    categories:
+      - neuronal morphology
+      - Perturb-CLEAR
+      - in vivo
+      - CRISPR
+      - mouse cortex
+      - NDD
+      - SSPsyGene
+
+    gene_mappings:
+      - column_name: perturbation
+        link_table_name: perturbation_gene
+        species: mouse
+        perturbed_or_target: perturbed
+
+    pvalue_column: pval
+    fdr_column: padj
+    effect_column: estimate
+
+    overview_matrix: true
+    overview_matrix_phenotype_column: metric
+    overview_matrix_metric: signed_neglog_p
+
+    columnLabels:
+      std_error: "Std. Error"
+      df: "df"
+      t_value: "t-value"
+
+    fieldLabels:
+      perturbation: >
+        Mouse MGI symbol of the autism/NDD risk gene targeted by in vivo
+        Perturb-CLEAR CRISPR knockout (10 genes screened: Adnp, Arid1b, Cux2,
+        Foxp1, Grin2b, Kmt5b, Med13l, Pogz, Shank3, Syngap1). Original symbol
+        (e.g., Med13L) preserved in perturbation_raw. Jin Lab (unpublished L4).
+      cell_type: >
+        Cortical intratelencephalic (IT) excitatory neuron class profiled at P14:
+        L2/3 IT (804 traced neurons) or L4/5 IT (105 traced neurons). Jin Lab
+        (unpublished L4).
+      compartment: >
+        Dendritic compartment parsed from the morphometric name: Global (whole
+        dendritic arbor), Basal (basal dendrites), Oblique (apical oblique
+        branches), or Tuft (apical tuft). 9 metrics per compartment. Jin Lab
+        (unpublished L4).
+      metric: >
+        Quantitative 3D dendritic morphometric measured from Perturb-CLEAR
+        neuronal reconstructions (36 metrics total across Global, Basal,
+        Oblique, and Tuft compartments, including total length, branch counts,
+        extent height/width, Sholl profile metrics, and bifurcation angles).
+        Jin Lab (unpublished L4).
+      estimate: >
+        Standardized linear mixed-effects model fixed-effect estimate for the
+        gene perturbation versus non-targeting control within the given cell
+        type. Positive values indicate an increase in the morphometric in
+        perturbed neurons relative to controls; negative values indicate a
+        decrease. Jin Lab (unpublished L4).
+      std_error: >
+        Standard error of the linear mixed-effects model fixed-effect estimate.
+        Jin Lab (unpublished L4).
+      df: >
+        Satterthwaite degrees of freedom for the linear mixed-effects model
+        t-test. Jin Lab (unpublished L4).
+      t_value: >
+        t-statistic (estimate / std_error) from the linear mixed-effects model
+        comparing perturbed versus control neurons. Jin Lab (unpublished L4).
+      pval: >
+        Two-sided nominal p-value from the linear mixed-effects model t-test
+        comparing perturbed versus control neurons. Jin Lab (unpublished L4).
+      padj: >
+        Benjamini-Hochberg adjusted p-value (FDR) accounting for multiple
+        morphometrics tested per perturbation and cell type. Jin Lab
+        (unpublished L4).
+      n_neurons_perturbed: >
+        Number of traced perturbed neurons in this (cell_type, perturbation)
+        group from NDD screen metadata (P14 mouse cortex). Jin Lab
+        (unpublished L4).
+      n_brains_perturbed: >
+        Number of distinct mouse brains contributing perturbed neurons to this
+        (cell_type, perturbation) group. Jin Lab (unpublished L4).
+      n_neurons_control: >
+        Number of traced non-targeting control neurons in this cell_type
+        (135 in L2/3 IT; 27 in L4/5 IT). Jin Lab (unpublished L4).
+      n_brains_control: >
+        Number of distinct mouse brains contributing control neurons in this
+        cell_type (19 in L2/3 IT; 10 in L4/5 IT). Jin Lab (unpublished L4).
+
+  # ── Table 2: Focused Adnp basal dendrite screen + validation ────────────────
+  - table: jin_2026_adnp_basal_morph
+    changelog:
+      - date: "2026-12-08"
+        message: "Initial dev-only L4 load — 38 rows (Adnp KO basal dendrite morphology across NDD_screen and Adnp_validation cohorts in L4/5 IT neurons)."
+
+    shortLabel: jin_2026_adnp_basal_morph
+    mediumLabel: "Jin 2026 - Adnp Basal Dendrite Morphology Screen and Validation (L4/5 IT)"
+    longLabel: "Focused basal dendrite morphometrics for Adnp knockout in P14 mouse cortical L4/5 IT neurons across NDD screen and independent validation cohorts (Jin Lab, unpublished L4 data)"
+    description: >
+      Focused evaluation of 19 basal dendrite morphometrics (covering dendritic
+      size, complexity, Sholl distribution, and bifurcation angle geometry) for
+      in vivo CRISPR knockout of Adnp versus control in mouse cortical L4/5 IT
+      neurons at postnatal day 14 (P14). Combines test results from the pooled
+      NDD screen cohort (cohort: NDD_screen; 10 Adnp neurons across 5 brains vs.
+      27 control neurons across 10 brains) and an independent single-gene
+      validation cohort (cohort: Adnp_validation; 18 Adnp neurons across 8
+      brains vs. 14 control neurons across 10 brains). Unpublished SSPsyGene
+      Level 4 consortium data from the Xin Jin Lab (SING / Scripps Research).
+
+    source: >
+      NDD screen raw metrics and test results.xlsx (sheet: Adnp basal dendrites)
+      and Adnp validation raw metrics and test results.xlsx (sheet: Adnp basal
+      metrics). Xin Jin Lab (SING / Scripps Research), unpublished SSPsyGene L4
+      consortium data (Dec 7, 2026 drop).
+
+    in_path: jin_2026_adnp_basal_morph.tsv
+    separator: "\t"
+
+    organism: "Mus musculus (cerebral cortex L4/5 IT, P14, in vivo)"
+    organism_key: mouse
+    assay: morphology
+    condition:
+      - autism
+      - ndc
+    categories:
+      - neuronal morphology
+      - Perturb-CLEAR
+      - basal dendrites
+      - Adnp
+      - validation
+      - in vivo
+      - CRISPR
+      - mouse cortex
+      - NDD
+      - SSPsyGene
+
+    gene_mappings:
+      - column_name: perturbation
+        link_table_name: perturbation_gene
+        species: mouse
+        perturbed_or_target: perturbed
+
+    pvalue_column: pval
+    fdr_column: padj
+    effect_column: estimate
+
+    overview_matrix: false
+
+    columnLabels:
+      std_error: "Std. Error"
+      df: "df"
+      t_value: "t-value"
+
+    fieldLabels:
+      perturbation: >
+        Mouse MGI symbol of the perturbed gene (Adnp) targeted by in vivo
+        Perturb-CLEAR CRISPR knockout. Jin Lab (unpublished L4).
+      cohort: >
+        Experimental cohort in which L4/5 IT basal dendrite morphology was
+        tested: NDD_screen (pooled 10-gene screen) or Adnp_validation
+        (independent single-gene Adnp validation cohort). Jin Lab
+        (unpublished L4).
+      cell_type: >
+        Cortical excitatory neuron class profiled in this focused basal
+        dendrite analysis (L4/5 IT at P14). Jin Lab (unpublished L4).
+      metric: >
+        Quantitative 3D basal dendrite morphometric (19 basal metrics covering
+        total length, mean branch length, spatial extent, 3D volume, branch/
+        terminal/bifurcation counts, Sholl profile metrics, and bifurcation
+        angles). Jin Lab (unpublished L4).
+      estimate: >
+        Standardized effect-size estimate for Adnp knockout versus control in
+        L4/5 IT neurons. Positive values indicate an increase in Adnp KO;
+        negative values indicate a decrease relative to controls. Jin Lab
+        (unpublished L4).
+      std_error: >
+        Standard error of the effect-size estimate. Jin Lab (unpublished L4).
+      df: >
+        Degrees of freedom for the statistical test comparing Adnp knockout
+        versus control neurons. Jin Lab (unpublished L4).
+      t_value: >
+        t-statistic (estimate / std_error) for the Adnp knockout versus control
+        comparison. Jin Lab (unpublished L4).
+      pval: >
+        Two-sided nominal p-value comparing Adnp knockout versus control L4/5 IT
+        neurons on this basal dendrite morphometric. Jin Lab (unpublished L4).
+      padj: >
+        Benjamini-Hochberg adjusted p-value (FDR) across the 19 basal dendrite
+        morphometrics tested within each cohort. Jin Lab (unpublished L4).
