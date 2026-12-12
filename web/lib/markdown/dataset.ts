@@ -498,21 +498,21 @@ export function renderDatasetDetailMarkdown(
       integrationNotes.push("- **Overview matrix:** not included");
     }
   }
-  if (tableExists(db, "export_files")) {
+  if (tableExists(db, "export_files") && columnExists(db, "export_files", "path")) {
     const expRow = db
       .prepare(
-        "SELECT filename, size_bytes, row_count FROM export_files WHERE table_name = ? LIMIT 1",
+        "SELECT path, size FROM export_files WHERE path IN (?, ?) LIMIT 1",
       )
-      .get(safeTable) as
-      | { filename: string; size_bytes: number | null; row_count: number | null }
+      .get(`tables/${safeTable}.tsv`, `tables/${safeTable}.csv`) as
+      | { path: string; size: number | null }
       | undefined;
     if (expRow) {
       const mb =
-        expRow.size_bytes !== null
-          ? `${(expRow.size_bytes / (1024 * 1024)).toFixed(2)} MB`
+        expRow.size !== null
+          ? `${(expRow.size / (1024 * 1024)).toFixed(2)} MB`
           : "—";
       integrationNotes.push(
-        `- **Static export:** \`${expRow.filename}\` (${mb}, ${fmtInt(expRow.row_count)} rows)`,
+        `- **Static export:** \`${expRow.path}\` (${mb})`,
       );
     } else {
       integrationNotes.push("- **Static export:** MISSING in `export_files`");

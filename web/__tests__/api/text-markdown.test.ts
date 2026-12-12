@@ -120,7 +120,7 @@ function buildTestDb(dbPath: string): void {
     );
 
     CREATE TABLE dataset_destinations (table_name TEXT, destination TEXT);
-    CREATE TABLE export_files (table_name TEXT, filename TEXT, size_bytes INTEGER, row_count INTEGER);
+    CREATE TABLE export_files (path TEXT PRIMARY KEY, content_type TEXT, size INTEGER, sha256 TEXT, last_modified INTEGER);
     CREATE TABLE modalities (key TEXT, label TEXT, sort_order INTEGER);
     INSERT INTO modalities VALUES ('behavior', 'Behavioral', 1), ('perturb_seq', 'Perturb-seq', 2);
 
@@ -155,7 +155,7 @@ function buildTestDb(dbPath: string): void {
       ('good_beh', 'dev'),
       ('bad_table', 'dev'), ('bad_table', 'int'), ('bad_table', 'prod');
 
-    INSERT INTO export_files VALUES ('good_beh', 'good_beh.tsv.gz', 1024, 2);
+    INSERT INTO export_files VALUES ('tables/good_beh.tsv', 'text/tab-separated-values', 1024, 'abc', 0);
 
     CREATE TABLE good_beh (id INTEGER PRIMARY KEY, perturbed_gene TEXT, feature TEXT, std_effect REAL, p REAL, q_bh REAL);
     INSERT INTO good_beh VALUES

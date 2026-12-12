@@ -38,12 +38,13 @@ describe("next.config.mjs", () => {
     ]);
   });
 
-  it("configures /llms.txt and Markdown content-negotiation rewrites", async () => {
+  it("configures /llms.txt and Markdown content-negotiation rewrites in beforeFiles", async () => {
     expect(typeof nextConfig.rewrites).toBe("function");
-    const rewrites = (await nextConfig.rewrites!()) as Array<{
-      source: string;
-      destination: string;
-    }>;
+    const res = (await nextConfig.rewrites!()) as {
+      beforeFiles: Array<{ source: string; destination: string }>;
+    };
+    const rewrites = res.beforeFiles;
+    expect(Array.isArray(rewrites)).toBe(true);
     expect(rewrites.some((r) => r.source === "/llms.txt" && r.destination === "/api/llms-txt")).toBe(
       true,
     );

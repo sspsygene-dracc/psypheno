@@ -225,13 +225,15 @@ export function runAudit(
   singleTable?: string,
 ): TableAuditResult[] {
   const destinations = loadDestinations(db);
-  const hasExportTable = tableExists(db, "export_files");
+  const hasExportTable =
+    tableExists(db, "export_files") && columnExists(db, "export_files", "path");
   const exportTables = new Set<string>();
   if (hasExportTable) {
     for (const r of db
-      .prepare("SELECT DISTINCT table_name FROM export_files")
-      .all() as Array<{ table_name: string }>) {
-      exportTables.add(r.table_name);
+      .prepare("SELECT path FROM export_files WHERE path LIKE 'tables/%'")
+      .all() as Array<{ path: string }>) {
+      const stem = r.path.replace(/^tables\//, "").replace(/\.(tsv|csv)(\.gz)?$/, "");
+      if (stem) exportTables.add(stem);
     }
   }
   const overviewTables = new Set<string>();

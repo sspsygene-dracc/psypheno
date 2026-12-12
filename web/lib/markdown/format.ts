@@ -125,10 +125,10 @@ export function readDbStatus(db: Database.Database): DbStatusSummary {
     try {
       const row = db
         .prepare(
-          "SELECT value FROM overview.overview_matrix_info WHERE key = 'all_destinations'",
+          "SELECT value FROM overview.overview_matrix_info WHERE key = 'destination_scope'",
         )
         .get() as { value: string } | undefined;
-      allDestinations = row?.value === "1" || row?.value === "true";
+      allDestinations = row?.value === "all";
     } catch {
       /* ignore */
     }
