@@ -1,0 +1,460 @@
+# Unpublished SSPsyGene Level 4 (L4) consortium data — DEV-ONLY!
+# Do NOT promote to int or prod until cleared for broader release.
+deployTo:
+  - dev
+model_system: in_vivo
+anatomy:
+  - UBERON:0000955  # whole brain (276 SING mouse brain regions across 15 Allen-style categories)
+stage: postnatal
+stage_detail: "P14 and P56"
+experiment_type: crispr_ko
+
+publication:
+  title: "SING whole-brain LSFM regional cell count and soma size phenotyping in mouse NDD risk gene knockouts (unpublished L4 data)"
+  authors:
+    - "Yongsoo Kim Lab (SING / Penn State)"
+  year: 2026
+  journal: "unpublished"
+  doi: null
+  sspsygene_grants:
+    - RM1MH138309
+
+maintainers:
+  - name: Johannes Birgmeier
+    email: jbirgmei@ucsc.edu
+    date: "2026-12-12"
+    comment: >
+      Initial dev-only L4 consortium load — SING LSFM (Yongsoo Kim Lab, Penn
+      State) whole-brain regional cell count and soma profile area summary
+      statistics across 276 SING brain regions at P14 and P56, split by
+      staining channel (NeuN+ neurons and Iba1+ microglia). Filtered to the
+      20,726 supported contrasts (effect_supported == True, n >= 4 per group)
+      out of 44,160 total rows.
+
+tables:
+
+  # ── Table 1: NeuN+ neurons (ch1_neun) ───────────────────────────────────────
+  - table: sing_2026_lsfm_neun
+    changelog:
+      - date: "2026-12-12"
+        message: "Initial dev-only L4 load — 8,312 supported contrasts for NeuN+ neuron regional cell count and soma profile area (P14 & P56, ch1_neun)."
+
+    shortLabel: sing_2026_lsfm_neun
+    mediumLabel: "Kim 2026 - LSFM Whole-Brain Neuron (NeuN) Count and Soma Area in Mouse NDD Knockouts"
+    longLabel: "Light-sheet fluorescence microscopy (LSFM) whole-brain regional NeuN+ neuron counts and soma profile areas across mouse NDD risk gene mutant lines at P14 and P56 (Yongsoo Kim Lab, Penn State / SING, unpublished L4 data)"
+    description: >
+      Whole-brain light-sheet fluorescence microscopy (LSFM) quantification of
+      NeuN+ neuron counts (cell_count, objects) and subject-level regional
+      median soma profile area (cell_profile_area, um2) across standardized
+      SING mouse brain regions (SING-R0001–SING-R0276, spanning 13 supported
+      Allen-style anatomical categories) at postnatal days P14 and P56. Joint
+      subject-level linear models (value ~ line + sex + processing batch) were
+      fitted separately for each (age_group, channel, metric, region),
+      contrasting each mutant line against its assigned background control
+      (B6J or B6NJ) when >= 4 nonmissing subjects per group were available
+      (effect_supported == True). Unsupported contrasts with n < 4 per group
+      (empty statistics) were excluded, retaining all 8,312 supported NeuN
+      contrasts (4,156 cell_count + 4,156 cell_profile_area). Standardized
+      effect sizes are Hedges' g (unitless, signed); primary multiple-testing
+      correction is Benjamini-Hochberg FDR within each line, age, channel, and
+      metric (fdr_within_line), alongside the stricter across-lines FDR
+      (fdr_across_lines). Unpublished SSPsyGene Level 4 consortium internal
+      data from the Yongsoo Kim Lab (Penn State / SING), restricted to dev
+      only.
+
+    source: >
+      adjusted_effects.csv (ch1_neun, effect_supported == True) and
+      adjusted_effects_data_dictionary.docx received 2026-12-10 from Ingvild
+      Elise Bjerke (Yongsoo Kim Lab, Penn State / SING).
+
+    in_path: sing_2026_lsfm_neun.tsv
+    separator: "\t"
+
+    organism: "Mus musculus (whole brain, P14 and P56, in vivo LSFM)"
+    organism_key: mouse
+    assay: morphology
+    condition:
+      - autism
+      - ndc
+    categories:
+      - LSFM
+      - whole-brain imaging
+      - cytoarchitecture
+      - NeuN
+      - neuron count
+      - soma size
+      - in vivo
+      - mouse
+      - NDD
+      - SSPsyGene
+      - SING L4
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: mouse
+        perturbed_or_target: perturbed
+
+    effect_column: hedges_g
+    pvalue_column: p_value
+    fdr_column: fdr_within_line
+
+    overview_matrix: true
+    overview_matrix_phenotype_column: region_metric
+    overview_matrix_metric: signed_neglog_p
+
+    columnLabels:
+      assigned_control_line: "Control Line"
+      comparison_n: "Mutant N"
+      control_n: "Control N"
+      comparison_raw_mean: "Mutant Raw Mean"
+      control_raw_mean: "Control Raw Mean"
+      comparison_raw_sd: "Mutant Raw SD"
+      control_raw_sd: "Control Raw SD"
+      adjusted_difference: "Adj. Diff."
+      adjusted_difference_se: "Adj. Diff. SE"
+      adjusted_difference_ci_low: "Adj. Diff. 95% CI Low"
+      adjusted_difference_ci_high: "Adj. Diff. 95% CI High"
+      t_statistic: "t-statistic"
+      residual_df: "Residual df"
+      residual_sd: "Residual SD"
+      hedges_correction: "Hedges J"
+      hedges_g: "Hedges' g"
+      hedges_g_ci_low: "Hedges' g 95% CI Low"
+      hedges_g_ci_high: "Hedges' g 95% CI High"
+      fdr_within_line: "FDR (Within Line)"
+      fdr_within_line_family_n: "Within-Line Family N"
+      fdr_across_lines: "FDR (Across Lines)"
+      fdr_across_lines_family_n: "Across-Lines Family N"
+
+    fieldLabels:
+      perturbed_gene: >
+        Mouse MGI gene symbol of the disrupted NDD/autism risk gene parsed from
+        comparison_line (splitting Shank3-Het and Shank3-Hom to Shank3). Kim
+        Lab, Penn State / SING (unpublished L4).
+      strain_label: >
+        Original experimental mutant line identifier from adjusted_effects.csv
+        (comparison_line; distinguishes Shank3-Het and Shank3-Hom). Kim Lab,
+        Penn State / SING.
+      zygosity: >
+        Genotype zygosity when explicitly distinguished in comparison_line
+        ("Het" for Shank3-Het, "Hom" for Shank3-Hom; empty when not encoded in
+        the line name). Kim Lab, Penn State / SING.
+      assigned_control_line: >
+        Background wild-type control line assigned to this mutant strain in the
+        joint linear model (B6J or B6NJ for supported contrasts). Kim Lab, Penn
+        State / SING.
+      age_group: >
+        Postnatal developmental age at tissue collection (P14 or P56). Kim Lab,
+        Penn State / SING.
+      metric_name: >
+        Short name of the regional LSFM measurement: cell_count (QC-screened
+        regional object count) or cell_profile_area (QC-screened subject-level
+        regional median object area). Kim Lab, Penn State / SING.
+      metric_units: >
+        Natural measurement units for raw means, SDs, and adjusted differences:
+        "objects" for cell_count or "um2" (µm²) for cell_profile_area. Kim Lab,
+        Penn State / SING.
+      region_id: >
+        Stable SING brain-region identifier (SING-R0001 through SING-R0276) in
+        the sing_analysis_regions hierarchy. Kim Lab, Penn State / SING.
+      region_name: >
+        Human-readable anatomical name of the analyzed mouse brain region. Kim
+        Lab, Penn State / SING.
+      region_category: >
+        Broad Allen-style anatomical category containing the brain region
+        (e.g., Isocortex, Hippocampal formation, Thalamus, Cerebellum,
+        Hypothalamus). Kim Lab, Penn State / SING.
+      region_metric: >
+        Combined region and metric label ("<region_name> (<metric_name>)") used
+        to distinguish cell_count from cell_profile_area in the cross-modality
+        overview matrix. Kim Lab, Penn State / SING.
+      comparison_n: >
+        Number of mutant-line mice with a nonmissing measurement for this age,
+        channel, metric, and brain region (minimum 4 for supported contrasts).
+        Kim Lab, Penn State / SING.
+      control_n: >
+        Number of assigned-control mice with a nonmissing measurement for this
+        age, channel, metric, and brain region (minimum 4 for supported
+        contrasts). Kim Lab, Penn State / SING.
+      comparison_raw_mean: >
+        Unadjusted arithmetic mean across mutant-line subjects in natural
+        metric units (objects or µm²). Kim Lab, Penn State / SING.
+      control_raw_mean: >
+        Unadjusted arithmetic mean across assigned-control subjects in natural
+        metric units (objects or µm²). Kim Lab, Penn State / SING.
+      comparison_raw_sd: >
+        Unadjusted sample standard deviation across mutant-line subjects in
+        natural metric units. Kim Lab, Penn State / SING.
+      control_raw_sd: >
+        Unadjusted sample standard deviation across assigned-control subjects
+        in natural metric units. Kim Lab, Penn State / SING.
+      adjusted_difference: >
+        Model-adjusted mutant minus control difference from
+        value ~ line + sex + processing batch, in natural metric units (objects
+        or µm²). Positive = higher in mutant; negative = lower in mutant. Kim
+        Lab, Penn State / SING.
+      adjusted_difference_se: >
+        Standard error of the model-adjusted difference in natural metric
+        units. Kim Lab, Penn State / SING.
+      adjusted_difference_ci_low: >
+        Lower bound of the two-sided 95% t-based confidence interval for
+        adjusted_difference (natural metric units). Kim Lab, Penn State / SING.
+      adjusted_difference_ci_high: >
+        Upper bound of the two-sided 95% t-based confidence interval for
+        adjusted_difference (natural metric units). Kim Lab, Penn State / SING.
+      t_statistic: >
+        Test statistic for the mutant-vs-control contrast
+        (adjusted_difference / adjusted_difference_se). Kim Lab, Penn State /
+        SING.
+      residual_df: >
+        Residual degrees of freedom from the joint subject-level linear model.
+        Kim Lab, Penn State / SING.
+      p_value: >
+        Two-sided unadjusted model-based p-value for the mutant-vs-control
+        contrast. Kim Lab, Penn State / SING.
+      residual_sd: >
+        Residual standard deviation from the joint linear model after
+        accounting for line, sex, and processing batch (natural metric units).
+        Kim Lab, Penn State / SING.
+      hedges_correction: >
+        Exact small-sample Hedges' J correction factor computed from
+        residual_df. Kim Lab, Penn State / SING.
+      hedges_g: >
+        Unitless model-adjusted standardized effect size:
+        (adjusted_difference / residual_sd) * hedges_correction. Sign matches
+        adjusted_difference (positive = higher in mutant). Kim Lab, Penn State
+        / SING.
+      hedges_g_ci_low: >
+        Lower bound of the two-sided 95% confidence interval for Hedges' g via
+        noncentral-t inversion. Kim Lab, Penn State / SING.
+      hedges_g_ci_high: >
+        Upper bound of the two-sided 95% confidence interval for Hedges' g via
+        noncentral-t inversion. Kim Lab, Penn State / SING.
+      fdr_within_line: >
+        Primary regional Benjamini-Hochberg FDR-adjusted p-value across all
+        estimable regions for one mutant line, age, channel, and metric
+        (detection threshold < 0.05). Kim Lab, Penn State / SING.
+      fdr_within_line_family_n: >
+        Number of estimable regional tests included in the within-line
+        Benjamini-Hochberg FDR family. Kim Lab, Penn State / SING.
+      fdr_across_lines: >
+        Secondary stringent Benjamini-Hochberg FDR-adjusted p-value across all
+        estimable line-region tests for one age, channel, and metric. Kim Lab,
+        Penn State / SING.
+      fdr_across_lines_family_n: >
+        Number of estimable line-region tests included in the across-lines
+        Benjamini-Hochberg FDR family. Kim Lab, Penn State / SING.
+
+  # ── Table 2: Iba1+ microglia (ch2_iba1) ─────────────────────────────────────
+  - table: sing_2026_lsfm_iba1
+    changelog:
+      - date: "2026-12-12"
+        message: "Initial dev-only L4 load — 12,414 supported contrasts for Iba1+ microglia regional cell count and soma profile area (P14 & P56, ch2_iba1)."
+
+    shortLabel: sing_2026_lsfm_iba1
+    mediumLabel: "Kim 2026 - LSFM Whole-Brain Microglia (Iba1) Count and Soma Area in Mouse NDD Knockouts"
+    longLabel: "Light-sheet fluorescence microscopy (LSFM) whole-brain regional Iba1+ microglia counts and soma profile areas across mouse NDD risk gene mutant lines at P14 and P56 (Yongsoo Kim Lab, Penn State / SING, unpublished L4 data)"
+    description: >
+      Whole-brain light-sheet fluorescence microscopy (LSFM) quantification of
+      Iba1+ microglia counts (cell_count, objects) and subject-level regional
+      median soma profile area (cell_profile_area, um2) across standardized
+      SING mouse brain regions (SING-R0001–SING-R0276, spanning 13 supported
+      Allen-style anatomical categories) at postnatal days P14 and P56. Joint
+      subject-level linear models (value ~ line + sex + processing batch) were
+      fitted separately for each (age_group, channel, metric, region),
+      contrasting each mutant line against its assigned background control
+      (B6J or B6NJ) when >= 4 nonmissing subjects per group were available
+      (effect_supported == True). Unsupported contrasts with n < 4 per group
+      (empty statistics) were excluded, retaining all 12,414 supported Iba1
+      contrasts (6,207 cell_count + 6,207 cell_profile_area). Standardized
+      effect sizes are Hedges' g (unitless, signed); primary multiple-testing
+      correction is Benjamini-Hochberg FDR within each line, age, channel, and
+      metric (fdr_within_line), alongside the stricter across-lines FDR
+      (fdr_across_lines). Unpublished SSPsyGene Level 4 consortium internal
+      data from the Yongsoo Kim Lab (Penn State / SING), restricted to dev
+      only.
+
+    source: >
+      adjusted_effects.csv (ch2_iba1, effect_supported == True) and
+      adjusted_effects_data_dictionary.docx received 2026-12-10 from Ingvild
+      Elise Bjerke (Yongsoo Kim Lab, Penn State / SING).
+
+    in_path: sing_2026_lsfm_iba1.tsv
+    separator: "\t"
+
+    organism: "Mus musculus (whole brain, P14 and P56, in vivo LSFM)"
+    organism_key: mouse
+    assay: morphology
+    condition:
+      - autism
+      - ndc
+    categories:
+      - LSFM
+      - whole-brain imaging
+      - cytoarchitecture
+      - Iba1
+      - microglia
+      - soma size
+      - in vivo
+      - mouse
+      - NDD
+      - SSPsyGene
+      - SING L4
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: mouse
+        perturbed_or_target: perturbed
+
+    effect_column: hedges_g
+    pvalue_column: p_value
+    fdr_column: fdr_within_line
+
+    overview_matrix: true
+    overview_matrix_phenotype_column: region_metric
+    overview_matrix_metric: signed_neglog_p
+
+    columnLabels:
+      assigned_control_line: "Control Line"
+      comparison_n: "Mutant N"
+      control_n: "Control N"
+      comparison_raw_mean: "Mutant Raw Mean"
+      control_raw_mean: "Control Raw Mean"
+      comparison_raw_sd: "Mutant Raw SD"
+      control_raw_sd: "Control Raw SD"
+      adjusted_difference: "Adj. Diff."
+      adjusted_difference_se: "Adj. Diff. SE"
+      adjusted_difference_ci_low: "Adj. Diff. 95% CI Low"
+      adjusted_difference_ci_high: "Adj. Diff. 95% CI High"
+      t_statistic: "t-statistic"
+      residual_df: "Residual df"
+      residual_sd: "Residual SD"
+      hedges_correction: "Hedges J"
+      hedges_g: "Hedges' g"
+      hedges_g_ci_low: "Hedges' g 95% CI Low"
+      hedges_g_ci_high: "Hedges' g 95% CI High"
+      fdr_within_line: "FDR (Within Line)"
+      fdr_within_line_family_n: "Within-Line Family N"
+      fdr_across_lines: "FDR (Across Lines)"
+      fdr_across_lines_family_n: "Across-Lines Family N"
+
+    fieldLabels:
+      perturbed_gene: >
+        Mouse MGI gene symbol of the disrupted NDD/autism risk gene parsed from
+        comparison_line (splitting Shank3-Het and Shank3-Hom to Shank3). Kim
+        Lab, Penn State / SING (unpublished L4).
+      strain_label: >
+        Original experimental mutant line identifier from adjusted_effects.csv
+        (comparison_line; distinguishes Shank3-Het and Shank3-Hom). Kim Lab,
+        Penn State / SING.
+      zygosity: >
+        Genotype zygosity when explicitly distinguished in comparison_line
+        ("Het" for Shank3-Het, "Hom" for Shank3-Hom; empty when not encoded in
+        the line name). Kim Lab, Penn State / SING.
+      assigned_control_line: >
+        Background wild-type control line assigned to this mutant strain in the
+        joint linear model (B6J or B6NJ for supported contrasts). Kim Lab, Penn
+        State / SING.
+      age_group: >
+        Postnatal developmental age at tissue collection (P14 or P56). Kim Lab,
+        Penn State / SING.
+      metric_name: >
+        Short name of the regional LSFM measurement: cell_count (QC-screened
+        regional object count) or cell_profile_area (QC-screened subject-level
+        regional median object area). Kim Lab, Penn State / SING.
+      metric_units: >
+        Natural measurement units for raw means, SDs, and adjusted differences:
+        "objects" for cell_count or "um2" (µm²) for cell_profile_area. Kim Lab,
+        Penn State / SING.
+      region_id: >
+        Stable SING brain-region identifier (SING-R0001 through SING-R0276) in
+        the sing_analysis_regions hierarchy. Kim Lab, Penn State / SING.
+      region_name: >
+        Human-readable anatomical name of the analyzed mouse brain region. Kim
+        Lab, Penn State / SING.
+      region_category: >
+        Broad Allen-style anatomical category containing the brain region
+        (e.g., Isocortex, Hippocampal formation, Thalamus, Cerebellum,
+        Hypothalamus). Kim Lab, Penn State / SING.
+      region_metric: >
+        Combined region and metric label ("<region_name> (<metric_name>)") used
+        to distinguish cell_count from cell_profile_area in the cross-modality
+        overview matrix. Kim Lab, Penn State / SING.
+      comparison_n: >
+        Number of mutant-line mice with a nonmissing measurement for this age,
+        channel, metric, and brain region (minimum 4 for supported contrasts).
+        Kim Lab, Penn State / SING.
+      control_n: >
+        Number of assigned-control mice with a nonmissing measurement for this
+        age, channel, metric, and brain region (minimum 4 for supported
+        contrasts). Kim Lab, Penn State / SING.
+      comparison_raw_mean: >
+        Unadjusted arithmetic mean across mutant-line subjects in natural
+        metric units (objects or µm²). Kim Lab, Penn State / SING.
+      control_raw_mean: >
+        Unadjusted arithmetic mean across assigned-control subjects in natural
+        metric units (objects or µm²). Kim Lab, Penn State / SING.
+      comparison_raw_sd: >
+        Unadjusted sample standard deviation across mutant-line subjects in
+        natural metric units. Kim Lab, Penn State / SING.
+      control_raw_sd: >
+        Unadjusted sample standard deviation across assigned-control subjects
+        in natural metric units. Kim Lab, Penn State / SING.
+      adjusted_difference: >
+        Model-adjusted mutant minus control difference from
+        value ~ line + sex + processing batch, in natural metric units (objects
+        or µm²). Positive = higher in mutant; negative = lower in mutant. Kim
+        Lab, Penn State / SING.
+      adjusted_difference_se: >
+        Standard error of the model-adjusted difference in natural metric
+        units. Kim Lab, Penn State / SING.
+      adjusted_difference_ci_low: >
+        Lower bound of the two-sided 95% t-based confidence interval for
+        adjusted_difference (natural metric units). Kim Lab, Penn State / SING.
+      adjusted_difference_ci_high: >
+        Upper bound of the two-sided 95% t-based confidence interval for
+        adjusted_difference (natural metric units). Kim Lab, Penn State / SING.
+      t_statistic: >
+        Test statistic for the mutant-vs-control contrast
+        (adjusted_difference / adjusted_difference_se). Kim Lab, Penn State /
+        SING.
+      residual_df: >
+        Residual degrees of freedom from the joint subject-level linear model.
+        Kim Lab, Penn State / SING.
+      p_value: >
+        Two-sided unadjusted model-based p-value for the mutant-vs-control
+        contrast. Kim Lab, Penn State / SING.
+      residual_sd: >
+        Residual standard deviation from the joint linear model after
+        accounting for line, sex, and processing batch (natural metric units).
+        Kim Lab, Penn State / SING.
+      hedges_correction: >
+        Exact small-sample Hedges' J correction factor computed from
+        residual_df. Kim Lab, Penn State / SING.
+      hedges_g: >
+        Unitless model-adjusted standardized effect size:
+        (adjusted_difference / residual_sd) * hedges_correction. Sign matches
+        adjusted_difference (positive = higher in mutant). Kim Lab, Penn State
+        / SING.
+      hedges_g_ci_low: >
+        Lower bound of the two-sided 95% confidence interval for Hedges' g via
+        noncentral-t inversion. Kim Lab, Penn State / SING.
+      hedges_g_ci_high: >
+        Upper bound of the two-sided 95% confidence interval for Hedges' g via
+        noncentral-t inversion. Kim Lab, Penn State / SING.
+      fdr_within_line: >
+        Primary regional Benjamini-Hochberg FDR-adjusted p-value across all
+        estimable regions for one mutant line, age, channel, and metric
+        (detection threshold < 0.05). Kim Lab, Penn State / SING.
+      fdr_within_line_family_n: >
+        Number of estimable regional tests included in the within-line
+        Benjamini-Hochberg FDR family. Kim Lab, Penn State / SING.
+      fdr_across_lines: >
+        Secondary stringent Benjamini-Hochberg FDR-adjusted p-value across all
+        estimable line-region tests for one age, channel, and metric. Kim Lab,
+        Penn State / SING.
+      fdr_across_lines_family_n: >
+        Number of estimable line-region tests included in the across-lines
+        Benjamini-Hochberg FDR family. Kim Lab, Penn State / SING.

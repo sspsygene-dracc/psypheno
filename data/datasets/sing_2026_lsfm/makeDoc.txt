@@ -1,0 +1,32 @@
+#!/bin/zsh
+# SING LSFM (Yongsoo Kim Lab, Penn State) regional cell count & soma size L4 stats.
+# Unpublished SSPsyGene Level 4 consortium internal data (DEV-ONLY).
+#
+# Source:
+#   Ingvild Elise Bjerke (ikb5178@psu.edu, Yongsoo Kim Lab, Penn State / SING)
+#   Received 2026-12-10; staged on /hive by Brian Lee on 2026-12-11:
+#     /hive/groups/SSPsyGene/level4/SING_LSFM/adjusted_effects.csv (44,160 rows x 38 cols)
+#     /hive/groups/SSPsyGene/level4/SING_LSFM/adjusted_effects_data_dictionary.docx
+#
+# Copy raw inputs into dataset dir:
+#   cp /hive/groups/SSPsyGene/level4/SING_LSFM/adjusted_effects.csv data/datasets/sing_2026_lsfm/
+#   cp /hive/groups/SSPsyGene/level4/SING_LSFM/adjusted_effects_data_dictionary.docx data/datasets/sing_2026_lsfm/
+#
+# Notes:
+#   - 44,160 total rows across 26 mutant lines (25 genes) x 276 SING brain regions x
+#     2 ages (P14, P56) x 2 staining channels (ch1_neun, ch2_iba1) x 2 metrics
+#     (object_count -> cell_count, median_object_area_um2 -> cell_profile_area).
+#   - Rows with effect_supported == False (23,434 rows: 21,598 insufficient_line_n,
+#     1,836 insufficient_assigned_control_n; n < 4 per group) have empty model
+#     statistics and are filtered out during preprocessing, retaining all 20,726
+#     supported contrasts across 15 supported mutant lines (14 genes).
+#   - Split by staining channel into two tables:
+#       sing_2026_lsfm_neun.tsv (8,312 rows; NeuN+ neurons)
+#       sing_2026_lsfm_iba1.tsv (12,414 rows; Iba1+ microglia)
+#
+# Preprocessing:
+#   source .claude/env.sh
+#   python data/datasets/sing_2026_lsfm/preprocess.py
+#
+# Sync gitignored payloads to dev:
+#   sspsygene push-data sing_2026_lsfm --instance dev
