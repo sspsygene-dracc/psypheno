@@ -36,6 +36,35 @@ const nextConfig = {
       },
     ];
   },
+  async rewrites() {
+    const mdQuery = {
+      type: "query",
+      key: "format",
+      value: "(?:md|markdown|text)",
+    };
+    const mdAccept = {
+      type: "header",
+      key: "accept",
+      value: ".*text/markdown.*",
+    };
+    const forBoth = (source, destination, extraHas = []) => [
+      { source, has: [...extraHas, mdQuery], destination },
+      { source, has: [...extraHas, mdAccept], destination },
+    ];
+    return [
+      { source: "/llms.txt", destination: "/api/llms-txt" },
+      // Home page with a gene / perturbed / target query -> Markdown gene report
+      ...forBoth("/", "/api/text/gene", [{ type: "query", key: "gene" }]),
+      ...forBoth("/", "/api/text/gene", [{ type: "query", key: "perturbed" }]),
+      ...forBoth("/", "/api/text/gene", [{ type: "query", key: "target" }]),
+      // Bare home page in Markdown -> /llms.txt index
+      ...forBoth("/", "/api/llms-txt"),
+      ...forBoth("/full-datasets", "/api/text/dataset"),
+      ...forBoth("/matrix", "/api/text/matrix"),
+      ...forBoth("/publications", "/api/text/publications"),
+      ...forBoth("/regions", "/api/text/regions"),
+    ];
+  },
 };
 
 export default nextConfig;

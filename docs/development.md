@@ -616,3 +616,15 @@ Commands:
     --timeout INT                      Per-gene timeout in seconds
     --dry-run                          Print queue/skip info without running
 ```
+
+## Structured Markdown / LLM & QA Endpoints
+
+Every major page supports structured Markdown output via `?format=md` (or `?format=markdown` / `?format=text`) or HTTP content negotiation (`Accept: text/markdown`), backed by `/api/text/*` and indexed at `/llms.txt`:
+
+- `GET /llms.txt` — Discovery index of all Markdown & JSON endpoints, table/gene counts, and DB freshness status.
+- `GET /api/text/dataset` (or `/full-datasets?format=md`) — Catalog of all loaded tables (`deployTo`, assay, species, row counts, stats columns, matrix status). Add `?table=<TABLE>` for a full table dossier (metadata, link coverage, statistical column profiles, `fieldLabels` coverage, and top rows).
+- `GET /api/text/gene?gene=<SYMBOL>` (or `/?gene=<SYMBOL>&format=md`) — Gene report across human/mouse orthologs (overview matrix summary, perturbed vs. measured breakdown, effect ranges, and top hits per table).
+- `GET /api/text/matrix` (or `/matrix?format=md`) — Overview matrix modalities, included tables, readout counts, and optional `?gene=<SYMBOL>` slice.
+- `GET /api/text/publications` (or `/publications?format=md`) — Publications grouped by DOI plus unpublished tables without a DOI.
+- `GET /api/text/regions` (or `/regions?format=md`) — Brain Region View coverage across human and mouse views.
+- `GET /api/text/audit` — Automated live QA report checking every loaded table and derived DB (0-row tables, invalid/out-of-range p-values or FDRs, all-null/constant effects, missing link tables, `fieldLabels` gaps, missing `export_files`, and stale `-meta.db` / `-overview.db` builds; supports `?table=<TABLE>` and `?problemsOnly=1`).

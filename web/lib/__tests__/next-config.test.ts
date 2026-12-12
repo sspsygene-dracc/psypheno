@@ -37,4 +37,25 @@ describe("next.config.mjs", () => {
       },
     ]);
   });
+
+  it("configures /llms.txt and Markdown content-negotiation rewrites", async () => {
+    expect(typeof nextConfig.rewrites).toBe("function");
+    const rewrites = (await nextConfig.rewrites!()) as Array<{
+      source: string;
+      destination: string;
+    }>;
+    expect(rewrites.some((r) => r.source === "/llms.txt" && r.destination === "/api/llms-txt")).toBe(
+      true,
+    );
+    expect(
+      rewrites.some(
+        (r) => r.source === "/full-datasets" && r.destination === "/api/text/dataset",
+      ),
+    ).toBe(true);
+    expect(
+      rewrites.some(
+        (r) => r.source === "/matrix" && r.destination === "/api/text/matrix",
+      ),
+    ).toBe(true);
+  });
 });
