@@ -1,0 +1,219 @@
+# Held on dev first until Synapse redistribution clearance is confirmed;
+# companion tables from this paper live in data/datasets/dynamic_convergence/ (prod).
+deployTo:
+  - dev
+model_system: ineurons
+anatomy:
+  - UBERON:0000955  # brain (hiPSC-derived SNaPs, iGLUTs DIV7/DIV21, iGABAs)
+stage: in_vitro
+stage_detail: "SNaPs, iGLUTs day 7/21, iGABAs day 36"
+experiment_type: crispr_ko
+
+publication:
+  title: "Transcriptomic and phenotypic convergence of neurodevelopmental disorder risk genes in vitro and in vivo"
+  authors:
+    - Meilin Fernandez Garcia
+    - Kayla Retallick-Townsley
+    - April Pruitt
+    - Elizabeth Davidson
+    - Novin Balafkan
+    - Jonathan Warrell
+    - Tzu-Chieh Huang
+    - Alfred Kibowen
+    - Zhiyuan Chu
+    - Yi Dai
+    - Sarah E Fitzpatrick
+    - Ran Meng
+    - Annabel Sen
+    - Sophie Cohen
+    - Olivia Livoti
+    - Suha Khan
+    - Charlotte Becker
+    - Andre Luiz Teles E Silva
+    - Jenny Liu
+    - Grace Dossou
+    - Jen Cheung
+    - Susanna Liu
+    - Sadaf Ghorbani
+    - P J Michael Deans
+    - Marisa DeCiucis
+    - Prashant Emani
+    - Huanyao Gao
+    - Hongying Shen
+    - Mark Gerstein
+    - Zuoheng Wang
+    - Laura M Huckins
+    - Ellen J Hoffman
+    - Kristen Brennand
+  year: 2026
+  journal: Nat Neurosci.
+  doi: 10.1038/s41593-026-02247-7
+  pmid: "42032432"
+  sspsygene_grants:
+    - RM1MH132648
+
+maintainers:
+  - name: Johannes Birgmeier
+    email: jbirgmei@ucsc.edu
+    date: "2026-12-12"
+    comment: >
+      Initial dev load of full 23-KO x 4-cell-type pseudobulk differential
+      expression summary statistics (72 KO vs. Scramble contrasts; 1,711,838
+      rows) downloaded from Synapse syn72039767 (Pseudo_Bulk_DEGs /
+      syn78919153).
+
+tables:
+
+  - table: dynamic_convergence_23ko_deg
+    changelog:
+      - date: "2026-12-12"
+        message: "Initial dev load — 1,711,838 full pseudobulk DEG rows across 23 NDD risk gene KOs x 4 hiPSC neural cell types (SNaPs, iGLUTs DIV7, iGLUTs DIV21, iGABAs) from Synapse syn72039767."
+
+    shortLabel: dynamic_convergence_23ko_deg
+    mediumLabel: "Fernandez Garcia 2026 - 23-KO Pseudobulk DEGs across 4 hiPSC Neural Cell Types"
+    longLabel: "Full per-gene pseudobulk differential expression across 23 CRISPR-KO NDD risk genes in hiPSC-derived SNaPs, iGLUTs (DIV7/DIV21), and iGABAs (Fernandez Garcia et al. 2026)"
+    description: >
+      Full genome-wide pseudobulk differential expression summary statistics
+      for 23 neurodevelopmental disorder (NDD) risk gene CRISPR knockouts
+      compared against Scramble controls across four hiPSC-derived neural cell
+      types and developmental stages from Fernandez Garcia et al. (Nature
+      Neuroscience, 2026): SNaPs (neural progenitors, 16 KOs), iGLUTs_DIV7
+      (day 7 glutamatergic neurons, 14 KOs), iGLUTs_DIV21 (day 21
+      glutamatergic neurons, 21 KOs), and iGABAs (day 36 GABAergic neurons, 21
+      KOs) — 72 KO-vs-Scramble contrasts and 1,711,838 gene-level test rows in
+      total. Each contrast reports limma/dream pseudobulk statistics (logFC,
+      AveExpr, moderated t-statistic, nominal P.Value, Benjamini-Hochberg
+      adj.P.Val, B-statistic, and donor replicate count N). Downloaded from
+      Synapse syn72039767 (Pseudo_Bulk_DEGs, syn78919153); staged on dev first
+      pending confirmation before promoting to int/prod.
+
+    source: >
+      Synapse syn72039767 / syn78919153 (Pseudo_Bulk_DEGs: 72
+      *.vs.Scramble_PsuedoBulk_DEGs.tsv files across SNaPs, iGLUTs/DIV7,
+      iGLUTs/DIV21, and iGABAS). Fernandez Garcia et al. 2026, Nature
+      Neuroscience, doi:10.1038/s41593-026-02247-7.
+
+    in_path: dynamic_convergence_23ko_deg.tsv
+    separator: "\t"
+
+    organism: "Homo sapiens (hiPSC-derived SNaPs, iGLUTs, and iGABAs)"
+    organism_key: human
+    assay: perturbation_deg
+    condition:
+      - autism
+      - scz
+      - ndc
+    categories:
+      - pseudobulk DEGs
+      - scRNA-seq
+      - CRISPR KO
+      - iPSC neurons
+      - neural progenitors
+      - glutamatergic
+      - GABAergic
+      - limma
+      - NDD
+      - SSPsyGene
+
+    links:
+      - url: https://www.synapse.org/Synapse:syn72039767
+        label: Synapse — syn72039767
+        description: NDD eGene Convergence project hosting the 23-KO pseudobulk DEG tables and convergence analysis scripts
+      - url: https://www.nature.com/articles/s41593-026-02247-7
+        label: Nature Neuroscience article
+
+    overview_matrix: true
+    effect_column: logfc
+    pvalue_column: p_value
+    fdr_column: adj_p_val
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: human
+        perturbed_or_target: perturbed
+      - column_name: target_gene
+        link_table_name: target_gene
+        species: human
+        perturbed_or_target: target
+        # Retired-no-successor or ambiguous-previous-symbol HGNC entries
+        # appearing in the Synapse pseudobulk DEG tables (consistent with
+        # dynamic_convergence_S2).
+        non_resolving:
+          record_values:
+            - ABALON
+            - C18orf21
+            - CBSL
+            - CRIPAK
+            - DEC1
+            - FAM243B
+            - FLJ45513
+            - GATD3B
+            - HGC6.3
+            - IQCA1
+            - IQCD
+            - KCNE1B
+            - LINC00283
+            - LINC01669
+            - LOR
+            - MPP6
+            - SIK1B
+            - SMC5-AS1
+            - SMIM11B
+            - SMIM34B
+            - TEMN3-AS1
+            - THRA1/BTR
+            - TMEM155
+            - U2AF1L5
+
+    columnLabels:
+      n_replicates: "Replicates (N)"
+      logfc: "logFC"
+      aveexpr: "AveExpr"
+      t_stat: "t-statistic"
+      p_value: "p-value"
+      adj_p_val: "FDR (BH)"
+      b_stat: "B-statistic"
+
+    fieldLabels:
+      perturbed_gene: >
+        Human HGNC gene symbol of the CRISPR-knockout NDD risk gene (23 genes
+        total across 72 KO x cell-type contrasts: ARID1B, ASH1L, ASXL3, BCL11A,
+        CHD2, CHD8, CREBBP, DPYSL2, FOXP2, KDM5B, KDM6B, KMT2C, KMT5B, MBD5,
+        MED13L, NRXN1, PHF12, PHF21A, SETD5, SIN3A, SKI, SMARCC2, WAC).
+        Fernandez Garcia et al. 2026 (Synapse syn72039767).
+      target_gene: >
+        Human HGNC gene symbol (or GENCODE clone / Ensembl identifier) of the
+        measured downstream gene tested in the pseudobulk differential
+        expression analysis. Fernandez Garcia et al. 2026 (Synapse
+        syn72039767).
+      cell_type: >
+        hiPSC-derived neural cell type and developmental time point: SNaPs
+        (neural progenitor cells, 16 KOs), iGLUTs_DIV7 (day 7 glutamatergic
+        neurons, 14 KOs), iGLUTs_DIV21 (day 21 glutamatergic neurons, 21 KOs),
+        or iGABAs (day 36 GABAergic neurons, 21 KOs). Fernandez Garcia et al.
+        2026.
+      n_replicates: >
+        Number of donor/biological replicates (N = 2–4) contributing to the KO
+        versus Scramble pseudobulk contrast. Fernandez Garcia et al. 2026.
+      logfc: >
+        Log2 fold change in pseudobulk gene expression comparing CRISPR KO
+        versus Scramble control from limma/dream. Positive = upregulated in KO;
+        negative = downregulated in KO. Fernandez Garcia et al. 2026.
+      aveexpr: >
+        Average log2 normalized expression across all samples in the pseudobulk
+        contrast (limma AveExpr). Fernandez Garcia et al. 2026.
+      t_stat: >
+        Moderated t-statistic from limma/dream for the KO versus Scramble
+        pseudobulk contrast. Fernandez Garcia et al. 2026.
+      p_value: >
+        Nominal two-sided p-value from limma/dream for the KO versus Scramble
+        pseudobulk contrast. Fernandez Garcia et al. 2026.
+      adj_p_val: >
+        Benjamini-Hochberg FDR-adjusted p-value across all tested genes within
+        this KO and cell-type contrast (limma adj.P.Val). Fernandez Garcia et
+        al. 2026.
+      b_stat: >
+        Log-odds (B-statistic) from limma empirical Bayes moderation that the
+        gene is differentially expressed in the KO versus Scramble contrast.
+        Fernandez Garcia et al. 2026.

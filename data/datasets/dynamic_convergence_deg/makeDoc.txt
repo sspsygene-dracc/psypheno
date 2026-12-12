@@ -1,0 +1,32 @@
+#!/bin/zsh
+# Dynamic Convergence (Fernandez Garcia et al. 2026 / Brennand Lab)
+# 23-KO x 4-cell-type pseudobulk differential expression summary statistics.
+#
+# Source:
+#   Synapse project syn72039767 ("NDD eGene Convergence"), folder syn78919153
+#   ("Pseudo_Bulk_DEGs"), shared by Kayla Retallick-Townsley (Brennand Lab).
+#   URL: https://www.synapse.org/Synapse:syn72039767
+#   Companion to Nature Neuroscience 2026 (doi:10.1038/s41593-026-02247-7, PMID 42032432).
+#
+# Download (requires Synapse authentication via ~/.synapseConfig):
+#   python -c '
+#   import synapseclient, synapseutils
+#   syn = synapseclient.Synapse()
+#   syn.login()
+#   synapseutils.syncFromSynapse(syn, "syn78919153", path="data/datasets/dynamic_convergence_deg/syn72039767")
+#   '
+#
+# Contents downloaded (72 TSV files, 1,711,838 rows total across 23 KO genes):
+#   - SNaPs/        : 16 KO vs Scramble pseudobulk DEG tables
+#   - iGLUTs/DIV7/  : 14 KO vs Scramble pseudobulk DEG tables
+#   - iGLUTs/DIV21/ : 21 KO vs Scramble pseudobulk DEG tables
+#   - iGABAS/       : 21 KO vs Scramble pseudobulk DEG tables
+#   Columns in each raw TSV: logFC, AveExpr, t, P.Value, adj.P.Val, B, GeneName, N, A1, A2
+#   (A1 and A2 are 100% empty/NaN across all 72 files and dropped during preprocessing.)
+#
+# Preprocessing:
+#   source .claude/env.sh
+#   python data/datasets/dynamic_convergence_deg/preprocess.py
+#
+# Sync gitignored payloads to dev:
+#   sspsygene push-data dynamic_convergence_deg --instance dev

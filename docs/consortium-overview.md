@@ -124,8 +124,8 @@ first-class state**:
 ## Current coverage
 
 Inclusion in `/matrix` is driven strictly by `overview_matrix: true` in a
-table's `config.yaml` (not by `sspsygene_grants`). Currently **15 tables across
-11 datasets** are flagged `overview_matrix: true`:
+table's `config.yaml` (not by `sspsygene_grants`). Currently **21 tables across
+15 datasets** are flagged `overview_matrix: true`:
 
 - **`prod`-labelled (12 tables across 8 datasets — served on `int` and `prod` via
   `sspsygene-overview.db`, as well as `dev`):**
@@ -137,16 +137,20 @@ table's `config.yaml` (not by `sspsygene_grants`). Currently **15 tables across
   - `pruitt_2026` (`pruitt_2026_zf_behavior`, `behavior`)
   - `shi_2026` (`shi_2026_deseq2`)
   - `wang_2026` (2 `ppi` tables: `wang_2026_ppi`, `wang_2026_mut_ppi`)
-- **`dev`/`int`-only (3 additional tables across 3 datasets — served on `dev`'s
+- **`dev`/`int`-only (9 additional tables across 7 datasets — served on `dev`'s
   preview matrix via `sspsygene-overview-all.db`, not on `int`/`prod`):**
+  - `dynamic_convergence_deg` (`dynamic_convergence_23ko_deg`, `perturbation_deg`, `deployTo: [dev]`)
   - `jin_2026_perturb_clear` (`jin_2026_ndd_morph_screen`, `morphology`, `deployTo: [dev]`)
+  - `minnd_2026_pipseq` (`minnd_2026_pipseq_deg`, `perturbation_deg`, `deployTo: [dev]`)
+  - `sing_2026_behavior` (2 `behavior` tables: `sing_2026_behavior_home_cage`, `sing_2026_behavior_open_field`, `deployTo: [dev]`)
+  - `sing_2026_lsfm` (2 `morphology` tables: `sing_2026_lsfm_neun`, `sing_2026_lsfm_iba1`, `deployTo: [dev]`)
   - `yale_zfish_rnaseq` (`yale_zfish_rnaseq_deg`, `deployTo: [dev]`)
   - `zheng_2026` (`zheng_2026_deg`, `deployTo: [dev, int]`)
 
 Notes on scope and status:
 
 - **`behavior` and `ppi` are populated on `prod`**, **`morphology`** is now
-  populated on `dev` preview (`jin_2026_perturb_clear`), and
+  populated on `dev` preview (`jin_2026_perturb_clear` and `sing_2026_lsfm`), and
   **electrophysiology** remains an empty `alwaysShow: true` placeholder until a
   dataset in that modality lands.
 - **`fernando-2025`** (multi-gene CNV intervals rather than single-gene
