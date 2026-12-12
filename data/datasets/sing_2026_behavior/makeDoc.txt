@@ -1,0 +1,24 @@
+#!/bin/zsh
+# SING (Vivek Kumar Lab, The Jackson Laboratory) behavioral L4 summary stats.
+# Unpublished SSPsyGene Level 4 consortium internal data (DEV-ONLY).
+#
+# Source:
+#   Tuan Nguyen (Tuan.Nguyen@jax.org, Vivek Kumar Lab, JAX / SING)
+#   Received 2026-12-09 as SING_261014_behavior_summary.zip (576,450 bytes),
+#   containing summary_metrics/:
+#     - feature_effects_home_cage.csv (1,800 rows: 20 lines x 90 features)
+#     - feature_dictionary_home_cage.csv (90 feature descriptions across 6 groups)
+#     - feature_effects_open_field.csv (9,160 rows: 20 lines x 458 features)
+#     - feature_dictionary_open_field.csv (458 feature descriptions across 8 groups)
+#     - statistic_summary.md (LMM specification)
+#
+# Manual staging:
+#   Place SING_261014_behavior_summary.zip (or extracted summary_metrics/) in
+#   this directory, then run preprocess.py.
+#
+# Preprocessing:
+#   source .claude/env.sh
+#   python data/datasets/sing_2026_behavior/preprocess.py
+#
+# Sync gitignored payloads to dev:
+#   sspsygene push-data sing_2026_behavior --instance dev

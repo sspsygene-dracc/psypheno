@@ -1,0 +1,275 @@
+# Unpublished SSPsyGene Level 4 (L4) consortium data — DEV-ONLY!
+# Do NOT promote to int or prod until cleared for broader release.
+deployTo:
+  - dev
+model_system: in_vivo
+anatomy:
+  - UBERON:0000468  # multicellular organism (whole-animal behavioral assays)
+experiment_type: crispr_ko
+
+publication:
+  title: "SING mouse behavioral phenotyping of NDD risk gene knockouts (Envision home-cage and open field, unpublished L4 data)"
+  authors:
+    - "Vivek Kumar Lab (SING / The Jackson Laboratory)"
+  year: 2026
+  journal: "unpublished"
+  doi: null
+  sspsygene_grants:
+    - RM1MH138309
+
+maintainers:
+  - name: Johannes Birgmeier
+    email: jbirgmei@ucsc.edu
+    date: "2026-12-12"
+    comment: >
+      Initial dev-only L4 consortium load — SING (Kumar Lab, JAX) mouse
+      behavioral LMM summary statistics across 20 mutant strains (19 NDD risk
+      genes, including Shank3-Het and Shank3-Hom) in Envision home-cage (90
+      features) and open-field arena (458 features) assays.
+
+tables:
+
+  # ── Table 1: Envision home-cage behavioral phenotyping ──────────────────────
+  - table: sing_2026_behavior_home_cage
+    changelog:
+      - date: "2026-12-12"
+        message: "Initial dev-only L4 load — 1,800 rows (20 mutant strains / 19 genes x 90 Envision home-cage locomotion and feeding features; 323 rows with q_bh < 0.05)."
+
+    shortLabel: sing_2026_behavior_home_cage
+    mediumLabel: "Kumar 2026 - Envision Home-Cage Behavioral Phenotyping in Mouse NDD Knockouts"
+    longLabel: "Envision home-cage behavioral phenotyping summary statistics across 20 mouse NDD risk gene mutant lines (Vivek Kumar Lab, JAX / SING, unpublished L4 data)"
+    description: >
+      Quantitative Envision home-cage behavioral phenotyping (locomotion and
+      feeding) across 20 mouse mutant lines representing 19 neurodevelopmental
+      disorder (NDD) and autism risk genes (C3, Cacna1a, Cacna1g, Cdkl5,
+      Cntnap2, Dll1, Fbn1, Fmr1, Grin2a, Grn, Myt1l, Naa10, Pten, Shank3-Het,
+      Shank3-Hom, Smarcc2, Syngap1, Ube3a, Zbtb10, Zbtb21) assayed by the Vivek
+      Kumar Lab (The Jackson Laboratory / SING). Covers all 90 home-cage
+      features across 6 feature groups (Amount, Bout structure, Distribution
+      and sharpness, Model fitting, Non-parametric, Variability and trend).
+      Each feature is fitted using cage-level means (average of 3 mice per
+      cage) in a linear mixed model: feature ~ strain + sex + (1|test_date).
+      Standardized effect sizes (std_effect) divide the raw model effect by the
+      matched control group SD (C57BL/6J or C57BL/6NJ). Benjamini-Hochberg FDR
+      (q_bh) is computed within each mutant line across the 90 home-cage
+      features (323 rows with q_bh < 0.05). Unpublished SSPsyGene Level 4
+      consortium internal data, restricted to dev only.
+
+    source: >
+      SING_261014_behavior_summary.zip (summary_metrics/feature_effects_home_cage.csv
+      joined with feature_dictionary_home_cage.csv), received 2026-12-09 from
+      Tuan Nguyen (Vivek Kumar Lab, JAX / SING).
+
+    in_path: sing_2026_behavior_home_cage.tsv
+    separator: "\t"
+
+    organism: "Mus musculus (in vivo knockout lines, Envision home-cage)"
+    organism_key: mouse
+    assay: behavior
+    condition:
+      - autism
+      - ndc
+    categories:
+      - behavioral phenotyping
+      - home-cage
+      - Envision
+      - locomotion
+      - feeding
+      - in vivo
+      - mouse
+      - NDD
+      - SSPsyGene
+      - SING L4
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: mouse
+        perturbed_or_target: perturbed
+
+    effect_column: std_effect
+    pvalue_column: p
+    fdr_column: q_bh
+
+    overview_matrix: true
+    overview_matrix_phenotype_column: feature
+    overview_matrix_metric: signed_neglog_p
+
+    columnLabels:
+      std_effect: "Std. Effect"
+      se: "SE"
+      p: "p-value"
+      q_bh: "q (BH)"
+      study_var: "Study Var."
+
+    fieldLabels:
+      perturbed_gene: >
+        Mouse MGI gene symbol of the disrupted NDD/autism risk gene parsed from
+        the mutant strain label (19 genes across 20 strains, splitting
+        Shank3-Het and Shank3-Hom to Shank3). Kumar Lab, JAX / SING
+        (unpublished L4).
+      strain_label: >
+        Original mutant mouse strain label from the SING behavioral dataset
+        (20 lines, distinguishing Shank3-Het and Shank3-Hom). Kumar Lab, JAX /
+        SING.
+      zygosity: >
+        Genotype zygosity when explicitly distinguished in the strain label
+        ("Het" for Shank3-Het, "Hom" for Shank3-Hom; empty when not split by
+        zygosity in the source table). Kumar Lab, JAX / SING.
+      feature: >
+        Envision home-cage behavioral feature name (90 locomotion and feeding
+        features across circadian ZT blocks and summary statistics). Kumar Lab,
+        JAX / SING.
+      feature_group: >
+        High-level behavioral feature category from
+        feature_dictionary_home_cage.csv (Amount, Bout structure, Distribution
+        and sharpness, Model fitting, Non-parametric, Variability and trend).
+        Kumar Lab, JAX / SING.
+      feature_description: >
+        Human-readable definition and units of the home-cage behavioral feature
+        from feature_dictionary_home_cage.csv. Kumar Lab, JAX / SING.
+      effect: >
+        Linear mixed-model fixed-effect estimate for mutant strain versus
+        matched background control (C57BL/6J or C57BL/6NJ) in raw feature
+        units; fitted on cage-level means (3 mice/cage) with
+        feature ~ strain + sex + (1|test_date). Kumar Lab, JAX / SING.
+      std_effect: >
+        Dimensionless standardized effect size equal to raw effect divided by
+        the matched control group standard deviation (C57BL/6J or C57BL/6NJ);
+        empty when control SD equals zero. Positive = higher in mutant than
+        control. Kumar Lab, JAX / SING.
+      se: >
+        Standard error of the linear mixed-model effect estimate in raw feature
+        units. Kumar Lab, JAX / SING.
+      p: >
+        Nominal two-sided p-value for the mutant strain versus control contrast
+        from the cage-level linear mixed model. Kumar Lab, JAX / SING.
+      q_bh: >
+        Benjamini-Hochberg FDR-adjusted p-value computed within each mutant
+        line across all 90 home-cage features. Kumar Lab, JAX / SING.
+      study_var: >
+        Estimated random-effect / study-level variance component (test_date)
+        from the cage-level home-cage linear mixed model. Kumar Lab, JAX / SING.
+
+  # ── Table 2: Open-field arena behavioral phenotyping ────────────────────────
+  - table: sing_2026_behavior_open_field
+    changelog:
+      - date: "2026-12-12"
+        message: "Initial dev-only L4 load — 9,160 rows (20 mutant strains / 19 genes x 458 open-field features across Gait, JABS, Morphometrics, and MoSeq; 1,381 rows with q_bh < 0.05)."
+
+    shortLabel: sing_2026_behavior_open_field
+    mediumLabel: "Kumar 2026 - Open-Field Behavioral Phenotyping in Mouse NDD Knockouts"
+    longLabel: "Open-field arena behavioral phenotyping summary statistics across 20 mouse NDD risk gene mutant lines (Vivek Kumar Lab, JAX / SING, unpublished L4 data)"
+    description: >
+      High-dimensional open-field arena (OFA) behavioral phenotyping across 20
+      mouse mutant lines representing 19 neurodevelopmental disorder (NDD) and
+      autism risk genes (C3, Cacna1a, Cacna1g, Cdkl5, Cntnap2, Dll1, Fbn1,
+      Fmr1, Grin2a, Grn, Myt1l, Naa10, Pten, Shank3-Het, Shank3-Hom, Smarcc2,
+      Syngap1, Ube3a, Zbtb10, Zbtb21) assayed by the Vivek Kumar Lab (The
+      Jackson Laboratory / SING). Covers all 458 open-field features across 8
+      groups (Gait, JABS behavior - Bout count / Distance / Latency / Time /
+      Turn bias, Morphometrics, and MoSeq). Each feature is fitted on
+      mouse-level measurements with a linear mixed model:
+      feature ~ strain + sex + age_days + weight + (1|rig) + (1|test_date).
+      Standardized effect sizes (std_effect) divide the raw model effect by the
+      matched control group SD (C57BL/6J or C57BL/6NJ; empty where control SD =
+      0 or unestimable). Benjamini-Hochberg FDR (q_bh) is computed within each
+      mutant line across the 458 open-field features (1,381 rows with q_bh <
+      0.05). Unpublished SSPsyGene Level 4 consortium internal data, restricted
+      to dev only.
+
+    source: >
+      SING_261014_behavior_summary.zip (summary_metrics/feature_effects_open_field.csv
+      joined with feature_dictionary_open_field.csv), received 2026-12-09 from
+      Tuan Nguyen (Vivek Kumar Lab, JAX / SING).
+
+    in_path: sing_2026_behavior_open_field.tsv
+    separator: "\t"
+
+    organism: "Mus musculus (in vivo knockout lines, open-field arena)"
+    organism_key: mouse
+    assay: behavior
+    condition:
+      - autism
+      - ndc
+    categories:
+      - behavioral phenotyping
+      - open-field
+      - gait
+      - JABS
+      - MoSeq
+      - morphometrics
+      - in vivo
+      - mouse
+      - NDD
+      - SSPsyGene
+      - SING L4
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: mouse
+        perturbed_or_target: perturbed
+
+    effect_column: std_effect
+    pvalue_column: p
+    fdr_column: q_bh
+
+    overview_matrix: true
+    overview_matrix_phenotype_column: feature
+    overview_matrix_metric: signed_neglog_p
+
+    columnLabels:
+      std_effect: "Std. Effect"
+      se: "SE"
+      p: "p-value"
+      q_bh: "q (BH)"
+
+    fieldLabels:
+      perturbed_gene: >
+        Mouse MGI gene symbol of the disrupted NDD/autism risk gene parsed from
+        the mutant strain label (19 genes across 20 strains, splitting
+        Shank3-Het and Shank3-Hom to Shank3). Kumar Lab, JAX / SING
+        (unpublished L4).
+      strain_label: >
+        Original mutant mouse strain label from the SING behavioral dataset
+        (20 lines, distinguishing Shank3-Het and Shank3-Hom). Kumar Lab, JAX /
+        SING.
+      zygosity: >
+        Genotype zygosity when explicitly distinguished in the strain label
+        ("Het" for Shank3-Het, "Hom" for Shank3-Hom; empty when not split by
+        zygosity in the source table). Kumar Lab, JAX / SING.
+      feature: >
+        Open-field arena behavioral feature name (458 features spanning Gait,
+        JABS behavioral classifiers, Morphometrics, and MoSeq syllables). Kumar
+        Lab, JAX / SING.
+      feature_group: >
+        Behavioral feature group from feature_dictionary_open_field.csv (Gait,
+        JABS behavior - Bout count, JABS behavior - Distance, JABS behavior -
+        Latency, JABS behavior - Time, JABS behavior - Turn bias, MoSeq,
+        Morphometrics). Kumar Lab, JAX / SING.
+      feature_description: >
+        Human-readable definition and measurement units of the open-field
+        feature from feature_dictionary_open_field.csv. Kumar Lab, JAX / SING.
+      effect: >
+        Linear mixed-model fixed-effect estimate for mutant strain versus
+        matched background control (C57BL/6J or C57BL/6NJ) in raw feature
+        units; fitted on mouse-level measurements with
+        feature ~ strain + sex + age_days + weight + (1|rig) + (1|test_date).
+        Empty when the model could not be estimated. Kumar Lab, JAX / SING.
+      std_effect: >
+        Dimensionless standardized effect size equal to raw effect divided by
+        the matched control group standard deviation (C57BL/6J or C57BL/6NJ);
+        empty when control SD equals zero or the model could not be estimated.
+        Positive = higher in mutant than control. Kumar Lab, JAX / SING.
+      se: >
+        Standard error of the linear mixed-model effect estimate in raw feature
+        units; empty when unestimable. Kumar Lab, JAX / SING.
+      p: >
+        Nominal two-sided p-value for the mutant strain versus control contrast
+        from the mouse-level linear mixed model; empty when unestimable. Kumar
+        Lab, JAX / SING.
+      q_bh: >
+        Benjamini-Hochberg FDR-adjusted p-value computed within each mutant
+        line across all 458 open-field features; empty when unestimable. Kumar
+        Lab, JAX / SING.
