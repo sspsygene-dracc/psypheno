@@ -1,0 +1,165 @@
+# Unpublished SSPsyGene Level 4 (L4) consortium data — DEV-ONLY!
+# Do NOT promote to int or prod until cleared for broader release.
+deployTo:
+  - dev
+model_system: ineurons
+anatomy:
+  - UBERON:0000955  # brain (iPSC-derived glutamatergic and GABAergic neurons)
+stage: in_vitro
+stage_detail: "iPSC-derived Glut and GABA neurons (Genesets 1–5)"
+experiment_type: crispr_ko
+
+publication:
+  title: "MiNND PIP-seq 107-gene loss-of-function perturbation screen in human iPSC-derived glutamatergic and GABAergic neurons (unpublished L4 data)"
+  authors:
+    - "MiNND Consortium (Rutgers / NorthShore — Zhiping P. Pang & Jubao Duan Labs)"
+  year: 2026
+  journal: "unpublished"
+  doi: null
+  sspsygene_grants:
+    - RM1MH133065
+
+maintainers:
+  - name: Johannes Birgmeier
+    email: jbirgmei@ucsc.edu
+    date: "2026-12-12"
+    comment: >
+      Initial dev-only L4 consortium load — MiNND PIP-seq 107-gene LoF MAST
+      DEG dataset across human iPSC-derived Glut and GABA neurons (Genesets
+      1–5; 1,870,317 human DEG rows after removing 1,746 mouse feeder-cell
+      mm-* rows).
+
+tables:
+
+  - table: minnd_2026_pipseq_deg
+    changelog:
+      - date: "2026-12-12"
+        message: "Initial dev-only L4 load — 1,870,317 MAST DEG rows across 107 LoF genes x 2 neuronal cell types (Glut and GABA) across Genesets 1–5."
+
+    shortLabel: minnd_2026_pipseq_deg
+    mediumLabel: "MiNND 2026 - PIP-seq 107-Gene LoF MAST DEGs in iPSC Glut and GABA Neurons"
+    longLabel: "Single-cell PIP-seq differential expression (Seurat MAST) across 107 SSPsyGene loss-of-function perturbations in human iPSC-derived glutamatergic and GABAergic neurons (MiNND Consortium, unpublished L4 data)"
+    description: >
+      Single-cell PIP-seq differential expression across 107 loss-of-function
+      (LoF) perturbations spanning 5 genesets (Geneset1: batches 1–4; Geneset2:
+      batches 7–10; Geneset3: batches 13–16; Geneset4: batches 17–19; Geneset5:
+      batches 20–22) in human iPSC-derived glutamatergic (Glut) and GABAergic
+      (GABA) neurons co-cultured with mouse astrocytes. Each LoF perturbation
+      was assayed across 2–4 passing donor cell lines (1 batch = 1 cell line,
+      with 1–2 non-targeting controls [NTC] per batch; two QC-removed-only LoF
+      lines, AGO1 and AP2S1, are excluded). Differentially expressed genes
+      (DEGs) were computed per geneset, LoF gene, and cell type against matched
+      NTCs using Seurat FindMarkers with test.use = "MAST" and latent.vars =
+      c("cell line", "log normalized XIST expression", "proportion of cell type
+      of interest"). Mouse feeder-cell transcripts (91 mm-* genes, 1,746 rows)
+      were removed during preprocessing, retaining all 1,870,317 human target
+      tests (1,010,442 Glut + 859,875 GABA). Adjusted p-values (p_val_adj) use
+      Seurat's Bonferroni correction across all 37,455 genes in the Seurat
+      object; authors' standard DEG cutoffs are p_val_adj < 0.05 and
+      |avg_log2FC| > 0.2. Unpublished SSPsyGene Level 4 consortium internal
+      data, restricted to dev only.
+
+    source: >
+      All_deg_from_geneset1to5.Rdata (exc_all_deg and inh_all_deg) joined with
+      metadata_for_geneset1to5..xlsx and Read_me.txt, staged 2026-12-08 in
+      SSPsyGene Level 4 storage (/hive/groups/SSPsyGene/level4/MiNND_Pip_seq/).
+
+    in_path: minnd_2026_pipseq_deg.tsv
+    separator: "\t"
+
+    organism: "Homo sapiens (iPSC-derived Glut and GABA neurons)"
+    organism_key: human
+    assay: perturbation_deg
+    condition:
+      - autism
+      - scz
+      - ndc
+    categories:
+      - PIP-seq
+      - scRNA-seq
+      - CRISPR KO
+      - iPSC neurons
+      - glutamatergic
+      - GABAergic
+      - MAST
+      - NDD
+      - SSPsyGene
+      - MiNND L4
+
+    overview_matrix: true
+    effect_column: avg_log2fc
+    pvalue_column: p_val
+    fdr_column: p_val_adj
+
+    gene_mappings:
+      - column_name: perturbed_gene
+        link_table_name: perturbed_gene
+        species: human
+        perturbed_or_target: perturbed
+      - column_name: target_gene
+        link_table_name: target_gene
+        species: human
+        perturbed_or_target: target
+        non_resolving:
+          record_values:
+            - C18orf21
+            - CH17-340M24.3
+            - D21S2088E
+            - KC6
+            - THCAT155
+
+    columnLabels:
+      npd_category: "NPD Category"
+      n_cell_lines: "Cell Lines (N)"
+      avg_log2fc: "avg log2FC"
+      pct_1: "Pct. LoF"
+      pct_2: "Pct. NTC"
+      p_val: "p-value"
+      p_val_adj: "p-adj. (Bonf.)"
+
+    fieldLabels:
+      perturbed_gene: >
+        Human HGNC gene symbol of the CRISPR loss-of-function (LoF) target gene
+        (107 passing LoF genes across Genesets 1–5). MiNND Consortium
+        (unpublished L4).
+      target_gene: >
+        Human HGNC gene symbol (or Ensembl ENSG ID for unmapped loci) of the
+        measured downstream gene tested by Seurat FindMarkers (MAST). Mouse
+        feeder-cell mm-* genes were excluded. MiNND Consortium (unpublished L4).
+      cell_type: >
+        iPSC-derived neuronal subtype profiled in PIP-seq: "Glut" (excitatory
+        glutamatergic neurons, from exc_all_deg) or "GABA" (inhibitory
+        GABAergic neurons, from inh_all_deg). MiNND Consortium.
+      geneset: >
+        Experimental perturbation batch group (Geneset1: batches 1–4; Geneset2:
+        batches 7–10; Geneset3: batches 13–16; Geneset4: batches 17–19;
+        Geneset5: batches 20–22) within which the LoF line was compared against
+        matched non-targeting controls (NTC). MiNND Consortium.
+      npd_category: >
+        Neuropsychiatric disorder risk-gene classification from
+        metadata_for_geneset1to5..xlsx (ASD, SCHEMA1%, SCHEMA5%, Other NDD,
+        Ctrl, or Ctrl-SZ). MiNND Consortium.
+      n_cell_lines: >
+        Number of QC-passing donor iPSC lines (2–4) contributing to this LoF
+        perturbation in metadata_for_geneset1to5..xlsx. MiNND Consortium.
+      avg_log2fc: >
+        Average log2 fold change in expression comparing LoF perturbed cells
+        versus matched non-targeting control (NTC) cells from Seurat
+        FindMarkers (MAST). Positive = upregulated in LoF; negative =
+        downregulated in LoF. Authors' standard DEG threshold is |avg_log2FC| >
+        0.2 and p_val_adj < 0.05. MiNND Consortium.
+      pct_1: >
+        Fraction of cells in the LoF perturbation group expressing the target
+        gene (0–1, Seurat pct.1). MiNND Consortium.
+      pct_2: >
+        Fraction of cells in the matched non-targeting control (NTC) group
+        expressing the target gene (0–1, Seurat pct.2). MiNND Consortium.
+      p_val: >
+        Nominal two-sided p-value from Seurat FindMarkers with test.use =
+        "MAST" and latent.vars = c("cell line", "log normalized XIST
+        expression", "proportion of cell type of interest"). MiNND Consortium.
+      p_val_adj: >
+        Bonferroni-adjusted p-value from Seurat FindMarkers across all 37,455
+        genes in the integrated Seurat object (min(1, p_val * 37,455)).
+        Authors' standard DEG cutoff is p_val_adj < 0.05 with |avg_log2FC| >
+        0.2. MiNND Consortium.

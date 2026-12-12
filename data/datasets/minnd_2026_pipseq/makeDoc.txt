@@ -1,0 +1,33 @@
+#!/bin/zsh
+# MiNND PIP-seq 107-gene LoF MAST DEG dataset (Glut + GABA neurons).
+# Unpublished SSPsyGene Level 4 consortium internal data (DEV-ONLY).
+#
+# Source:
+#   Staged on /hive by William Sullivan on 2026-12-08:
+#     /hive/groups/SSPsyGene/level4/MiNND_Pip_seq/All_deg_from_geneset1to5.Rdata (60,959,365 bytes)
+#     /hive/groups/SSPsyGene/level4/MiNND_Pip_seq/metadata_for_geneset1to5..xlsx (40,783 bytes)
+#     /hive/groups/SSPsyGene/level4/MiNND_Pip_seq/Read_me.txt (1,495 bytes)
+#   (The 61.4 GB merged_geneset1o5_integrated.qs Seurat object is not needed for DEG ingestion.)
+#
+# Copy raw inputs into dataset dir:
+#   cp /hive/groups/SSPsyGene/level4/MiNND_Pip_seq/All_deg_from_geneset1to5.Rdata data/datasets/minnd_2026_pipseq/
+#   cp /hive/groups/SSPsyGene/level4/MiNND_Pip_seq/metadata_for_geneset1to5..xlsx data/datasets/minnd_2026_pipseq/
+#   cp /hive/groups/SSPsyGene/level4/MiNND_Pip_seq/Read_me.txt data/datasets/minnd_2026_pipseq/
+#
+# Notes:
+#   - All_deg_from_geneset1to5.Rdata contains two named lists of 107 data frames each:
+#       exc_all_deg (Glut neurons: 1,011,564 rows)
+#       inh_all_deg (GABA neurons:   860,499 rows)
+#     Total raw rows: 1,872,063.
+#   - 91 mouse feeder-cell genes with `mm-` prefix (1,746 rows: 1,122 Glut + 624 GABA)
+#     from the human-mouse co-culture reference are filtered out, leaving 1,870,317
+#     human target DEG rows across 107 LoF genes x 2 neuronal cell types.
+#   - Removed-only LoF lines in metadata (AGO1, AP2S1) are already absent from the Rdata.
+#   - p_val_adj is Seurat FindMarkers Bonferroni-adjusted p-value (factor = 37,455 genes).
+#
+# Preprocessing (requires Rscript + Python processing venv):
+#   source .claude/env.sh
+#   python data/datasets/minnd_2026_pipseq/preprocess.py
+#
+# Sync gitignored payloads to dev:
+#   sspsygene push-data minnd_2026_pipseq --instance dev
