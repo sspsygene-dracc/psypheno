@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import type { NextApiResponse } from "next";
 import { setReadCacheHeaders } from "@/lib/cache-headers";
-import { columnExists, getMetaStatus, getOverviewStatus, tableExists } from "@/lib/db";
+import { columnExists, tableExists, type DbState } from "@/lib/db";
 import { sanitizeIdentifier } from "@/lib/gene-query";
 
 export function escapeMdCell(value: unknown): string {
@@ -102,7 +102,10 @@ export interface DbStatusSummary {
   };
 }
 
-export function readDbStatus(db: Database.Database): DbStatusSummary {
+export function readDbStatus(
+  state: Pick<DbState, "db" | "meta" | "overview">,
+): DbStatusSummary {
+  const { db, meta, overview } = state;
   let buildUuid: string | null = null;
   let builtAt: string | null = null;
   if (tableExists(db, "build_info")) {
@@ -118,8 +121,6 @@ export function readDbStatus(db: Database.Database): DbStatusSummary {
       /* ignore */
     }
   }
-  const meta = getMetaStatus();
-  const overview = getOverviewStatus();
   let allDestinations = false;
   if (overview.attached && tableExists(db, "overview_matrix_info", "overview")) {
     try {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb, getMetaStatus, tableExists } from "@/lib/db";
+import { getDbState, tableExists } from "@/lib/db";
 import { getOrthologNotes } from "@/lib/orthologs";
 import {
   sanitizeIdentifier,
@@ -81,7 +81,7 @@ export default withApiHandler(
       metaAnalysisOnly,
     } = query;
 
-    const db = getDb();
+    const { db, meta } = getDbState();
 
     // Resolve which combined-pvalue group this breakdown reflects.
     //  - metaAnalysisOnly (/most-significant): the group matching the current
@@ -95,7 +95,7 @@ export default withApiHandler(
     //    dataset metadata below.
     let combinedTable: string | null = combinedTableFor(direction, regulation);
     let metaSourceSet: Set<string> | null = null;
-    if (metaAnalysisOnly && getMetaStatus().attached) {
+    if (metaAnalysisOnly && meta.attached) {
       try {
         const grp = db
           .prepare(
@@ -138,7 +138,7 @@ export default withApiHandler(
       num_pvalues: number;
     };
     let combined: CombinedRow | undefined;
-    if (combinedTable && getMetaStatus().attached) {
+    if (combinedTable && meta.attached) {
       try {
         combined = db
           .prepare(

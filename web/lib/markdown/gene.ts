@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { columnExists, tableExists } from "@/lib/db";
+import { columnExists, tableExists, type DbState } from "@/lib/db";
 import { loadDestinations } from "@/lib/destinations";
 import {
   buildOrderByClause,
@@ -161,7 +161,7 @@ function queryTableForGene(
 }
 
 export function renderGeneMarkdown(
-  db: Database.Database,
+  state: Pick<DbState, "db" | "meta" | "overview">,
   opts: {
     gene: string;
     direction?: "all" | "perturbed" | "target";
@@ -169,10 +169,11 @@ export function renderGeneMarkdown(
     limit?: number;
   },
 ): string | null {
+  const { db } = state;
   const resolved = resolveGeneSymbol(db, opts.gene);
   if (!resolved) return null;
 
-  const status = readDbStatus(db);
+  const status = readDbStatus(state);
   const direction = opts.direction ?? "all";
   const topLimit = Math.min(Math.max(opts.limit ?? 5, 0), 50);
   const destinations = loadDestinations(db);

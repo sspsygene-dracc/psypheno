@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { columnExists, tableExists } from "@/lib/db";
+import { columnExists, tableExists, type DbState } from "@/lib/db";
 import { loadDestinations } from "@/lib/destinations";
 import { parseTags, tagSelectSql, type RawTagColumns } from "@/lib/dataset-tags";
 import {
@@ -49,10 +49,11 @@ interface CatalogRow extends RawTagColumns {
 }
 
 export function renderDatasetsCatalogMarkdown(
-  db: Database.Database,
+  state: Pick<DbState, "db" | "meta" | "overview">,
   opts?: { filter?: string; destination?: string },
 ): string {
-  const status = readDbStatus(db);
+  const { db } = state;
+  const status = readDbStatus(state);
   const tagColumns = tagSelectSql((c) => columnExists(db, "data_tables", c));
   const optional = (c: string) =>
     columnExists(db, "data_tables", c) ? c : `NULL AS ${c}`;
@@ -276,10 +277,11 @@ function profileNumericColumn(
 }
 
 export function renderDatasetDetailMarkdown(
-  db: Database.Database,
+  state: Pick<DbState, "db" | "meta" | "overview">,
   rawTableName: string,
   opts?: { limit?: number },
 ): string | null {
+  const { db } = state;
   const safeTable = sanitizeIdentifier(rawTableName);
   const tagColumns = tagSelectSql((c) => columnExists(db, "data_tables", c));
   const optional = (c: string) =>
@@ -305,7 +307,7 @@ export function renderDatasetDetailMarkdown(
 
   if (!meta) return null;
 
-  const status = readDbStatus(db);
+  const status = readDbStatus(state);
   const destinations = loadDestinations(db).get(safeTable) ?? [];
   const tags = parseTags(meta);
   const { fieldLabels, columnLabels } = parseTableLabels(meta);

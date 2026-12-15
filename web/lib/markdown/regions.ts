@@ -1,5 +1,4 @@
-import type Database from "better-sqlite3";
-import { columnExists } from "@/lib/db";
+import { columnExists, type DbState } from "@/lib/db";
 import { loadDestinations } from "@/lib/destinations";
 import { parseTags, tagSelectSql, type RawTagColumns } from "@/lib/dataset-tags";
 import {
@@ -29,8 +28,11 @@ interface RegionTableRow extends RawTagColumns {
   study_kind: string | null;
 }
 
-export function renderRegionsMarkdown(db: Database.Database): string {
-  const status = readDbStatus(db);
+export function renderRegionsMarkdown(
+  state: Pick<DbState, "db" | "meta" | "overview">,
+): string {
+  const { db } = state;
+  const status = readDbStatus(state);
   const destinations = loadDestinations(db);
   const tagColumns = tagSelectSql((c) => columnExists(db, "data_tables", c));
   const optional = (c: string) =>

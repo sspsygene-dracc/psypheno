@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import Database from "better-sqlite3";
 import { fetchGeneSuggestions } from "@/lib/suggestions";
 import { ALL_CONTROLS_SENTINEL_ID } from "@/lib/gene-query";
@@ -19,16 +19,20 @@ describe("fetchGeneSuggestions", () => {
     directDb = openReadonly();
   });
 
+  afterAll(() => {
+    directDb.close();
+  });
+
   it("returns [] for empty/whitespace input", () => {
-    expect(fetchGeneSuggestions("")).toEqual([]);
-    expect(fetchGeneSuggestions("   ")).toEqual([]);
+    expect(fetchGeneSuggestions(directDb, "")).toEqual([]);
+    expect(fetchGeneSuggestions(directDb, "   ")).toEqual([]);
   });
 
   it("strips embedded quotes from input", () => {
     // The two should produce equivalent results — quoting is normalized away.
-    const a = fetchGeneSuggestions("BRCA");
-    const b = fetchGeneSuggestions("'BRCA'");
-    const c = fetchGeneSuggestions('"BRCA"');
+    const a = fetchGeneSuggestions(directDb, "BRCA");
+    const b = fetchGeneSuggestions(directDb, "'BRCA'");
+    const c = fetchGeneSuggestions(directDb, '"BRCA"');
     expect(a.map((s) => s.centralGeneId).sort()).toEqual(
       b.map((s) => s.centralGeneId).sort(),
     );
@@ -38,7 +42,7 @@ describe("fetchGeneSuggestions", () => {
   });
 
   it("matches human symbols by prefix", () => {
-    const out = fetchGeneSuggestions("BRCA", 8);
+    const out = fetchGeneSuggestions(directDb, "BRCA", 8);
     const symbols = out.map((s) => s.humanSymbol);
     expect(symbols).toContain("BRCA1");
     expect(symbols).toContain("BRCA2");
@@ -56,12 +60,12 @@ describe("fetchGeneSuggestions", () => {
   });
 
   it("honors pageLimit", () => {
-    const out = fetchGeneSuggestions("A", 3);
+    const out = fetchGeneSuggestions(directDb, "A", 3);
     expect(out.length).toBeLessThanOrEqual(3);
   });
 
   it("returns rows with the expected SearchSuggestion shape", () => {
-    const out = fetchGeneSuggestions("BRCA1", 1);
+    const out = fetchGeneSuggestions(directDb, "BRCA1", 1);
     expect(out.length).toBeGreaterThan(0);
     const s = out[0];
     expect(typeof s.centralGeneId).toBe("number");
@@ -98,7 +102,7 @@ describe("fetchGeneSuggestions", () => {
       return;
     }
     const prefix = fixture.symbol.slice(0, 4);
-    const out = fetchGeneSuggestions(prefix, 8);
+    const out = fetchGeneSuggestions(directDb, prefix, 8);
     expect(out.length).toBeGreaterThan(0);
     // At least one result should have this mouse symbol in its mouseSymbols list.
     const matched = out.find((s) =>
@@ -110,7 +114,7 @@ describe("fetchGeneSuggestions", () => {
   });
 
   it("returns the synthetic ALL_CONTROLS suggestion for the 'control' keyword", () => {
-    const out = fetchGeneSuggestions("control", 8);
+    const out = fetchGeneSuggestions(directDb, "control", 8);
     if (out.length === 0) return; // empty DB / no controls → tolerated
     const first = out[0];
     expect(first.centralGeneId).toBe(ALL_CONTROLS_SENTINEL_ID);
@@ -124,16 +128,16 @@ describe("fetchGeneSuggestions", () => {
   });
 
   it("treats 'controls' (plural) the same as 'control'", () => {
-    const a = fetchGeneSuggestions("control", 8);
-    const b = fetchGeneSuggestions("controls", 8);
+    const a = fetchGeneSuggestions(directDb, "control", 8);
+    const b = fetchGeneSuggestions(directDb, "controls", 8);
     expect(a.map((s) => s.centralGeneId)).toEqual(
       b.map((s) => s.centralGeneId),
     );
   });
 
   it("'control' keyword is case-insensitive", () => {
-    const a = fetchGeneSuggestions("control", 8);
-    const b = fetchGeneSuggestions("CONTROL", 8);
+    const a = fetchGeneSuggestions(directDb, "control", 8);
+    const b = fetchGeneSuggestions(directDb, "CONTROL", 8);
     expect(a.map((s) => s.centralGeneId)).toEqual(
       b.map((s) => s.centralGeneId),
     );
@@ -141,17 +145,19 @@ describe("fetchGeneSuggestions", () => {
 
   it("direction-filtered results are a subset of the unfiltered results", () => {
     const all = new Set(
-      fetchGeneSuggestions("BRCA", 20, null).map((s) => s.centralGeneId),
+      fetchGeneSuggestions(directDb, "BRCA", 20, null).map(
+        (s) => s.centralGeneId,
+      ),
     );
-    const target = fetchGeneSuggestions("BRCA", 20, "target");
+    const target = fetchGeneSuggestions(directDb, "BRCA", 20, "target");
     for (const s of target) {
       expect(all.has(s.centralGeneId)).toBe(true);
     }
   });
 
   it("re-uses cached prepared statements across calls without throwing", () => {
-    const a = fetchGeneSuggestions("BRCA", 4);
-    const b = fetchGeneSuggestions("BRCA", 4);
+    const a = fetchGeneSuggestions(directDb, "BRCA", 4);
+    const b = fetchGeneSuggestions(directDb, "BRCA", 4);
     expect(b.map((s) => s.centralGeneId)).toEqual(
       a.map((s) => s.centralGeneId),
     );

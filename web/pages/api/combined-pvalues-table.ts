@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb, getMetaStatus, tableExists } from "@/lib/db";
+import { getDbState, tableExists } from "@/lib/db";
 import { escapeLike, sanitizeIdentifier } from "@/lib/gene-query";
 
 const VALID_METHODS = ["fisher", "cauchy", "hmp"] as const;
@@ -121,13 +121,13 @@ export default withApiHandler(
     } = query;
     const methodCol = METHOD_COLUMNS[method];
 
-    const db = getDb();
+    const { db, meta } = getDbState();
 
     // Combined-p-value tables live in the separate, ATTACHed meta DB (#176).
     // If it isn't present (instance hasn't run `sspsygene meta-analysis` yet),
     // there's nothing to rank — return a clear "not computed" signal rather
     // than 500ing on a missing table.
-    if (!getMetaStatus().attached) {
+    if (!meta.attached) {
       return {
         rows: [],
         totalRows: 0,

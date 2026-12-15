@@ -1,3 +1,4 @@
+import type Database from "better-sqlite3";
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
 import { REGIONS_ENABLED } from "@/lib/features";
@@ -83,8 +84,8 @@ export type GeneRegionsResponse = {
 };
 
 /** Same resolution as the home page: exact human symbol, exact mouse-only symbol, else the best suggestion. */
-function resolve(query: string): GeneRef | null {
-  const suggestions = fetchGeneSuggestions(query, 8).filter(
+function resolve(db: Database.Database, query: string): GeneRef | null {
+  const suggestions = fetchGeneSuggestions(db, query, 8).filter(
     (s) => s.centralGeneId >= 0,
   );
   const upper = query.toUpperCase();
@@ -115,10 +116,11 @@ export default withApiHandler(
     invalidQueryMessage: "Invalid query parameters",
   },
   ({ query: q }): GeneRegionsResponse => {
+    const db = getDb();
     const pairMode = !!(q.perturbed || q.target);
-    const perturbed = pairMode && q.perturbed ? resolve(q.perturbed) : null;
-    const target = pairMode && q.target ? resolve(q.target) : null;
-    const either = !pairMode && q.gene ? resolve(q.gene) : null;
+    const perturbed = pairMode && q.perturbed ? resolve(db, q.perturbed) : null;
+    const target = pairMode && q.target ? resolve(db, q.target) : null;
+    const either = !pairMode && q.gene ? resolve(db, q.gene) : null;
     const notFound = [
       ...(pairMode && q.perturbed && !perturbed ? [q.perturbed] : []),
       ...(pairMode && q.target && !target ? [q.target] : []),
@@ -136,7 +138,6 @@ export default withApiHandler(
       return empty;
     }
 
-    const db = getDb();
     const optCol = (c: string) =>
       columnExists(db, "data_tables", c) ? c : `NULL AS ${c}`;
     const rows = db

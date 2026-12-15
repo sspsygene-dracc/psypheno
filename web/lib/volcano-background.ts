@@ -6,15 +6,14 @@
 // same for every gene, yet it costs full-table sorts/scans: ~6 s of synchronous
 // better-sqlite3 work per gene page across all tables, which blocks the whole
 // Node process. Caching it per (DB connection, table, perturbed gene) makes
-// repeat requests nearly free. getDb() calls warmCaches() whenever it opens a
+// repeat requests nearly free. `db.ts` calls warmCaches() whenever it opens a
 // new connection (server start or a DB swap), which precomputes the autocomplete
 // lists and every table's whole-table entry in the background.
 //
 // The cache is keyed on the Database instance (WeakMap), so a `load-db` swap —
-// which makes getDb() open a fresh connection — invalidates it automatically.
+// which opens a fresh connection — invalidates it automatically.
 
 import type Database from "better-sqlite3";
-import { getDb } from "@/lib/db";
 import { warmSuggestions } from "@/lib/suggestions";
 import {
   sanitizeIdentifier,
@@ -218,9 +217,11 @@ const warming = new WeakSet<Database.Database>();
  * largest table on prod). Idempotent per connection; stops early if the DB is
  * swapped mid-warm.
  */
-export function warmCaches(): void {
-  const db = getDb();
-  if (warming.has(db)) return;
+export function warmCaches(
+  db: Database.Database,
+  isCurrent: () => boolean = () => true,
+): void {
+  if (!isCurrent() || !db.open || warming.has(db)) return;
   warming.add(db);
   const tables = (
     db
@@ -239,7 +240,7 @@ export function warmCaches(): void {
   ];
   const run = (i: number) => {
     if (i >= steps.length) return;
-    if (getDb() !== db) return; // swapped; the new connection warms itself
+    if (!isCurrent() || !db.open) return; // swapped or closed; the new connection warms itself
     try {
       steps[i]();
     } catch (err) {

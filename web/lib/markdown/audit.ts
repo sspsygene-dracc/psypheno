@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { columnExists, tableExists } from "@/lib/db";
+import { columnExists, tableExists, type DbState } from "@/lib/db";
 import { loadDestinations } from "@/lib/destinations";
 import {
   parseDisplayColumns,
@@ -296,10 +296,11 @@ export function runAudit(
 }
 
 export function renderAuditMarkdown(
-  db: Database.Database,
+  state: Pick<DbState, "db" | "meta" | "overview">,
   opts?: { table?: string; problemsOnly?: boolean },
 ): string {
-  const status = readDbStatus(db);
+  const { db } = state;
+  const status = readDbStatus(state);
   const results = runAudit(db, opts?.table);
 
   if (opts?.table && results.length === 0) {

@@ -1,5 +1,5 @@
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb } from "@/lib/db";
+import { getDbState } from "@/lib/db";
 import { sendMarkdown } from "@/lib/markdown/format";
 import { renderRegionsMarkdown } from "@/lib/markdown/regions";
 
@@ -10,8 +10,8 @@ export default withApiHandler(
     errorLabel: "text/regions",
   },
   ({ res }) => {
-    const db = getDb();
-    sendMarkdown(res, renderRegionsMarkdown(db));
+    const state = getDbState();
+    sendMarkdown(res, renderRegionsMarkdown(state));
     return res;
   },
 );

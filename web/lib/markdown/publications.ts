@@ -1,5 +1,4 @@
-import type Database from "better-sqlite3";
-import { columnExists, tableExists } from "@/lib/db";
+import { columnExists, tableExists, type DbState } from "@/lib/db";
 import { loadDestinations } from "@/lib/destinations";
 import { parseDatasetLinks } from "@/lib/links";
 import { parseJsonStringArray } from "@/lib/table-metadata";
@@ -27,8 +26,11 @@ interface PubTableRow {
   publication_sspsygene_grants: string | null;
 }
 
-export function renderPublicationsMarkdown(db: Database.Database): string {
-  const status = readDbStatus(db);
+export function renderPublicationsMarkdown(
+  state: Pick<DbState, "db" | "meta" | "overview">,
+): string {
+  const { db } = state;
+  const status = readDbStatus(state);
   const destinations = loadDestinations(db);
   const titleCol = columnExists(db, "data_tables", "publication_title")
     ? "publication_title"

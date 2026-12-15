@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb } from "@/lib/db";
+import { getDbState } from "@/lib/db";
 import { sendMarkdown } from "@/lib/markdown/format";
 import { renderGeneMarkdown } from "@/lib/markdown/gene";
 
@@ -44,8 +44,8 @@ export default withApiHandler(
           ? "target"
           : "all");
 
-    const db = getDb();
-    const md = renderGeneMarkdown(db, {
+    const state = getDbState();
+    const md = renderGeneMarkdown(state, {
       gene: symbol,
       direction,
       table: query.table,

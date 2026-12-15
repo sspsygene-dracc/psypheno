@@ -1,5 +1,4 @@
-import type Database from "better-sqlite3";
-import { tableExists } from "@/lib/db";
+import { tableExists, type DbState } from "@/lib/db";
 import { loadDestinations } from "@/lib/destinations";
 import { loadDatasetMetadata, loadModalities } from "@/lib/collated-matrix/shared";
 import {
@@ -13,10 +12,11 @@ import {
 } from "@/lib/markdown/format";
 
 export function renderMatrixMarkdown(
-  db: Database.Database,
+  state: Pick<DbState, "db" | "meta" | "overview">,
   opts?: { gene?: string; limit?: number },
 ): string {
-  const status = readDbStatus(db);
+  const { db } = state;
+  const status = readDbStatus(state);
   const lines: string[] = [
     "# Psypheno Cross-Modality Overview Matrix",
     "",

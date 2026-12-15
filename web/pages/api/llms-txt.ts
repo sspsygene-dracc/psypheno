@@ -1,5 +1,5 @@
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb } from "@/lib/db";
+import { getDbState } from "@/lib/db";
 import {
   fmtInt,
   formatDbBanner,
@@ -14,8 +14,9 @@ export default withApiHandler(
     errorLabel: "llms-txt",
   },
   ({ res }) => {
-    const db = getDb();
-    const status = readDbStatus(db);
+    const state = getDbState();
+    const { db } = state;
+    const status = readDbStatus(state);
     const tableCount = (
       db.prepare("SELECT COUNT(*) AS n FROM data_tables").get() as { n: number }
     ).n;

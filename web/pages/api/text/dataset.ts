@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb } from "@/lib/db";
+import { getDbState } from "@/lib/db";
 import { sendMarkdown } from "@/lib/markdown/format";
 import {
   renderDatasetDetailMarkdown,
@@ -34,10 +34,10 @@ export default withApiHandler(
     errorLabel: "text/dataset",
   },
   ({ res, query }) => {
-    const db = getDb();
+    const state = getDbState();
     const targetTable = query.table ?? query.tableName;
     if (targetTable) {
-      const md = renderDatasetDetailMarkdown(db, targetTable, {
+      const md = renderDatasetDetailMarkdown(state, targetTable, {
         limit: query.limit,
       });
       if (!md) {
@@ -52,7 +52,7 @@ export default withApiHandler(
       return res;
     }
 
-    const md = renderDatasetsCatalogMarkdown(db, {
+    const md = renderDatasetsCatalogMarkdown(state, {
       filter: query.filter,
       destination: query.destination,
     });

@@ -1,3 +1,4 @@
+import type Database from "better-sqlite3";
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
 import { REGIONS_ENABLED } from "@/lib/features";
@@ -220,8 +221,8 @@ function num(v: unknown): number | null {
   return null;
 }
 
-function resolveGene(query: string) {
-  const suggestions = fetchGeneSuggestions(query, 8).filter(
+function resolveGene(db: Database.Database, query: string) {
+  const suggestions = fetchGeneSuggestions(db, query, 8).filter(
     (s) => s.centralGeneId >= 0,
   );
   const upper = query.toUpperCase();
@@ -294,9 +295,10 @@ export default withApiHandler(
     invalidQueryMessage: "Invalid gene query",
   },
   ({ query }): RegionSignalResponse => {
-    const perturbedGene = query.perturbed ? resolveGene(query.perturbed) : null;
-    const targetGene = query.target ? resolveGene(query.target) : null;
-    const eitherGene = !query.perturbed && !query.target && query.gene ? resolveGene(query.gene) : null;
+    const db = getDb();
+    const perturbedGene = query.perturbed ? resolveGene(db, query.perturbed) : null;
+    const targetGene = query.target ? resolveGene(db, query.target) : null;
+    const eitherGene = !query.perturbed && !query.target && query.gene ? resolveGene(db, query.gene) : null;
     const primaryGene = targetGene ?? perturbedGene ?? eitherGene;
     const queryLabel =
       query.perturbed && query.target
@@ -335,7 +337,6 @@ export default withApiHandler(
     const missingTarg = !!query.target && !targetGene;
     if (!primaryGene || missingPert || missingTarg) return empty;
 
-    const db = getDb();
     const humanCid = (targetGene ?? eitherGene)?.centralGeneId ?? null;
     const mouseCid = (perturbedGene ?? eitherGene)?.centralGeneId ?? null;
 

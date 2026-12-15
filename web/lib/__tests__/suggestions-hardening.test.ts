@@ -73,64 +73,94 @@ describe("suggestions hardening", () => {
   it("escapes LIKE wildcards %, _, and \\ in prefix searches", async () => {
     const dbPath = createFixtureDb();
     created.push(dbPath);
-    process.env.SSPSYGENE_DATA_DB = dbPath;
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      const { fetchGeneSuggestions } = await import("@/lib/suggestions");
 
-    const { fetchGeneSuggestions } = await import("@/lib/suggestions");
+      expect(fetchGeneSuggestions(db, "%", 8)).toEqual([]);
+      expect(fetchGeneSuggestions(db, "_", 8)).toEqual([]);
+      expect(fetchGeneSuggestions(db, "\\", 8)).toEqual([]);
 
-    expect(fetchGeneSuggestions("%", 8)).toEqual([]);
-    expect(fetchGeneSuggestions("_", 8)).toEqual([]);
-    expect(fetchGeneSuggestions("\\", 8)).toEqual([]);
-
-    const underscoreHits = fetchGeneSuggestions("A_1", 8);
-    expect(underscoreHits.map((s) => s.humanSymbol)).toEqual(["A_10"]);
+      const underscoreHits = fetchGeneSuggestions(db, "A_1", 8);
+      expect(underscoreHits.map((s) => s.humanSymbol)).toEqual(["A_10"]);
+    } finally {
+      db.close();
+    }
   });
 
   it("clamps pageLimit >= 1 to prevent LIMIT -1 dumping all controls", async () => {
     const dbPath = createFixtureDb();
     created.push(dbPath);
-    process.env.SSPSYGENE_DATA_DB = dbPath;
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      const { fetchGeneSuggestions } = await import("@/lib/suggestions");
 
-    const { fetchGeneSuggestions } = await import("@/lib/suggestions");
+      for (const badLimit of [0, -3]) {
+        const res = fetchGeneSuggestions(db, "control", badLimit);
+        expect(res).toHaveLength(1);
+        expect(res[0].centralGeneId).toBe(ALL_CONTROLS_SENTINEL_ID);
+      }
 
-    for (const badLimit of [0, -3]) {
-      const res = fetchGeneSuggestions("control", badLimit);
-      expect(res).toHaveLength(1);
-      expect(res[0].centralGeneId).toBe(ALL_CONTROLS_SENTINEL_ID);
+      const nanRes = fetchGeneSuggestions(db, "control", Number.NaN);
+      expect(nanRes).toHaveLength(4);
+      expect(nanRes[0].centralGeneId).toBe(ALL_CONTROLS_SENTINEL_ID);
+
+      const normal = fetchGeneSuggestions(db, "control", 3);
+      expect(normal).toHaveLength(3);
+      expect(normal[0].centralGeneId).toBe(ALL_CONTROLS_SENTINEL_ID);
+    } finally {
+      db.close();
     }
-
-    const nanRes = fetchGeneSuggestions("control", Number.NaN);
-    expect(nanRes).toHaveLength(4);
-    expect(nanRes[0].centralGeneId).toBe(ALL_CONTROLS_SENTINEL_ID);
-
-    const normal = fetchGeneSuggestions("control", 3);
-    expect(normal).toHaveLength(3);
-    expect(normal[0].centralGeneId).toBe(ALL_CONTROLS_SENTINEL_ID);
   });
 
-  it("materializes directional temp table only once for control search with direction", async () => {
+  it("materializes directional temp table only once across control and prefix searches in either order", async () => {
     const dbPath = createFixtureDb();
     created.push(dbPath);
-    process.env.SSPSYGENE_DATA_DB = dbPath;
+    const db1 = new Database(dbPath, { readonly: true });
+    const db2 = new Database(dbPath, { readonly: true });
+    try {
+      const execSpy1 = vi.spyOn(db1, "exec");
+      const execSpy2 = vi.spyOn(db2, "exec");
 
-    const { getDb } = await import("@/lib/db");
-    const db = getDb();
-    const execSpy = vi.spyOn(db, "exec");
+      const { fetchGeneSuggestions } = await import("@/lib/suggestions");
 
-    const { fetchGeneSuggestions } = await import("@/lib/suggestions");
-    const pert = fetchGeneSuggestions("control", 8, "perturbed");
-    expect(pert.length).toBeGreaterThan(1);
+      // Order 1: control search first, then prefix search.
+      const pert = fetchGeneSuggestions(db1, "control", 8, "perturbed");
+      expect(pert.length).toBeGreaterThan(1);
 
-    const createCalls = execSpy.mock.calls.filter(([sql]) =>
-      String(sql).includes("CREATE TEMP TABLE _autocomplete_perturbed_ids"),
-    );
-    expect(createCalls).toHaveLength(1);
+      const createCalls1 = execSpy1.mock.calls.filter(([sql]) =>
+        String(sql).includes("CREATE TEMP TABLE _autocomplete_perturbed_ids"),
+      );
+      expect(createCalls1).toHaveLength(1);
 
-    // Subsequent prefix search reuses the already-materialized temp table too.
-    const hits = fetchGeneSuggestions("A1B", 8, "perturbed");
-    expect(hits.map((s) => s.humanSymbol)).toEqual(["A1BG"]);
-    const createCallsAfter = execSpy.mock.calls.filter(([sql]) =>
-      String(sql).includes("CREATE TEMP TABLE _autocomplete_perturbed_ids"),
-    );
-    expect(createCallsAfter).toHaveLength(1);
+      const hits = fetchGeneSuggestions(db1, "A1B", 8, "perturbed");
+      expect(hits.map((s) => s.humanSymbol)).toEqual(["A1BG"]);
+      const createCalls1After = execSpy1.mock.calls.filter(([sql]) =>
+        String(sql).includes("CREATE TEMP TABLE _autocomplete_perturbed_ids"),
+      );
+      expect(createCalls1After).toHaveLength(1);
+
+      // Order 2 on a second handle: prefix search first, then control search.
+      const hits2 = fetchGeneSuggestions(db2, "A1B", 8, "perturbed");
+      expect(hits2.map((s) => s.humanSymbol)).toEqual(["A1BG"]);
+      const pert2 = fetchGeneSuggestions(db2, "control", 8, "perturbed");
+      expect(pert2.length).toBeGreaterThan(1);
+
+      const createCalls2 = execSpy2.mock.calls.filter(([sql]) =>
+        String(sql).includes("CREATE TEMP TABLE _autocomplete_perturbed_ids"),
+      );
+      expect(createCalls2).toHaveLength(1);
+
+      // Alternating back to db1 must reuse db1's WeakMap cache without dropping/recreating its temp table.
+      const hits1Again = fetchGeneSuggestions(db1, "A1B", 8, "perturbed");
+      expect(hits1Again.map((s) => s.humanSymbol)).toEqual(["A1BG"]);
+      const createCalls1Final = execSpy1.mock.calls.filter(([sql]) =>
+        String(sql).includes("CREATE TEMP TABLE _autocomplete_perturbed_ids"),
+      );
+      expect(createCalls1Final).toHaveLength(1);
+    } finally {
+      db1.close();
+      db2.close();
+    }
   });
 });

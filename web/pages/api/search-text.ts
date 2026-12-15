@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
+import { getDb } from "@/lib/db";
 import { fetchGeneSuggestions } from "@/lib/suggestions";
 import type { SearchSuggestion } from "@/state/SearchSuggestion";
 
@@ -27,7 +28,9 @@ export default withApiHandler(
       return { suggestions: [] };
     }
 
+    const db = getDb();
     const suggestions: SearchSuggestion[] = fetchGeneSuggestions(
+      db,
       searchText,
       pageLimit,
       query.direction ?? null,

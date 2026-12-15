@@ -3,10 +3,6 @@ import fs from "fs";
 import path from "path";
 import { sanitizeIdentifier } from "@/lib/gene-query";
 
-let dbInstance: Database.Database | null = null;
-let cachedKey: string | null = null;
-let cachedPath: string | null = null;
-
 // Status of an ATTACHed derived DB — the meta-analysis DB (sspsygene-meta.db,
 // #176) or the overview-matrix DB (sspsygene-overview.db, #222) — recomputed
 // whenever the connection is (re)opened. `attached` is false when the file is
@@ -22,19 +18,26 @@ let cachedPath: string | null = null;
 // derives from it, and deliberately preserved by `subset-db` — so it survives
 // both the copy and the subset.
 export interface MetaStatus {
-  attached: boolean;
-  stale: boolean;
-  builtAt: string | null;
+  readonly attached: boolean;
+  readonly stale: boolean;
+  readonly builtAt: string | null;
 }
 
-const UNKNOWN_STATUS: MetaStatus = {
+export interface DbState {
+  readonly db: Database.Database;
+  readonly key: string;
+  readonly path: string;
+  readonly meta: MetaStatus;
+  readonly overview: MetaStatus;
+}
+
+const UNKNOWN_STATUS: MetaStatus = Object.freeze({
   attached: false,
   stale: false,
   builtAt: null,
-};
+});
 
-let metaStatus: MetaStatus = { ...UNKNOWN_STATUS };
-let overviewStatus: MetaStatus = { ...UNKNOWN_STATUS };
+let currentState: DbState | null = null;
 
 /**
  * Resolve the meta DB path: explicit SSPSYGENE_META_DB env override, else the
@@ -56,12 +59,6 @@ function metaDbPathFor(mainDbPath: string): string {
  * (sspsygene.db -> sspsygene-overview.db). Mirrors metaDbPathFor and the
  * default derivation in processing/config.py.
  */
-function overviewDbPathFor(mainDbPath: string): string {
-  const prodOnly = prodOverviewDbPathFor(mainDbPath);
-  const all = overviewAllDbPathFor(prodOnly);
-  return statOrNull(all) ? all : prodOnly;
-}
-
 function prodOverviewDbPathFor(mainDbPath: string): string {
   const fromEnv = process.env.SSPSYGENE_OVERVIEW_DB;
   if (fromEnv) return path.resolve(fromEnv);
@@ -132,43 +129,76 @@ function attachDerived(
   infoTable: string,
   mainUuid: string | null
 ): MetaStatus {
-  const status: MetaStatus = { ...UNKNOWN_STATUS };
-  if (!statOrNull(dbPath)) return status;
+  if (!statOrNull(dbPath)) return UNKNOWN_STATUS;
   try {
     db.prepare(`ATTACH DATABASE ? AS ${schema}`).run(dbPath);
   } catch {
-    return status; // leave detached; callers fall back to "not computed"
+    return UNKNOWN_STATUS; // leave detached; callers fall back to "not computed"
   }
-  status.attached = true;
 
+  let builtAt: string | null = null;
+  let stale = false;
   try {
     const rows = db
       .prepare(`SELECT key, value FROM ${schema}.${infoTable}`)
       .all() as { key: string; value: string }[];
     const info: Record<string, string> = {};
     for (const r of rows) info[r.key] = r.value;
-    status.builtAt = info["built_at"] ?? null;
+    builtAt = info["built_at"] ?? null;
 
     const sourceUuid = info["source_build_uuid"];
-    status.stale =
+    stale =
       sourceUuid !== undefined && mainUuid !== null && sourceUuid !== mainUuid;
   } catch {
     // Present but missing the info table (e.g. built by an older pipeline).
     // Attached-but-unknown-freshness: not stale, no date.
-    status.builtAt = null;
-    status.stale = false;
+    builtAt = null;
+    stale = false;
   }
-  return status;
+  return Object.freeze({ attached: true, stale, builtAt });
+}
+
+interface StatSnapshot {
+  key: string;
+  metaPath: string;
+  overviewPath: string;
+}
+
+function statSnapshot(dbPath: string): StatSnapshot {
+  // Cheap stat on every call so the process picks up a rebuilt DB (atomic
+  // rename by the Python load-db pipeline changes inode + mtime) without a
+  // systemd restart. Served from the dentry cache in the hot path. The meta
+  // and overview DBs are statted too (issues #176, #222): rebuilding *any* of
+  // the three files must reconnect so the ATTACHes and staleness status stay
+  // current.
+  const st = fs.statSync(dbPath);
+  const metaPath = metaDbPathFor(dbPath);
+  const metaSt = statOrNull(metaPath);
+  const metaKey = metaSt
+    ? `${metaSt.ino}:${metaSt.mtimeMs}:${metaSt.size}`
+    : "none";
+
+  const prodOverviewPath = prodOverviewDbPathFor(dbPath);
+  const allOverviewPath = overviewAllDbPathFor(prodOverviewPath);
+  const allSt = statOrNull(allOverviewPath);
+  const overviewPath = allSt ? allOverviewPath : prodOverviewPath;
+  const overviewSt = allSt ?? statOrNull(prodOverviewPath);
+  const overviewKey = overviewSt
+    ? `${overviewSt.ino}:${overviewSt.mtimeMs}:${overviewSt.size}`
+    : "none";
+
+  const key = `${st.ino}:${st.mtimeMs}:${st.size}|${metaPath}:${metaKey}|${overviewPath}:${overviewKey}`;
+  return { key, metaPath, overviewPath };
 }
 
 // Warm the in-process caches on every new connection (server start or a DB
-// swap). Dynamic import: lib/volcano-background imports this module. Production
-// only, so tests and `next dev` don't pay for full-table work.
-function scheduleCacheWarmup(): void {
+// swap). Production only, so tests and `next dev` don't pay for full-table work.
+function scheduleCacheWarmup(state: DbState): void {
   if (process.env.NODE_ENV !== "production") return;
   setTimeout(() => {
+    if (currentState !== state) return;
     import("@/lib/volcano-background")
-      .then((m) => m.warmCaches())
+      .then((m) => m.warmCaches(state.db, () => currentState === state))
       .catch((err) => console.error("cache warm-up failed", err));
   }, 0).unref();
 }
@@ -183,61 +213,102 @@ export function getDbPath(): string {
   return path.resolve(dbPathFromEnv);
 }
 
-export function getDb(): Database.Database {
+/**
+ * Return the current immutable SQLite connection + attached derived-DB status
+ * snapshot. Automatically reconnects when the main, meta, or overview DB file
+ * changes on disk.
+ *
+ * Reconnection opens and validates the new handle + ATTACHes *before* swapping
+ * `currentState` and scheduling closure of the previous handle via
+ * `setImmediate`, so an open failure leaves the previous still-open state
+ * intact and serving.
+ */
+export function getDbState(): DbState {
   const dbPath = getDbPath();
-  const metaPath = metaDbPathFor(dbPath);
-  const overviewPath = overviewDbPathFor(dbPath);
+  const snap = statSnapshot(dbPath);
 
-  // Cheap stat on every call so the process picks up a rebuilt DB (atomic
-  // rename by the Python load-db pipeline changes inode + mtime) without a
-  // systemd restart. Served from the dentry cache in the hot path. The meta
-  // and overview DBs are statted too (issues #176, #222): rebuilding *any* of
-  // the three files must reconnect so the ATTACHes and staleness status stay
-  // current.
-  const st = fs.statSync(dbPath);
-  const metaSt = statOrNull(metaPath);
-  const metaKey = metaSt
-    ? `${metaSt.ino}:${metaSt.mtimeMs}:${metaSt.size}`
-    : "none";
-  const overviewSt = statOrNull(overviewPath);
-  const overviewKey = overviewSt
-    ? `${overviewSt.ino}:${overviewSt.mtimeMs}:${overviewSt.size}`
-    : "none";
-  const key = `${st.ino}:${st.mtimeMs}:${st.size}|${metaKey}|${overviewKey}`;
-
-  if (dbInstance && cachedPath === dbPath && cachedKey === key) {
-    return dbInstance;
+  if (
+    currentState &&
+    currentState.path === dbPath &&
+    currentState.key === snap.key
+  ) {
+    return currentState;
   }
 
-  if (dbInstance) {
+  const nextDb = new Database(dbPath, { readonly: true, fileMustExist: true });
+  let nextState: DbState;
+  try {
+    // Force SQLite to read and validate the file header before committing the
+    // swap, so a corrupt non-SQLite file fails here rather than replacing a
+    // healthy open handle.
+    nextDb.prepare("SELECT 1 FROM main.sqlite_master LIMIT 1").get();
+
+    const mainUuid = mainBuildUuid(nextDb);
+    const meta = attachDerived(
+      nextDb,
+      "meta",
+      snap.metaPath,
+      "meta_analysis_info",
+      mainUuid
+    );
+    const overview = attachDerived(
+      nextDb,
+      "overview",
+      snap.overviewPath,
+      "overview_matrix_info",
+      mainUuid
+    );
+
+    // Re-stat after open + ATTACH so we only cache a stat key that matches the
+    // exact files we actually opened. If a file swapped mid-open, leave key
+    // empty so the next call immediately reconnects to a clean snapshot.
+    let committedKey = "";
     try {
-      dbInstance.close();
+      const postSnap = statSnapshot(dbPath);
+      if (postSnap.key === snap.key) {
+        committedKey = postSnap.key;
+      }
     } catch {
-      // The old handle may already be pointing at an unlinked inode; closing
-      // is best-effort — the FD is released either way.
+      committedKey = "";
     }
+
+    nextState = Object.freeze({
+      db: nextDb,
+      key: committedKey,
+      path: dbPath,
+      meta,
+      overview,
+    });
+  } catch (err) {
+    try {
+      nextDb.close();
+    } catch {
+      // Best-effort cleanup of the failed handle.
+    }
+    throw err;
   }
 
-  dbInstance = new Database(dbPath, { readonly: true, fileMustExist: true });
-  const mainUuid = mainBuildUuid(dbInstance);
-  metaStatus = attachDerived(
-    dbInstance,
-    "meta",
-    metaPath,
-    "meta_analysis_info",
-    mainUuid
-  );
-  overviewStatus = attachDerived(
-    dbInstance,
-    "overview",
-    overviewPath,
-    "overview_matrix_info",
-    mainUuid
-  );
-  cachedKey = key;
-  cachedPath = dbPath;
-  scheduleCacheWarmup();
-  return dbInstance;
+  const prevState = currentState;
+  currentState = nextState;
+
+  if (prevState) {
+    const oldDb = prevState.db;
+    setImmediate(() => {
+      try {
+        if (oldDb.open) oldDb.close();
+      } catch {
+        // The old handle may already be pointing at an unlinked inode; closing
+        // is best-effort — the FD is released either way.
+      }
+    }).unref();
+  }
+
+  scheduleCacheWarmup(nextState);
+  return nextState;
+}
+
+export function getDb(): Database.Database {
+  return getDbState().db;
 }
 
 /**
@@ -299,24 +370,4 @@ export function columnExists(
     // No such table, or no such schema — e.g. `meta` was never ATTACHed.
     return false;
   }
-}
-
-/**
- * Freshness/availability of the meta-analysis DB for the current connection.
- * Call `getDb()` first (it refreshes this). Used by the combined-p-value API
- * routes to fall back gracefully when meta isn't computed, and by
- * /most-significant to render the stale/missing banner.
- */
-export function getMetaStatus(): MetaStatus {
-  return metaStatus;
-}
-
-/**
- * Freshness/availability of the overview-matrix DB (#222) for the current
- * connection. Call `getDb()` first (it refreshes this). Before #225 the
- * overview DB carried no staleness signal at all, so a prod instance whose
- * overview DB had gone stale looked identical to a current one.
- */
-export function getOverviewStatus(): MetaStatus {
-  return overviewStatus;
 }

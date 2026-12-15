@@ -1,5 +1,5 @@
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb } from "@/lib/db";
+import { getDbState } from "@/lib/db";
 import { sendMarkdown } from "@/lib/markdown/format";
 import { renderPublicationsMarkdown } from "@/lib/markdown/publications";
 
@@ -10,8 +10,8 @@ export default withApiHandler(
     errorLabel: "text/publications",
   },
   ({ res }) => {
-    const db = getDb();
-    sendMarkdown(res, renderPublicationsMarkdown(db));
+    const state = getDbState();
+    sendMarkdown(res, renderPublicationsMarkdown(state));
     return res;
   },
 );

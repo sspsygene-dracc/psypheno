@@ -1,4 +1,3 @@
-import { getDb } from "@/lib/db";
 import {
   escapeLike,
   parseLinkTablesForDirection,
@@ -33,15 +32,39 @@ type StmtTriple = {
   stmtSynonym: Database.Statement;
 };
 
-// Per-direction prepared statements, cached on first use. The directional
-// subquery is baked into the SQL because it's derived from data_tables and
-// changes only when the DB is rebuilt (which swaps the connection identity).
-let stmtsDb: Database.Database | null = null;
-let stmtsAll: StmtTriple | null = null;
-let stmtsPerturbed: StmtTriple | null = null;
-let stmtsTarget: StmtTriple | null = null;
-let tempPerturbed: string | null | undefined = undefined;
-let tempTarget: string | null | undefined = undefined;
+// Per-connection prepared statements and directional temp-table names, keyed
+// by Database instance in a WeakMap so closed connections are never pinned and
+// alternating handles never thrash or re-materialize temp tables.
+interface SuggestionsCache {
+  stmtsAll: StmtTriple | null;
+  stmtsPerturbed: StmtTriple | null;
+  stmtsTarget: StmtTriple | null;
+  stmtControlsAll: Database.Statement | null;
+  stmtControlsPerturbed: Database.Statement | null;
+  stmtControlsTarget: Database.Statement | null;
+  tempPerturbed: string | null | undefined;
+  tempTarget: string | null | undefined;
+}
+
+const dbCaches = new WeakMap<Database.Database, SuggestionsCache>();
+
+function cacheFor(db: Database.Database): SuggestionsCache {
+  let cache = dbCaches.get(db);
+  if (!cache) {
+    cache = {
+      stmtsAll: null,
+      stmtsPerturbed: null,
+      stmtsTarget: null,
+      stmtControlsAll: null,
+      stmtControlsPerturbed: null,
+      stmtControlsTarget: null,
+      tempPerturbed: undefined,
+      tempTarget: undefined,
+    };
+    dbCaches.set(db, cache);
+  }
+  return cache;
+}
 
 // Materialize a TEMP table containing the distinct central_gene_ids that
 // appear in any link table tagged with the given direction, then return its
@@ -134,11 +157,7 @@ function prepareTriple(
 
 // Keyword path: "control" returns every kind='control' entry, scoped by
 // the current direction (perturbed vs target). Compiled once per
-// direction, like the other prepared statements.
-let stmtControlsAll: Database.Statement | null = null;
-let stmtControlsPerturbed: Database.Statement | null = null;
-let stmtControlsTarget: Database.Statement | null = null;
-
+// direction per connection, like the other prepared statements.
 function prepareControlsStmt(
   db: Database.Database,
   directionalIdsTable: string | null,
@@ -157,60 +176,48 @@ function prepareControlsStmt(
   `);
 }
 
-function resetCacheIfDbChanged(db: Database.Database): void {
-  if (stmtsDb !== db) {
-    stmtsAll = null;
-    stmtsPerturbed = null;
-    stmtsTarget = null;
-    stmtControlsAll = null;
-    stmtControlsPerturbed = null;
-    stmtControlsTarget = null;
-    tempPerturbed = undefined;
-    tempTarget = undefined;
-    stmtsDb = db;
-  }
-}
-
 function getDirectionalTempTable(
   db: Database.Database,
   direction: SearchDirection,
 ): string | null {
-  resetCacheIfDbChanged(db);
+  const cache = cacheFor(db);
   if (direction === "perturbed") {
-    if (tempPerturbed === undefined) {
-      tempPerturbed = materializeDirectionalIds(db, "perturbed");
+    if (cache.tempPerturbed === undefined) {
+      cache.tempPerturbed = materializeDirectionalIds(db, "perturbed");
     }
-    return tempPerturbed;
+    return cache.tempPerturbed;
   }
-  if (tempTarget === undefined) {
-    tempTarget = materializeDirectionalIds(db, "target");
+  if (cache.tempTarget === undefined) {
+    cache.tempTarget = materializeDirectionalIds(db, "target");
   }
-  return tempTarget;
+  return cache.tempTarget;
 }
 
 function getControlsStmt(
   db: Database.Database,
   direction: SearchDirection | null,
 ): Database.Statement | null {
-  resetCacheIfDbChanged(db);
+  const cache = cacheFor(db);
   if (direction == null) {
-    if (!stmtControlsAll) stmtControlsAll = prepareControlsStmt(db, null);
-    return stmtControlsAll;
+    if (!cache.stmtControlsAll) {
+      cache.stmtControlsAll = prepareControlsStmt(db, null);
+    }
+    return cache.stmtControlsAll;
   }
   if (direction === "perturbed") {
-    if (!stmtControlsPerturbed) {
+    if (!cache.stmtControlsPerturbed) {
       const tempName = getDirectionalTempTable(db, "perturbed");
       if (!tempName) return null;
-      stmtControlsPerturbed = prepareControlsStmt(db, tempName);
+      cache.stmtControlsPerturbed = prepareControlsStmt(db, tempName);
     }
-    return stmtControlsPerturbed;
+    return cache.stmtControlsPerturbed;
   }
-  if (!stmtControlsTarget) {
+  if (!cache.stmtControlsTarget) {
     const tempName = getDirectionalTempTable(db, "target");
     if (!tempName) return null;
-    stmtControlsTarget = prepareControlsStmt(db, tempName);
+    cache.stmtControlsTarget = prepareControlsStmt(db, tempName);
   }
-  return stmtControlsTarget;
+  return cache.stmtControlsTarget;
 }
 
 /**
@@ -229,29 +236,29 @@ function getStmts(
   db: Database.Database,
   direction: SearchDirection | null,
 ): StmtTriple | null {
-  resetCacheIfDbChanged(db);
+  const cache = cacheFor(db);
 
   if (direction == null) {
-    if (!stmtsAll) stmtsAll = prepareTriple(db, null);
-    return stmtsAll;
+    if (!cache.stmtsAll) cache.stmtsAll = prepareTriple(db, null);
+    return cache.stmtsAll;
   }
 
   if (direction === "perturbed") {
-    if (!stmtsPerturbed) {
+    if (!cache.stmtsPerturbed) {
       const tempName = getDirectionalTempTable(db, "perturbed");
       // No link tables in this direction → no autocomplete results.
       if (!tempName) return null;
-      stmtsPerturbed = prepareTriple(db, tempName);
+      cache.stmtsPerturbed = prepareTriple(db, tempName);
     }
-    return stmtsPerturbed;
+    return cache.stmtsPerturbed;
   }
 
-  if (!stmtsTarget) {
+  if (!cache.stmtsTarget) {
     const tempName = getDirectionalTempTable(db, "target");
     if (!tempName) return null;
-    stmtsTarget = prepareTriple(db, tempName);
+    cache.stmtsTarget = prepareTriple(db, tempName);
   }
-  return stmtsTarget;
+  return cache.stmtsTarget;
 }
 
 function rowToSuggestion(
@@ -279,11 +286,11 @@ function rowToSuggestion(
 }
 
 export function fetchGeneSuggestions(
+  db: Database.Database,
   text: string,
   pageLimit: number = 8,
   direction: SearchDirection | null = null,
 ): SearchSuggestion[] {
-  const db = getDb();
   const limit = Number.isFinite(pageLimit)
     ? Math.max(1, Math.floor(pageLimit))
     : 8;

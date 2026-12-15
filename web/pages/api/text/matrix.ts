@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb } from "@/lib/db";
+import { getDbState } from "@/lib/db";
 import { sendMarkdown } from "@/lib/markdown/format";
 import { renderMatrixMarkdown } from "@/lib/markdown/matrix";
 
@@ -18,10 +18,10 @@ export default withApiHandler(
     errorLabel: "text/matrix",
   },
   ({ res, query }) => {
-    const db = getDb();
+    const state = getDbState();
     sendMarkdown(
       res,
-      renderMatrixMarkdown(db, { gene: query.gene, limit: query.limit }),
+      renderMatrixMarkdown(state, { gene: query.gene, limit: query.limit }),
     );
     return res;
   },

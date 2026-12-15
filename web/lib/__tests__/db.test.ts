@@ -167,12 +167,12 @@ describe("getDb", () => {
     fs.writeFileSync(metaPath, "not a sqlite database");
     fs.writeFileSync(ovPath, "corrupt overview bytes");
 
-    const { getDb, getMetaStatus, getOverviewStatus, tableExists } =
-      await import("@/lib/db");
-    const db1 = getDb();
+    const { getDbState, tableExists } = await import("@/lib/db");
+    const state1 = getDbState();
+    const db1 = state1.db;
     expect((db1.prepare("SELECT v FROM t").get() as { v: string }).v).toBe("A");
-    expect(getMetaStatus().attached).toBe(false);
-    expect(getOverviewStatus().attached).toBe(false);
+    expect(state1.meta.attached).toBe(false);
+    expect(state1.overview.attached).toBe(false);
     expect(tableExists(db1, "gene_combined_pvalues_target", "meta")).toBe(false);
     expect(tableExists(db1, "overview_matrix_genes", "overview")).toBe(false);
 
@@ -197,13 +197,114 @@ describe("getDb", () => {
     o.close();
     fs.renameSync(validOvTmp, ovPath);
 
-    const db2 = getDb();
+    const state2 = getDbState();
+    const db2 = state2.db;
     expect(db2).not.toBe(db1);
-    expect(getMetaStatus().attached).toBe(true);
-    expect(getMetaStatus().builtAt).toBe("2026-12-01T00:00:00Z");
-    expect(getOverviewStatus().attached).toBe(true);
+    expect(state2.meta.attached).toBe(true);
+    expect(state2.meta.builtAt).toBe("2026-12-01T00:00:00Z");
+    expect(state2.overview.attached).toBe(true);
     expect(tableExists(db2, "gene_combined_pvalues_target", "meta")).toBe(true);
     expect(tableExists(db2, "overview_matrix_genes", "overview")).toBe(true);
+  });
+
+  it("leaves the previous open connection intact and serving if reconnect fails", async () => {
+    const srcA = makeTmpDb("A");
+    const srcB = makeTmpDb("B");
+    const corruptPath = path.join(
+      os.tmpdir(),
+      `sspsygene-test-corrupt-${process.pid}-${Math.random().toString(36).slice(2)}.db`,
+    );
+    fs.writeFileSync(corruptPath, "not a sqlite database");
+    created.push(srcA, srcB, corruptPath);
+
+    fs.copyFileSync(srcA, target);
+    process.env.SSPSYGENE_DATA_DB = target;
+
+    const { getDbState } = await import("@/lib/db");
+    const state1 = getDbState();
+    expect(Object.isFrozen(state1)).toBe(true);
+    expect(Object.isFrozen(state1.meta)).toBe(true);
+    expect(Object.isFrozen(state1.overview)).toBe(true);
+    expect(state1.db.open).toBe(true);
+    expect(
+      (state1.db.prepare("SELECT v FROM t LIMIT 1").get() as { v: string }).v,
+    ).toBe("A");
+
+    // 1. Pointing SSPSYGENE_DATA_DB to a corrupt file triggers a reopen that throws.
+    //    The previous handle must stay open, and restoring the path returns it intact.
+    process.env.SSPSYGENE_DATA_DB = corruptPath;
+    expect(() => getDbState()).toThrow();
+    expect(state1.db.open).toBe(true);
+    expect(
+      (state1.db.prepare("SELECT v FROM t LIMIT 1").get() as { v: string }).v,
+    ).toBe("A");
+
+    process.env.SSPSYGENE_DATA_DB = target;
+    const restored = getDbState();
+    expect(restored).toBe(state1);
+    expect(restored.db.open).toBe(true);
+    expect(
+      (restored.db.prepare("SELECT v FROM t LIMIT 1").get() as { v: string }).v,
+    ).toBe("A");
+
+    // 2. Replacing target in-place with a corrupt file also throws without closing state1.
+    const corruptTmp = `${target}.corrupt`;
+    fs.writeFileSync(corruptTmp, "corrupt replacement bytes");
+    fs.renameSync(corruptTmp, target);
+    expect(() => getDbState()).toThrow();
+    expect(state1.db.open).toBe(true);
+    expect(
+      (state1.db.prepare("SELECT v FROM t LIMIT 1").get() as { v: string }).v,
+    ).toBe("A");
+
+    // 3. Once replaced with a valid DB, reconnect succeeds and defers closing state1.
+    fs.renameSync(srcB, target);
+    created.splice(created.indexOf(srcB), 1);
+    const state2 = getDbState();
+    expect(state2).not.toBe(state1);
+    expect(state2.db.open).toBe(true);
+    expect(
+      (state2.db.prepare("SELECT v FROM t LIMIT 1").get() as { v: string }).v,
+    ).toBe("B");
+    // Old handle remains open synchronously for in-flight callers until setImmediate runs.
+    expect(state1.db.open).toBe(true);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(state1.db.open).toBe(false);
+  });
+});
+
+describe("web/lib DB access boundary", () => {
+  it("forbids importing or calling getDb/getDbState inside web/lib outside db.ts", () => {
+    const libRoot = path.resolve(__dirname, "..");
+    const violations: string[] = [];
+
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name === "__tests__") continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry.name)) continue;
+        if (full === path.join(libRoot, "db.ts")) continue;
+
+        const src = fs.readFileSync(full, "utf8");
+        // Strip block and line comments before checking code references.
+        const codeOnly = src
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/\/\/[^\n]*/g, "");
+        const match = codeOnly.match(
+          /\b(getDb|getDbState|getMetaStatus|getOverviewStatus)\b/,
+        );
+        if (match) {
+          violations.push(`${path.relative(libRoot, full)}: ${match[1]}`);
+        }
+      }
+    };
+
+    walk(libRoot);
+    expect(violations).toEqual([]);
   });
 });
 

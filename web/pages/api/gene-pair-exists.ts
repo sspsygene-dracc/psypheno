@@ -1,3 +1,4 @@
+import type Database from "better-sqlite3";
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
 import { getDb } from "@/lib/db";
@@ -24,6 +25,7 @@ const querySchema = z.object({
 // ALL_CONTROLS_SENTINEL_ID for the CONTROL pseudo-symbol so callers can
 // expand it through the same kind='control' subquery used elsewhere.
 function resolveSymbolToId(
+  db: Database.Database,
   symbol: string,
   direction: SearchDirection,
 ): number | null {
@@ -33,7 +35,7 @@ function resolveSymbolToId(
   if (upper === "CONTROL") {
     return ALL_CONTROLS_SENTINEL_ID;
   }
-  const suggestions = fetchGeneSuggestions(trimmed, 8, direction);
+  const suggestions = fetchGeneSuggestions(db, trimmed, 8, direction);
   const exact =
     suggestions.find((s) => s.humanSymbol?.toUpperCase() === upper) ??
     suggestions.find(
@@ -58,13 +60,13 @@ export default withApiHandler(
       return { exists: false };
     }
 
-    const perturbedId = resolveSymbolToId(perturbedSymbol, "perturbed");
-    const targetId = resolveSymbolToId(targetSymbol, "target");
+    const db = getDb();
+    const perturbedId = resolveSymbolToId(db, perturbedSymbol, "perturbed");
+    const targetId = resolveSymbolToId(db, targetSymbol, "target");
     if (perturbedId == null || targetId == null) {
       return { exists: false };
     }
 
-    const db = getDb();
     const tables = db
       .prepare(`SELECT link_tables FROM data_tables`)
       .all() as Array<{ link_tables: string | null }>;

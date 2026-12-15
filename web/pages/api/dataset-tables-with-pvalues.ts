@@ -1,5 +1,5 @@
 import { withApiHandler } from "@/lib/api-handler";
-import { getDb, getMetaStatus, tableExists } from "@/lib/db";
+import { getDbState, tableExists } from "@/lib/db";
 import { readLabelMap, splitCsv } from "@/lib/table-metadata";
 
 export default withApiHandler(
@@ -9,7 +9,7 @@ export default withApiHandler(
     errorLabel: "dataset-tables-with-pvalues",
   },
   () => {
-    const db = getDb();
+    const { db, meta } = getDbState();
 
     // Dataset catalog: labels + per-table assay/condition/organism. Used only
     // to resolve display labels for the table names the meta DB reports as
@@ -54,7 +54,7 @@ export default withApiHandler(
       sourceTableNames: string[];
     }> = [];
     if (
-      getMetaStatus().attached &&
+      meta.attached &&
       tableExists(db, "combined_pvalue_groups", "meta")
     ) {
       try {
@@ -110,7 +110,7 @@ export default withApiHandler(
       // Meta-analysis DB availability + freshness (#176), so /most-significant
       // can show a "not yet computed" / "last refreshed; datasets changed
       // since" banner without an extra round-trip.
-      meta: getMetaStatus(),
+      meta,
     };
   },
 );
