@@ -536,9 +536,8 @@ def test_zheng_2026_controls_dropped_and_mouse_genes_cleaned(
             "extra_raw_col": ["x", "y", "z"],
         }
     )
-    in_path = tmp_path / "zheng_suppl_table3.xlsx"
-    with pd.ExcelWriter(in_path) as writer:
-        raw_df.to_excel(writer, sheet_name=mod.SHEET, index=False)
+    in_path = tmp_path / "zheng_2026_results.DE.EdgeR.tsv"
+    raw_df.to_csv(in_path, sep="\t", index=False)
 
     out_path = tmp_path / "zheng_2026_deg.tsv"
     mod.process_zheng(
@@ -564,7 +563,7 @@ def test_zheng_2026_controls_dropped_and_mouse_genes_cleaned(
     sidecar = yaml.safe_load(
         (tmp_path / "zheng_2026_deg.tsv.preprocessing.yaml").read_text()
     )
-    assert sidecar["inputs"] == ["zheng_suppl_table3.xlsx"]
+    assert sidecar["inputs"] == ["zheng_2026_results.DE.EdgeR.tsv"]
     steps = [a["step"] for a in sidecar["actions"]]
     assert "filter_rows" in steps
     assert "drop_columns" in steps
