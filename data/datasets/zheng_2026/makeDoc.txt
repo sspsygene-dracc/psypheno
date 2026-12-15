@@ -2,7 +2,7 @@
 # bioRxiv: https://doi.org/10.64898/2026.03.15.711739
 #
 # Source files downloaded manually from the bioRxiv supplementary information page.
-# Refresh cadence: update if/when a peer-reviewed version is published.
+# Refresh cadence: update citation (journal/DOI) once the peer-reviewed version is published.
 #
 # Supplementary Table 1 (gRNA sequences, plasmids, quality control):
 # Downloaded from bioRxiv supplementary information.
@@ -12,6 +12,33 @@
 # Downloaded from bioRxiv supplementary information.
 # Saved as: zheng_suppl_table2.xlsx
 #
+# ---------------------------------------------------------------------------
+# FINAL RESULTS (current input, Dec 2026) — see #236
+# ---------------------------------------------------------------------------
+# The paper is being accepted; the Jin lab (Xinhe Zheng) sent final, full
+# unfiltered EdgeR results to replace the preprint tables (shared via
+# SharePoint, relayed by Brian Lee on #236, 2026-12-02). Lab instruction:
+# "For significance, please use the padj column rather than padj_fdrtools."
+#
+# Server copies (identical md5):
+#   psygene:/data/sspsygene/wrangle/Scripps/invivo16geneCRISPRscreen/files/
+#   /hive/groups/SSPsyGene/wrangle/scripps_16gene_final/
+#
+#   results.DE.EdgeR.tsv  md5 195a2c33a99f2ace8521effb22a2ed49  (snRNA-seq DE, 175,161 rows)
+#   results.DA.EdgeR.tsv  md5 256a8a8ecc6c14bf06dda7bff353c56e  (snATAC-seq DA peaks; NOT loaded —
+#                         rows are genomic peaks, not genes; better suited to a genome browser track)
+
+scp psygene:/data/sspsygene/wrangle/Scripps/invivo16geneCRISPRscreen/files/results.DE.EdgeR.tsv \
+    zheng_2026_results.DE.EdgeR.tsv
+
+# Check: the 1,714 padj < 0.05 rows of the final DE file are identical
+# (logFC, PValue, padj) to Supplementary Table 3 below; the final file adds
+# all non-significant tested genes and two more cell types (L5.NP, L6b).
+#
+# ---------------------------------------------------------------------------
+# PREPRINT FILES (superseded; kept for reference)
+# ---------------------------------------------------------------------------
+
 # Supplementary Table 3 (filtered DEGs and DARs at padj < 0.05):
 # Downloaded from bioRxiv supplementary information.
 # Saved as: zheng_suppl_table3.xlsx

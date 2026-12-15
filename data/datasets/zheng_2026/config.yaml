@@ -41,6 +41,8 @@ tables:
     changelog:
       - date: "2026-09-08"
         message: "Initial data load"
+      - date: "2026-12-14"
+        message: "Replaced preprint Supplementary Table 3 (1,714 significant rows only) with the lab's final, unfiltered EdgeR results (all tested genes, 147,504 rows; 9 cell types). Significant rows are unchanged."
 
     shortLabel: zheng_2026_deg
     mediumLabel: "Zheng 2026 - 16-Gene In vivo Multiome Perturb-seq DEGs in Mouse Developing Cortex"
@@ -53,11 +55,13 @@ tables:
       neuronal nuclei were profiled at P28 using single-nucleus RNA + ATAC
       (BD Rhapsody sn-multiome). DEGs were computed per (perturbation,
       cell type) pair using EdgeR glmLRT with Benjamini-Hochberg FDR
-      correction. Table contains only rows passing padj < 0.05.
-      11 of the 16 screened genes produced at least one significant DEG;
-      7 cortical neuron subtypes are represented.
+      correction. Full, unfiltered results: every gene tested for every
+      perturbation in each of 9 cortical neuron cell types (147,504 rows),
+      so non-significant results are included. 11 of the 16 screened genes
+      produced at least one DEG at padj < 0.05 (1,713 rows, identical to the
+      preprint's Supplementary Table 3).
 
-    source: "Zheng et al. 2026 bioRxiv, Supplementary Table 3 (filtered_DE_padj0.05)"
+    source: "Zheng et al. 2026, final EdgeR snRNA-seq results (results.DE.EdgeR.tsv) provided by the Jin lab (Scripps), Dec 2026; supersedes bioRxiv Supplementary Table 3"
     in_path: zheng_2026_deg.tsv
     separator: "\t"
 
@@ -78,17 +82,9 @@ tables:
     fdr_column: padj
     effect_column: logFC
     overview_matrix: true
-    # Only padj < 0.05 rows were published. All 16 perturbations share one
-    # pooled screen, so a gene reported as a DEG for any perturbation in a cell
-    # type was measured for every perturbation tested there; the overview
-    # matrix uses that to separate "tested, not significant" from "not
-    # measured". The library (Table S1, gRNA distribution in the 16-gene pool)
-    # includes 5 genes with no significant DEG: Auts2, Ep300, Foxp2, Kmt2e,
-    # Setbp1 (~1,700-2,200 assigned cells each, Table S2).
-    significant_only:
-      context_columns: [cell_type]
-      tested_perturbations: [Adnp, Ankrd11, Auts2, Bcl11a, Crebbp, Ep300, Foxp2,
-        Kmt2e, Kmt5b, Mbd5, Mef2c, Myt1l, Rai1, Setbp1, Setd2, Sin3a]
+    # Full results now: all 16 perturbations have rows for every tested gene
+    # in every cell type, including the 5 with no significant DEG (Auts2,
+    # Ep300, Foxp2, Kmt2e, Setbp1), so `significant_only` is no longer needed.
 
     gene_mappings:
       - column_name: perturbation
@@ -109,7 +105,8 @@ tables:
         gRNAs in the developing mouse cortex (Zheng et al. 2026). These are mouse
         orthologs of human NDD risk genes selected for their disease relevance."
       gene: "Mouse gene symbol of the differentially expressed gene measured by
-        single-nucleus RNA-seq (Zheng et al. 2026, Supplementary Table 3)."
+        single-nucleus RNA-seq. All genes tested in the cell type pseudobulk
+        are included, significant or not (Zheng et al. 2026, final EdgeR results)."
       logfc: "EdgeR log2 fold change of the target gene in perturbed cells vs.
         NT2-g2 non-targeting controls, within the same cell type pseudobulk
         (Zheng et al. 2026, Methods). Positive = upregulated upon knockout."
@@ -120,12 +117,15 @@ tables:
         perturbation model to the null model within the cell type pseudobulk.
         Higher values indicate stronger evidence of differential expression."
       pvalue: "Nominal p-value from EdgeR glmLRT (Zheng et al. 2026, Methods)."
-      padj: "Benjamini-Hochberg FDR-adjusted p-value from EdgeR glmLRT.
-        Table is pre-filtered to padj < 0.05 (Zheng et al. 2026, Methods)."
-      cell_type: "Cortical neuron cell type in which this DEG was detected.
+      padj: "Benjamini-Hochberg FDR-adjusted p-value from EdgeR glmLRT. The lab
+        specified this column (not the fdrtools-based padj_fdrtools, which is
+        omitted) for significance; padj < 0.05 is significant (Zheng et al.
+        2026, Methods)."
+      cell_type: "Cortical neuron cell type of the pseudobulk in which the gene was tested.
         Annotated using MapMyCells against the Allen Brain Institute
         10x Genomics Whole Mouse Brain reference (CCN20230722).
-        Values: Layer 4-5 IT, Layer 5 ET, Layer 5 IT, Layer 6 CT, Layer 6 IT,
-        Pvalb, Sst. IT = Intratelencephalic; ET = Extratelencephalic;
-        CT = Corticothalamic. Pvalb and Sst are GABAergic inhibitory interneuron
-        populations."
+        Values: Layer 4-5 IT, Layer 5 ET, Layer 5 IT, Layer 5 NP, Layer 6 CT,
+        Layer 6 IT, Layer 6b, Pvalb, Sst. IT = Intratelencephalic;
+        ET = Extratelencephalic; NP = Near-projecting; CT = Corticothalamic.
+        Layer 5 NP and Layer 6b have no significant DEGs. Pvalb and Sst are
+        GABAergic inhibitory interneuron populations."

@@ -1,14 +1,20 @@
 """Preprocess Zheng et al. 2026 in vivo multiome Perturb-seq DEG data.
 
-Reads Supplementary Table 3 (filtered_DE_padj0.05 sheet), drops the
-safe-target and non-targeting control rows, cleans the Perturbation and
-Gene columns, and writes the output TSV.
+Reads the lab's final, unfiltered EdgeR snRNA-seq results
+(results.DE.EdgeR.tsv: every gene tested for every perturbation x cell
+type), drops the safe-target and non-targeting control rows, cleans the
+Perturbation and Gene columns, and writes the output TSV.
+
+These final results replace the preprint's Supplementary Table 3
+(filtered_DE_padj0.05), which held only the 1,714 padj < 0.05 rows; those
+rows are identical in the final file. Per the lab, significance uses the
+`padj` column, not `padj_fdrtools` (fdrtools columns and `Ratio` are dropped).
 
 Usage:
     python preprocess.py
 
 Inputs:
-    zheng_suppl_table3.xlsx  (Supplementary Table 3 from Zheng et al. 2026)
+    zheng_2026_results.DE.EdgeR.tsv  (final results from the Jin lab; see makeDoc.txt)
 
 Outputs:
     zheng_2026_deg.tsv
@@ -30,9 +36,8 @@ from processing.preprocessing import (
 )
 
 DIR = Path(__file__).resolve().parent
-SOURCE = DIR / "zheng_suppl_table3.xlsx"
+SOURCE = DIR / "zheng_2026_results.DE.EdgeR.tsv"
 OUT = DIR / "zheng_2026_deg.tsv"
-SHEET = "filtered_DE_padj0.05"
 
 CONTROLS = {"ST1", "ST2", "NT1", "NT2"}
 
@@ -42,6 +47,8 @@ CELL_TYPE_MAP = {
     "L5.IT":   "Layer 5 IT",
     "L6.CT":   "Layer 6 CT",
     "L6.IT":   "Layer 6 IT",
+    "L6b":     "Layer 6b",
+    "L5.NP":   "Layer 5 NP",
 }
 
 RENAME_MAP = {
@@ -76,11 +83,12 @@ def process_zheng(
     in_path: Path = SOURCE,
     out_path: Path = OUT,
 ) -> pd.DataFrame:
-    df = pd.read_excel(
+    df = pd.read_csv(
         in_path,
-        sheet_name=SHEET,
-        header=0,
+        sep="\t",
         dtype={"Perturbation": str, "Gene": str, "CT": str},
+        keep_default_na=False,
+        na_values=[""],
     )
     print(f"Loaded {len(df)} rows")
     tracker.note_input(in_path.name)
@@ -100,7 +108,7 @@ def process_zheng(
             ensembl_mapper=ensembl_mapper,
             gencode_clone_index=gencode_clone_index,
         )
-        .from_dataframe(df, label=f"{in_path.name}:{SHEET}")
+        .from_dataframe(df, label=in_path.name)
         .rename(RENAME_MAP)
         .transform_column(
             "perturbation",
