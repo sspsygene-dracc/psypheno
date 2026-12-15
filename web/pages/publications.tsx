@@ -4,6 +4,13 @@ import PageLayout from "@/components/PageLayout";
 import type { Dataset } from "@/components/DatasetItem";
 import PillLegend from "@/components/PillLegend";
 import PublicationCard from "@/components/publications/PublicationCard";
+import {
+  compareAuthorMatches,
+  highlightQueryForMatch,
+  matchPublicationAuthors,
+  parseAuthorQuery,
+  type PublicationAuthorMatch,
+} from "@/lib/author-search";
 import { datasetHref } from "@/lib/dataset-format";
 import { useFitToViewport } from "@/lib/use-fit-to-viewport";
 import type { PublicationEntry } from "@/pages/api/publications";
@@ -127,14 +134,23 @@ export default function PublicationsPage() {
   );
 
   const filtered = useMemo(() => {
-    const q = authorQuery.trim().toLowerCase();
-    return publications.filter((p) => {
-      if (q) {
-        const matched = p.authors.some((a) => a.toLowerCase().includes(q));
-        if (!matched) return false;
+    const trimmedAuthor = authorQuery.trim();
+    const parsedQuery = trimmedAuthor ? parseAuthorQuery(trimmedAuthor) : null;
+    const results: Array<{
+      pub: PublicationEntry;
+      match: PublicationAuthorMatch | null;
+      originalIndex: number;
+    }> = [];
+
+    for (let i = 0; i < publications.length; i++) {
+      const p = publications[i];
+      let authorMatch: PublicationAuthorMatch | null = null;
+      if (parsedQuery) {
+        authorMatch = matchPublicationAuthors(p, parsedQuery);
+        if (!authorMatch) continue;
       }
       if (yearFilter.size > 0 && (p.year == null || !yearFilter.has(p.year))) {
-        return false;
+        continue;
       }
       if (organismFilter.size > 0) {
         const orgKeys = new Set(p.organisms.map(normalizeOrganism));
@@ -145,17 +161,26 @@ export default function PublicationsPage() {
             break;
           }
         }
-        if (!any) return false;
+        if (!any) continue;
       }
       if (assayFilter.size > 0) {
-        if (!p.assays.some((a) => assayFilter.has(a))) return false;
+        if (!p.assays.some((a) => assayFilter.has(a))) continue;
       }
       if (fundingFilter === "funded" && p.sspsygeneGrants.length === 0)
-        return false;
+        continue;
       if (fundingFilter === "not_funded" && p.sspsygeneGrants.length > 0)
-        return false;
-      return true;
-    });
+        continue;
+      results.push({ pub: p, match: authorMatch, originalIndex: i });
+    }
+
+    if (parsedQuery) {
+      results.sort((a, b) => {
+        const rankDiff = compareAuthorMatches(a.match!, b.match!);
+        return rankDiff !== 0 ? rankDiff : a.originalIndex - b.originalIndex;
+      });
+    }
+
+    return results;
   }, [
     publications,
     authorQuery,
@@ -348,7 +373,9 @@ export default function PublicationsPage() {
               <div className={styles.countSummary}>
                 {`Showing ${filtered.length} of ${publications.length} `}
                 {publications.length === 1 ? "publication" : "publications"}
-                {" — sorted by year (newest first), then by first author"}
+                {authorQuery.trim()
+                  ? " — sorted by author match, then by year (newest first)"
+                  : " — sorted by year (newest first), then by first author"}
               </div>
               {filtered.length === 0 ? (
                 <div style={{ color: "#6b7280", padding: "12px 0" }}>
@@ -356,12 +383,12 @@ export default function PublicationsPage() {
                 </div>
               ) : (
                 <div className={styles.cardsList}>
-                  {filtered.map((p) => (
+                  {filtered.map(({ pub, match }) => (
                     <PublicationCard
-                      key={p.doi}
-                      pub={p}
+                      key={pub.doi}
+                      pub={pub}
                       assayTypeLabels={assayTypeLabels}
-                      authorQuery={authorQuery.trim().toLowerCase()}
+                      authorQuery={highlightQueryForMatch(authorQuery, match)}
                       onOpenDataset={goToDataset}
                     />
                   ))}
