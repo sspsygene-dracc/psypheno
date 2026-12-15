@@ -581,16 +581,23 @@ def test_promote_aborts_when_a_rebuild_leaves_it_stale(
     assert not hive["prod_main"].exists()
 
 
-def test_promote_keeps_the_previous_db_as_prev(hive: dict[str, Path]) -> None:
+def test_promote_cleans_up_prev_and_journal_after_verified_success(
+    hive: dict[str, Path],
+) -> None:
+    """After verified success, `.prev` backups and `.promote-state.json` are
+    removed so their presence unambiguously marks an in-progress or interrupted
+    swap."""
     _make_dataset_db(hive["dev_main"], LABELS)
     _make_dataset_db(hive["prod_main"], {"public": ["dev", "prod"]})
     old_inode = hive["prod_main"].stat().st_ino
 
     run_promote_dev_to_prod(local=True, include_meta_analysis=False)
 
-    prev = hive["prod_db_dir"] / "sspsygene.db.prev"
-    assert prev.stat().st_ino == old_inode
     assert hive["prod_main"].stat().st_ino != old_inode
+    assert not list(hive["prod_db_dir"].glob("*.prev"))
+    assert not list(hive["prod_db_dir"].glob("*.new"))
+    assert not (hive["prod_db_dir"] / deploy.PROMOTE_JOURNAL_FILENAME).exists()
+    assert not (hive["int_db_dir"] / deploy.PROMOTE_JOURNAL_FILENAME).exists()
 
 
 def test_promote_rolls_back_when_the_post_swap_check_fails(
@@ -806,4 +813,338 @@ def test_verify_promoted_checks_tables_and_exports_without_target_path(
             {PUBLIC, EMBARGOED},
             exports_dir=str(prod_exports),
         )
+
+
+def _seed_promoted_env(hive: dict[str, Path]) -> dict[str, int]:
+    """Seed dev + initial prod/int promotion with all 3 DBs and exports; return prod inodes."""
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["dev_main"], LABELS)
+    _make_current_derived(
+        hive["dev_meta"], "meta_analysis_info", "combined_pvalue_groups", 3
+    )
+    _make_current_derived(
+        hive["dev_overview"],
+        "overview_matrix_info",
+        "overview_matrix_expanded_columns",
+        7,
+    )
+    write_exports(hive["dev_main"])
+    run_promote_dev_to_prod(local=True)
+
+    prod_exports_tsv = hive["prod_db_dir"] / "exports" / "tables" / f"{PUBLIC}.tsv"
+    return {
+        "main": hive["prod_main"].stat().st_ino,
+        "meta": hive["prod_meta"].stat().st_ino,
+        "overview": hive["prod_overview"].stat().st_ino,
+        "exports_tsv": prod_exports_tsv.stat().st_ino,
+    }
+
+
+def _assert_all_old_and_clean(hive: dict[str, Path], orig_inodes: dict[str, int]) -> None:
+    prod_exports_tsv = hive["prod_db_dir"] / "exports" / "tables" / f"{PUBLIC}.tsv"
+    assert hive["prod_main"].stat().st_ino == orig_inodes["main"]
+    assert hive["prod_meta"].stat().st_ino == orig_inodes["meta"]
+    assert hive["prod_overview"].stat().st_ino == orig_inodes["overview"]
+    assert prod_exports_tsv.stat().st_ino == orig_inodes["exports_tsv"]
+    assert not list(hive["prod_db_dir"].glob("*.prev"))
+    assert not list(hive["prod_db_dir"].glob("*.new"))
+    assert not (hive["prod_db_dir"] / "exports.prev").exists()
+    assert not (hive["prod_db_dir"] / "exports.new").exists()
+    assert not (hive["prod_db_dir"] / deploy.PROMOTE_JOURNAL_FILENAME).exists()
+
+
+def test_promote_fault_injection_fail_second_mv_rolls_back_all_old(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the 2nd `mv` fails inside the remote swap (1st DB swapped, 2nd
+    fails, 3rd still hardlinked to `.prev`), rollback restores the 1st DB from
+    `.prev` and cleanly unlinks the 3rd DB's `.prev` hardlink -> all-old."""
+    orig_inodes = _seed_promoted_env(hive)
+    real_run_promote = deploy._run_promote
+
+    def fail_second_mv(local: bool, cmd: str, **kw: object):
+        if kw.get("desc") == "atomic mv swap into prod":
+            # Delete 2nd staged DB right before swap runs: 1st mv (main) succeeds,
+            # 2nd mv (meta) fails, 3rd mv (overview) never runs (samefile as .prev).
+            (hive["prod_db_dir"] / "sspsygene-meta.db.new").unlink()
+        return real_run_promote(local, cmd, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(deploy, "_run_promote", fail_second_mv)
+
+    with pytest.raises(DeployError, match="rolled back"):
+        deploy.run_promote_dev_to("prod", local=True)
+
+    _assert_all_old_and_clean(hive, orig_inodes)
+
+
+def test_promote_fault_injection_timeout_mid_swap_rolls_back_all_old(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A subprocess.TimeoutExpired during swap/verify automatically rolls back
+    already-swapped files and leaves prod cleanly all-old."""
+    import subprocess
+
+    orig_inodes = _seed_promoted_env(hive)
+    real_run_promote = deploy._run_promote
+
+    def timeout_mid_swap(local: bool, cmd: str, **kw: object):
+        if kw.get("desc") == "atomic mv swap into prod":
+            # Simulate 1st DB already swapped before timeout hits.
+            (hive["prod_db_dir"] / "sspsygene.db.new").replace(hive["prod_main"])
+            raise subprocess.TimeoutExpired(cmd="swap", timeout=60)
+        return real_run_promote(local, cmd, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(deploy, "_run_promote", timeout_mid_swap)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        deploy.run_promote_dev_to("prod", local=True)
+
+    _assert_all_old_and_clean(hive, orig_inodes)
+
+
+def test_promote_fault_injection_keyboard_interrupt_mid_swap_rolls_back_all_old(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A KeyboardInterrupt mid-swap (or during post-swap verification) runs
+    rollback automatically before propagating KeyboardInterrupt."""
+    orig_inodes = _seed_promoted_env(hive)
+    real_verify = deploy._verify_promoted
+
+    def interrupt_after_swap(
+        local: bool, dst_main: str, destination: str, expected: set[str], **kw: object
+    ) -> None:
+        if destination == "prod":
+            raise KeyboardInterrupt("operator hit Ctrl-C")
+        real_verify(local, dst_main, destination, expected, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(deploy, "_verify_promoted", interrupt_after_swap)
+
+    with pytest.raises(KeyboardInterrupt):
+        deploy.run_promote_dev_to("prod", local=True)
+
+    _assert_all_old_and_clean(hive, orig_inodes)
+
+
+def test_promote_blocks_on_interrupted_journal_and_resume_rollback_recovers(
+    hive: dict[str, Path],
+) -> None:
+    """If `.promote-state.json` records an interrupted mid-swap promotion, a new
+    promote refuses to start and directs the operator to `--resume-rollback`;
+    `--resume-rollback` restores all-old cleanly and unblocks subsequent promotes."""
+    import json
+    import os
+
+    orig_inodes = _seed_promoted_env(hive)
+
+    # Simulate an abrupt mid-swap crash:
+    # - main DB was already swapped (live is new, .prev holds original inode)
+    # - meta DB was backed up as hardlink .prev but not yet swapped (.new still present)
+    # - overview DB had no prior file? Keep overview backed up & unswapped to test both
+    prod_dir = hive["prod_db_dir"]
+    main_prev = prod_dir / "sspsygene.db.prev"
+    meta_prev = prod_dir / "sspsygene-meta.db.prev"
+    overview_prev = prod_dir / "sspsygene-overview.db.prev"
+    os.link(hive["prod_main"], main_prev)
+    os.link(hive["prod_meta"], meta_prev)
+    os.link(hive["prod_overview"], overview_prev)
+
+    # Overwrite live main DB with a brand-new inode (simulating completed 1st mv).
+    new_main = prod_dir / "sspsygene.db.new"
+    _make_dataset_db(new_main, {"public": ["dev", "prod"]})
+    new_main.replace(hive["prod_main"])
+    assert hive["prod_main"].stat().st_ino != orig_inodes["main"]
+
+    # Leave meta.new and overview.new staged (simulating crash after 1st mv).
+    _make_current_derived(
+        prod_dir / "sspsygene-meta.db.new",
+        "meta_analysis_info",
+        "combined_pvalue_groups",
+        9,
+    )
+    _make_current_derived(
+        prod_dir / "sspsygene-overview.db.new",
+        "overview_matrix_info",
+        "overview_matrix_expanded_columns",
+        9,
+    )
+
+    journal_path = prod_dir / deploy.PROMOTE_JOURNAL_FILENAME
+    journal_path.write_text(
+        json.dumps(
+            {
+                "id": "crashed-run-1",
+                "user": "wrangler",
+                "started": "2026-01-01T00:00:00+00:00",
+                "target_instance": "prod",
+                "phase": "mid-swap",
+                "staged_files": [
+                    str(prod_dir / "sspsygene.db.new"),
+                    str(prod_dir / "sspsygene-meta.db.new"),
+                    str(prod_dir / "sspsygene-overview.db.new"),
+                ],
+                "backup_files": [str(main_prev), str(meta_prev), str(overview_prev)],
+                "live_files": [
+                    str(hive["prod_main"]),
+                    str(hive["prod_meta"]),
+                    str(hive["prod_overview"]),
+                ],
+                "exports_dir": str(prod_dir / "exports"),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. Normal promote refuses to run and instructs --resume-rollback.
+    with pytest.raises(DeployError, match="--resume-rollback"):
+        deploy.run_promote_dev_to("prod", local=True)
+
+    # 2. --resume-rollback restores all-old and cleans up journal + .prev + .new.
+    run_promote_dev_to_prod(local=True, resume_rollback=True)
+    _assert_all_old_and_clean(hive, orig_inodes)
+
+    # 3. Subsequent normal promote succeeds cleanly.
+    deploy.run_promote_dev_to("prod", local=True)
+    assert hive["prod_main"].stat().st_ino != orig_inodes["main"]
+    assert not journal_path.exists()
+
+
+def test_promote_respects_shared_atomic_publish_lock(hive: dict[str, Path]) -> None:
+    """Holding `atomic_publish.acquire_db_lock` on a target DB blocks promote
+    before any target files are modified."""
+    from processing.atomic_publish import acquire_db_lock
+
+    orig_inodes = _seed_promoted_env(hive)
+
+    with acquire_db_lock(hive["prod_main"]):
+        with pytest.raises(DeployError, match="Another build of .* is already running"):
+            deploy.run_promote_dev_to("prod", local=True)
+
+    _assert_all_old_and_clean(hive, orig_inodes)
+
+
+def test_promote_no_meta_ignores_leftover_meta_new_from_aborted_run(
+    hive: dict[str, Path],
+) -> None:
+    """A leftover `sspsygene-meta.db.new` from a prior aborted run must not
+    fool destination_guard when `--no-meta-analysis` is used: the guard must
+    still check the live (stale) `sspsygene-meta.db` and abort."""
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["dev_main"], LABELS)
+    _make_current_derived(
+        hive["dev_overview"],
+        "overview_matrix_info",
+        "overview_matrix_expanded_columns",
+        7,
+    )
+    write_exports(hive["dev_main"])
+
+    # Live prod meta DB is STALE (old build UUID); leftover .new has current UUID.
+    _make_derived_db(hive["prod_meta"], "meta_analysis_info", "stale-old-build")
+    leftover_meta_new = hive["prod_db_dir"] / "sspsygene-meta.db.new"
+    _make_current_derived(
+        leftover_meta_new, "meta_analysis_info", "combined_pvalue_groups", 3
+    )
+
+    with pytest.raises(DeployError, match="different dataset sets"):
+        deploy.run_promote_dev_to("prod", local=True, include_meta_analysis=False)
+
+    # Scoped cleanup: this run did not stage meta, so it did not touch leftover_meta_new.
+    assert leftover_meta_new.exists()
+    assert not (hive["prod_db_dir"] / "sspsygene.db.new").exists()
+    assert not (hive["prod_db_dir"] / "sspsygene-overview.db.new").exists()
+    assert not (hive["prod_db_dir"] / deploy.PROMOTE_JOURNAL_FILENAME).exists()
+
+
+def test_promote_reports_site_divergence_in_both_directions(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When promoting two sites, error messages clearly report divergence when
+    the 2nd site fails after the 1st succeeded — in either direction."""
+    _make_dataset_db(hive["dev_main"], LABELS)
+
+    # Direction 1: int succeeds, prod fails.
+    def fail_on_prod(destination: str, **kwargs: object) -> None:
+        if destination == "prod":
+            raise DeployError("prod swap failed")
+
+    monkeypatch.setattr(deploy, "run_promote_dev_to", fail_on_prod)
+    with pytest.raises(DeployError) as exc1:
+        run_promote_dev_to_prod(local=True)
+    msg1 = str(exc1.value)
+    assert "SITE DIVERGENCE" in msg1
+    assert "int was ALREADY promoted" in msg1
+    assert "prod FAILED" in msg1
+
+    # Direction 2: reverse order (prod succeeds, int fails).
+    def fail_on_int(destination: str, **kwargs: object) -> None:
+        if destination == "int":
+            raise DeployError("int swap failed")
+
+    monkeypatch.setattr(deploy, "run_promote_dev_to", fail_on_int)
+    with pytest.raises(DeployError) as exc2:
+        deploy._promote_sequence(["prod", "int"], local=True)
+    msg2 = str(exc2.value)
+    assert "SITE DIVERGENCE" in msg2
+    assert "prod was ALREADY promoted" in msg2
+    assert "int FAILED" in msg2
+
+
+def test_promote_multi_user_permissions_0664_under_umask_022(
+    hive: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under umask 0022, `.promote-state.json`, `*.db.lock`, and swapped DBs
+    all get mode 0o664, and a read-only existing lock file does not break promote."""
+    import os
+    import stat
+
+    from processing.exports import write_exports
+
+    _make_dataset_db(hive["dev_main"], LABELS)
+    _make_current_derived(
+        hive["dev_meta"], "meta_analysis_info", "combined_pvalue_groups", 3
+    )
+    _make_current_derived(
+        hive["dev_overview"],
+        "overview_matrix_info",
+        "overview_matrix_expanded_columns",
+        7,
+    )
+    write_exports(hive["dev_main"])
+
+    observed_journal_modes: list[int] = []
+    real_verify = deploy._verify_promoted
+
+    def spy_verify(
+        local: bool, dst_main: str, destination: str, expected: set[str], **kw: object
+    ) -> None:
+        journal = Path(dst_main).with_name(deploy.PROMOTE_JOURNAL_FILENAME)
+        assert journal.exists()
+        observed_journal_modes.append(stat.S_IMODE(journal.stat().st_mode))
+        real_verify(local, dst_main, destination, expected, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(deploy, "_verify_promoted", spy_verify)
+
+    # Pre-create a read-only lock file on int to simulate another wrangler's
+    # non-group-writable lock file.
+    int_lock = hive["int_db_dir"] / "sspsygene.db.lock"
+    int_lock.write_text("{}", encoding="utf-8")
+    os.chmod(int_lock, 0o444)
+
+    old_umask = os.umask(0o022)
+    try:
+        run_promote_dev_to_prod(local=True)
+    finally:
+        os.umask(old_umask)
+        if int_lock.exists():
+            os.chmod(int_lock, 0o664)
+
+    assert observed_journal_modes == [0o664, 0o664]
+    for db_path in (hive["prod_main"], hive["prod_meta"], hive["prod_overview"]):
+        assert stat.S_IMODE(db_path.stat().st_mode) == 0o664
+        lock_file = db_path.with_name(db_path.name + ".lock")
+        assert lock_file.exists()
+        assert stat.S_IMODE(lock_file.stat().st_mode) == 0o664
+
 

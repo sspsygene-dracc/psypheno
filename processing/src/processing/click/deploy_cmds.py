@@ -285,6 +285,14 @@ def _promote_options(fn: _F) -> _F:
                 help="Print what would be built and copied without modifying "
                 "any files.",
             ),
+            click.option(
+                "--resume-rollback",
+                is_flag=True,
+                default=False,
+                help="Roll back an interrupted promotion recorded in the "
+                "target's .promote-state.json journal and exit without "
+                "promoting.",
+            ),
         ]
     ):
         fn = decorator(fn)
@@ -297,6 +305,7 @@ def promote_dev_to_prod(
     include_meta_analysis: bool,
     local: bool | None,
     dry_run: bool,
+    resume_rollback: bool,
 ) -> None:
     """Derive int's and prod's DBs from dev's build and swap them in.
 
@@ -331,6 +340,7 @@ def promote_dev_to_prod(
         include_meta_analysis=include_meta_analysis,
         local=local,
         dry_run=dry_run,
+        resume_rollback=resume_rollback,
     )
 
 
@@ -340,6 +350,7 @@ def promote_dev_to_int(
     include_meta_analysis: bool,
     local: bool | None,
     dry_run: bool,
+    resume_rollback: bool,
 ) -> None:
     """Derive int's DB from dev's build and swap it in (no rebuild on int).
 
@@ -361,6 +372,7 @@ def promote_dev_to_int(
         include_meta_analysis=include_meta_analysis,
         local=local,
         dry_run=dry_run,
+        resume_rollback=resume_rollback,
     )
 
 

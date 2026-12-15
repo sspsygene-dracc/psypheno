@@ -392,16 +392,23 @@ def _stage(db: Path) -> Path:
 def test_staged_main_db_is_checked_against_the_staged_meta_db(
     clean: tuple[Path, Path],
 ) -> None:
-    """The pre-swap check runs on `prod.db.new`. It used to look for
-    `prod.db-meta.new`, which never exists, so the derived DBs were skipped
-    until after the swap."""
+    """The pre-swap check runs on `prod.db.new` with `staged_derived` naming
+    the derived DBs actually staged by this promotion run."""
     db, config_root = clean
     staged = _stage(db)
-    _make_meta(
-        staged.with_name("prod-meta.db.new"), MEMBER, "some-other-build"
-    )
+    staged_meta = staged.with_name("prod-meta.db.new")
+    _make_meta(staged_meta, MEMBER, "some-other-build")
     with pytest.raises(DestinationGuardError, match="different dataset sets"):
-        verify_destination(staged, "prod", config_root=config_root)
+        verify_destination(
+            staged, "prod", config_root=config_root, staged_derived={"meta"}
+        )
+    with pytest.raises(DestinationGuardError, match="different dataset sets"):
+        verify_destination(
+            staged,
+            "prod",
+            config_root=config_root,
+            staged_derived={"meta": staged_meta},
+        )
 
 
 def test_staged_main_db_falls_back_to_the_live_meta_db(
@@ -423,7 +430,48 @@ def test_staged_meta_db_is_preferred_over_the_live_one(
     staged = _stage(db)
     _make_meta(staged.with_name("prod-meta.db"), MEMBER, "some-other-build")
     _make_meta(staged.with_name("prod-meta.db.new"), MEMBER, "test-uuid")
-    verify_destination(staged, "prod", config_root=config_root)
+    verify_destination(
+        staged, "prod", config_root=config_root, staged_derived={"meta"}
+    )
+
+
+def test_leftover_staged_derived_new_does_not_mislead_guard(
+    clean: tuple[Path, Path],
+) -> None:
+    """A leftover `.new` derived DB from a prior aborted run must NOT be
+    inspected when that derived DB was not staged in the current run."""
+    db, config_root = clean
+    staged = _stage(db)
+    live_meta = staged.with_name("prod-meta.db")
+    leftover_meta_new = staged.with_name("prod-meta.db.new")
+
+    # Case 1: live meta is stale, leftover .new has the current build UUID.
+    # Because meta is NOT in staged_derived (e.g. --no-meta-analysis), the
+    # guard must inspect the live meta DB and catch the staleness.
+    _make_meta(live_meta, MEMBER, "some-other-build")
+    _make_meta(leftover_meta_new, MEMBER, "test-uuid")
+    with pytest.raises(DestinationGuardError, match="different dataset sets"):
+        verify_destination(
+            staged,
+            "prod",
+            config_root=config_root,
+            staged_derived={"overview"},
+        )
+    with pytest.raises(DestinationGuardError, match="different dataset sets"):
+        verify_destination(staged, "prod", config_root=config_root)
+
+    # Case 2: live meta is current, leftover .new is leaky/stale.
+    # Because meta is NOT in staged_derived, the leftover .new is ignored.
+    live_meta.unlink()
+    leftover_meta_new.unlink()
+    _make_meta(live_meta, MEMBER, "test-uuid")
+    _make_meta(leftover_meta_new, f"{MEMBER},{EMBARGOED}", "some-other-build")
+    verify_destination(
+        staged,
+        "prod",
+        config_root=config_root,
+        staged_derived={"overview"},
+    )
 
 
 def test_derived_db_without_source_uuid_fails_closed_as_stale(

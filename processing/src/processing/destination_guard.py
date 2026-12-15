@@ -38,6 +38,7 @@ import os
 import re
 import sqlite3
 import zipfile
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,22 +94,37 @@ def _fail(
     )
 
 
-def _derived_db_path(db: Path, kind: str) -> Path:
+def _derived_db_path(
+    db: Path,
+    kind: str,
+    *,
+    staged_derived: Collection[str] | Mapping[str, Path] | None = None,
+) -> Path:
     """The `-meta` / `-overview` DB that would be served beside `db`.
 
     For a live `sspsygene.db` that is `sspsygene-<kind>.db`. For a promotion's
-    staged `sspsygene.db.new` it is the staged `sspsygene-<kind>.db.new` if
-    one was copied, else the live `sspsygene-<kind>.db` the swap leaves in
-    place. Naively splicing `-<kind>` before the suffix gives
-    `sspsygene.db-<kind>.new`, which never exists — so the pre-swap check
-    silently skipped both derived DBs and only the post-swap check saw them.
+    staged `sspsygene.db.new` (or `sspsygene.db.new.<pid>`), a staged derived
+    file is inspected ONLY when `staged_derived` explicitly indicates that this
+    run staged `kind` (either as a mapping ``{kind: path}`` or a collection
+    containing ``kind``). Otherwise the live `sspsygene-<kind>.db` is checked,
+    so a leftover `.new` from a prior aborted run never misleads the guard when
+    `--no-meta-analysis` or `--no-overview` is used.
     """
+    if isinstance(staged_derived, Mapping) and kind in staged_derived:
+        return Path(staged_derived[kind])
+
+    live = db
     if db.suffix == ".new":
         live = db.with_suffix("")
-        live_derived = live.with_name(f"{live.stem}-{kind}{live.suffix}")
-        staged = live_derived.with_name(live_derived.name + ".new")
-        return staged if staged.exists() else live_derived
-    return db.with_name(f"{db.stem}-{kind}{db.suffix}")
+    elif ".new." in db.name:
+        base, _, tail = db.name.rpartition(".new.")
+        if tail.isdigit() and base:
+            live = db.with_name(base)
+
+    live_derived = live.with_name(f"{live.stem}-{kind}{live.suffix}")
+    if staged_derived is not None and kind in staged_derived:
+        return live_derived.with_name(live_derived.name + ".new")
+    return live_derived
 
 
 @dataclass(frozen=True)
@@ -611,6 +627,7 @@ def verify_destination(
     context: str = "verify",
     check_derived: bool = True,
     exports_dir: Path | None = None,
+    staged_derived: Collection[str] | Mapping[str, Path] | None = None,
 ) -> None:
     """Raise DestinationGuardError unless `db` is exactly right for `destination`.
 
@@ -764,7 +781,7 @@ def verify_destination(
             if _DERIVED_DESTINATION in d
         }
         _verify_derived_db(
-            _derived_db_path(db, "meta"),
+            _derived_db_path(db, "meta", staged_derived=staged_derived),
             "meta DB",
             [("combined_pvalue_groups", "source_table_names", True)],
             prod_allowed,
@@ -774,7 +791,7 @@ def verify_destination(
             main_uuid,
         )
         _verify_derived_db(
-            _derived_db_path(db, "overview"),
+            _derived_db_path(db, "overview", staged_derived=staged_derived),
             "overview DB",
             [
                 ("overview_matrix_expansions", "source_tables", True),

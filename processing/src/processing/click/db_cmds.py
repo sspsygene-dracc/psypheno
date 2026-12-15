@@ -9,6 +9,7 @@ from pathlib import Path
 
 import click
 
+from processing.atomic_publish import BuildLockError, atomic_publish
 from processing.click.common import cli, echo_sspsygene_env
 from processing.config import get_sspsygene_config
 from processing.file_perms import mkdir_group_writable
@@ -83,41 +84,38 @@ def load_db(
                     err=True,
                 )
                 sys.exit(1)
-            staging = sq_load._staging_path(config.out_db)
-            staged_exports = exports_mod.staging_exports_path(config.exports_dir)
-            try:
-                shutil.copyfile(config.out_db, staging)
-                exports_mod.write_exports(
-                    staging,
-                    exports_dir=staged_exports,
-                    prev_exports_dir=(
-                        config.exports_dir
-                        if config.exports_dir.is_dir()
-                        and not config.exports_dir.is_symlink()
-                        else None
-                    ),
-                    prev_db_path=config.out_db,
-                    swap=False,
-                )
-                prev_exports = exports_mod.swap_exports_dir(
-                    staged_exports, config.exports_dir, keep_prev=True
-                )
+            with atomic_publish(config.out_db) as pub:
+                staging = pub.staging
+                staged_exports = exports_mod.staging_exports_path(config.exports_dir)
                 try:
-                    sq_load._checkpoint_and_swap(staging, config.out_db)
+                    shutil.copyfile(config.out_db, staging)
+                    exports_mod.write_exports(
+                        staging,
+                        exports_dir=staged_exports,
+                        prev_exports_dir=(
+                            config.exports_dir
+                            if config.exports_dir.is_dir()
+                            and not config.exports_dir.is_symlink()
+                            else None
+                        ),
+                        prev_db_path=config.out_db,
+                        swap=False,
+                    )
+                    prev_exports = exports_mod.swap_exports_dir(
+                        staged_exports, config.exports_dir, keep_prev=True
+                    )
+                    try:
+                        pub.publish(swap_fn=sq_load._checkpoint_and_swap)
+                    except BaseException:
+                        exports_mod.restore_exports_dir(
+                            config.exports_dir, prev_exports
+                        )
+                        raise
+                    if prev_exports is not None:
+                        exports_mod._rmtree_if_exists(prev_exports)
                 except BaseException:
-                    exports_mod.restore_exports_dir(config.exports_dir, prev_exports)
+                    exports_mod._rmtree_if_exists(staged_exports)
                     raise
-                if prev_exports is not None:
-                    exports_mod._rmtree_if_exists(prev_exports)
-            except BaseException:
-                for p in (
-                    staging,
-                    staging.with_name(staging.name + "-wal"),
-                    staging.with_name(staging.name + "-shm"),
-                ):
-                    p.unlink(missing_ok=True)
-                exports_mod._rmtree_if_exists(staged_exports)
-                raise
             click.echo(
                 click.style(
                     f"Wrote static exports to {config.exports_dir} and metadata into {config.out_db}",
@@ -156,7 +154,7 @@ def load_db(
             exports_dir=config.exports_dir,
         )
         echo_sspsygene_env("end")
-    except ValueError as e:
+    except (ValueError, BuildLockError) as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
@@ -227,7 +225,7 @@ def meta_analysis(no_index: bool, no_r_cache: bool, force: bool) -> None:
             force=force or no_r_cache,
         )
         echo_sspsygene_env("end")
-    except ValueError as e:
+    except (ValueError, BuildLockError) as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
@@ -285,7 +283,7 @@ def overview_matrix(
             all_destinations=all_destinations,
         )
         echo_sspsygene_env("end")
-    except ValueError as e:
+    except (ValueError, BuildLockError) as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
@@ -397,7 +395,7 @@ def subset_db_command(
     except (subset_mod.SubsetError, DestinationGuardError) as e:
         click.echo(f"{e}", err=True)
         sys.exit(1)
-    except ValueError as e:
+    except (ValueError, BuildLockError) as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
@@ -426,11 +424,20 @@ def subset_db_command(
     default=None,
     help="Static exports directory to verify alongside the DB.",
 )
+@click.option(
+    "--staged-derived",
+    "staged_derived",
+    multiple=True,
+    help="Derived DB kind ('meta', 'overview') or 'kind=path' staged by this "
+    "promotion run. Only kinds listed here are inspected at their staged "
+    "path; others are checked at their live path.",
+)
 def verify_destination_command(
     db: Path,
     destination: str,
     config_root: Path | None,
     exports_dir: Path | None,
+    staged_derived: tuple[str, ...],
 ) -> None:
     """Check that a DB contains exactly what its destination allows (#225).
 
@@ -464,12 +471,33 @@ def verify_destination_command(
             root = get_sspsygene_config().base_dir / "datasets"
         except ValueError:
             root = None
+    parsed_staged: dict[str, Path] | set[str] | None = None
+    if staged_derived:
+        if any("=" in entry for entry in staged_derived):
+            parsed_map: dict[str, Path] = {}
+            for entry in staged_derived:
+                if "=" in entry:
+                    kind, path_str = entry.split("=", 1)
+                    parsed_map[kind.strip()] = Path(path_str)
+                else:
+                    kind = entry.strip()
+                    live = db.with_suffix("") if db.suffix == ".new" else db
+                    live_derived = live.with_name(f"{live.stem}-{kind}{live.suffix}")
+                    parsed_map[kind] = live_derived.with_name(live_derived.name + ".new")
+            parsed_staged = parsed_map
+        else:
+            parsed_staged = {entry.strip() for entry in staged_derived if entry.strip()}
     try:
+        verify_kwargs: dict[str, object] = {
+            "config_root": root if root and root.exists() else None,
+            "exports_dir": exports_dir,
+        }
+        if parsed_staged is not None:
+            verify_kwargs["staged_derived"] = parsed_staged
         guard_mod.verify_destination(
             db,
             destination,
-            config_root=root if root and root.exists() else None,
-            exports_dir=exports_dir,
+            **verify_kwargs,  # type: ignore[arg-type]
         )
     except guard_mod.DestinationGuardError as e:
         click.secho(f"{e}", fg="red", bold=True, err=True)
