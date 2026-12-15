@@ -33,11 +33,17 @@ Run inside the `processing` venv so `from processing.preprocessing
 import ...` resolves.
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 
+import pandas as pd
+
 from processing.preprocessing import (
-    GeneSymbolNormalizer,
     MANUAL_ALIASES_HUMAN,
+    EnsemblToSymbolMapper,
+    GencodeCloneIndex,
+    GeneSymbolNormalizer,
     Pipeline,
     Tracker,
 )
@@ -50,23 +56,58 @@ JOBS: list[tuple[str, str]] = [
 ]
 GENE_COLUMNS = ("perturbed_gene", "target_gene")
 
+# hsa-mir-6723 (miRBase MI0022558, ENSG00000237973) is curated by HGNC as
+# MTCO1P12 (HGNC:52014). Supp_1_all.csv has no Ensembl ID column, so map it
+# explicitly alongside the cross-dataset human alias superset.
+MANUAL_ALIASES: dict[str, str] = {
+    **MANUAL_ALIASES_HUMAN,
+    "hsa-mir-6723": "MTCO1P12",
+}
+
+
+def process_table(
+    *,
+    in_path: Path,
+    out_path: Path,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+) -> pd.DataFrame:
+    pipe = Pipeline(
+        out_path.name,
+        tracker=tracker,
+        normalizer=normalizer,
+        ensembl_mapper=ensembl_mapper,
+        gencode_clone_index=gencode_clone_index,
+    ).read_csv(in_path)
+    for column in GENE_COLUMNS:
+        pipe = pipe.clean_gene(
+            column,
+            species="human",
+            manual_aliases=MANUAL_ALIASES,
+        )
+    return (
+        pipe.filter_rows(
+            lambda df: df["_target_gene_resolution"] != "non_symbol_rna_family",
+            description="drop unresolved RNA family labels (Y_RNA, snoU*, U3/U6, Metazoa_SRP, ...)",
+        )
+        .write_csv(out_path)
+        .run()
+    )
+
 
 def main() -> None:
     tracker = Tracker()
     normalizer = GeneSymbolNormalizer.from_env()
 
     for in_name, out_name in JOBS:
-        pipe = (
-            Pipeline(out_name, tracker=tracker, normalizer=normalizer)
-            .read_csv(DIR / in_name)
+        process_table(
+            in_path=DIR / in_name,
+            out_path=DIR / out_name,
+            tracker=tracker,
+            normalizer=normalizer,
         )
-        for column in GENE_COLUMNS:
-            pipe = pipe.clean_gene(
-                column,
-                species="human",
-                manual_aliases=MANUAL_ALIASES_HUMAN,
-            )
-        pipe.write_csv(DIR / out_name).run()
 
 
 if __name__ == "__main__":

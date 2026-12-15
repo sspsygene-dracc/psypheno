@@ -39,13 +39,14 @@ _GENCODE_CLONE_RE = re.compile(
     # supplementary tables. Most are BAC/PAC/cosmid library identifiers from
     # legacy Sanger/Genome Project annotations that GENCODE preserved as the
     # display name; HGNC has not promoted them to approved symbols.
-    r"|ABC7|EM:[A-Z]{2}\d{6}|yR\d+|XX-(DJ|FW)\d|CITF\d+|GHc-\d+|SC22CB-\d+|bP-\d+"
+    r"|ABC7|EM:[A-Z]{2}\d{6}|yR\d+|XX-(DJ|FW)\d|CITF\d+|GHc-\d+|SC22CB-\d+|bP-\d+|bA\d+"
     r")-?[\w.-]+$"
 )
 _GENBANK_RE = re.compile(r"^[A-Z]{1,2}\d{5,6}(\.\d+)?$")
 
 _MAKE_UNIQUE_RE = re.compile(r"^(.+?)\.(\d+)$")
 _SYMBOL_ENSG_RE = re.compile(r"^(.+?)_(ENSG\d+(?:\.\d+)?)$")
+_MIRBASE_HUMAN_RE = re.compile(r"^hsa-(mir|let)-([A-Za-z0-9-]+)$", re.IGNORECASE)
 
 # RNA-family LABELS (not specific gene loci). Values like `Y_RNA`, `U6`,
 # `SNORA74`, `MIR5096`, `Metazoa_SRP` are family annotations; the genome
@@ -201,6 +202,37 @@ def split_symbol_ensg(name: str) -> tuple[str, str] | None:
     if m is None:
         return None
     return m.group(1), m.group(2)
+
+
+def normalize_mirbase_name(
+    name: str, normalizer: GeneSymbolNormalizer, species: Species = "human"
+) -> str | None:
+    """Convert a human miRBase precursor label (`hsa-mir-*`, `hsa-let-*`) to
+    its approved HGNC symbol (`MIR*`, `MIRLET*`), or return None.
+
+    Only applies to human symbols and verifies every candidate against
+    `normalizer` so non-HGNC miRBase labels (such as `hsa-mir-6723`, which
+    maps to the pseudogene `MTCO1P12` rather than a `MIR6723` symbol) never
+    invent an unapproved name.
+    """
+    if not name or species != "human":
+        return None
+    m = _MIRBASE_HUMAN_RE.match(name)
+    if m is None:
+        return None
+    kind = m.group(1).lower()
+    suffix = m.group(2).upper()
+    if kind == "let":
+        candidates = [f"MIRLET{suffix.replace('-', '')}", f"MIRLET{suffix}"]
+    else:
+        candidates = [f"MIR{suffix}"]
+        if "-" in suffix:
+            candidates.append(f"MIR{suffix.replace('-', '')}")
+    for candidate in candidates:
+        resolved = normalizer.resolve(candidate, species)
+        if resolved is not None:
+            return resolved
+    return None
 
 
 def resolve_gencode_clone(

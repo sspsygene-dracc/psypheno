@@ -66,7 +66,7 @@ export default withApiHandler(
       string,
       { sql: string; defaultDir: "ASC" | "DESC" }
     > = {
-      human_symbol: { sql: "cg.human_symbol", defaultDir: "ASC" },
+      human_symbol: { sql: "cg.human_symbol COLLATE NOCASE", defaultDir: "ASC" },
       num_datasets: { sql: "cg.num_datasets", defaultDir: "DESC" },
     };
     const sortEntry = VALID_SORT_COLUMNS[sortByRaw];
@@ -80,7 +80,7 @@ export default withApiHandler(
     const tiebreaker =
       sortByRaw === "human_symbol"
         ? ", cg.num_datasets DESC"
-        : ", cg.human_symbol ASC";
+        : ", cg.human_symbol COLLATE NOCASE ASC";
 
     const dataSql = `SELECT cg.id,
                      cg.human_symbol,

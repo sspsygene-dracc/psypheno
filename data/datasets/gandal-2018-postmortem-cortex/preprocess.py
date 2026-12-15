@@ -29,7 +29,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from processing.preprocessing import GeneSymbolNormalizer, Pipeline, Tracker
+from processing.preprocessing import (
+    EnsemblToSymbolMapper,
+    GencodeCloneIndex,
+    GeneSymbolNormalizer,
+    Pipeline,
+    Tracker,
+)
 
 DIR = Path(__file__).resolve().parent
 RAW_FILE = DIR / "aat8127_table_s1.xlsx"
@@ -60,14 +66,24 @@ RENAMES = {
 }
 
 
-def main() -> None:
-    tracker = Tracker()
-    normalizer = GeneSymbolNormalizer.from_env()
-
-    df = pd.read_excel(RAW_FILE, sheet_name="DGE")
-
-    (
-        Pipeline(OUT_FILE.name, tracker=tracker, normalizer=normalizer)
+def process_gandal_2018(
+    *,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+    in_path: Path = RAW_FILE,
+    out_path: Path = OUT_FILE,
+) -> pd.DataFrame:
+    df = pd.read_excel(in_path, sheet_name="DGE")
+    return (
+        Pipeline(
+            out_path.name,
+            tracker=tracker,
+            normalizer=normalizer,
+            ensembl_mapper=ensembl_mapper,
+            gencode_clone_index=gencode_clone_index,
+        )
         .from_dataframe(df, label="TableS1_DGE")
         .rename(RENAMES)
         .clean_gene(
@@ -76,9 +92,19 @@ def main() -> None:
             resolve_via_ensembl_map=False,
             id_columns={"ensembl_gene_id": "ensembl_id"},
         )
-        .write_tsv(OUT_FILE)
+        .filter_rows(
+            lambda df: df["_gene_symbol_resolution"] != "non_symbol_rna_family",
+            description="drop unresolved RNA family labels (snoU*, Y_RNA, U3, Metazoa_SRP)",
+        )
+        .write_tsv(out_path)
         .run()
     )
+
+
+def main() -> None:
+    tracker = Tracker()
+    normalizer = GeneSymbolNormalizer.from_env()
+    process_gandal_2018(tracker=tracker, normalizer=normalizer)
 
 
 if __name__ == "__main__":

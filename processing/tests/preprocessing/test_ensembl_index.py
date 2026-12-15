@@ -53,8 +53,8 @@ def test_non_ensg_input_returns_none(
 
 
 def test_map_sizes(ensembl_mapper: EnsemblToSymbolMapper) -> None:
-    # Sanity check that both source files were parsed. The HGNC stub has
-    # 10 rows but ABALON's ensembl_gene_id is intentionally blank (no real
-    # HGNC entry), so 9 human pairs end up in the map.
-    assert len(ensembl_mapper.human_ensg_to_symbol) == 10
+    # Sanity check that both source files were parsed. ABALON's
+    # ensembl_gene_id is intentionally blank in the HGNC stub, so all other
+    # human rows end up in the map.
+    assert len(ensembl_mapper.human_ensg_to_symbol) == 14
     assert len(ensembl_mapper.mouse_ensg_to_symbol) == 3

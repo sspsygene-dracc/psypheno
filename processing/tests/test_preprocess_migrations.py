@@ -364,15 +364,20 @@ def test_li_2023_projection_and_gene_cleaning(
     in_path = tmp_path / "li_suppl_data2.txt"
     pd.DataFrame(
         {
-            "gRNA": ["SEPT9", "BRCA1"],
-            "feature": ["9-Sep", "MARCH1"],
-            "lineage": ["excitatory", "inhibitory"],
-            "avg_log2FC": ["0.75", "-0.60"],
-            "p_val": ["0.001", "0.005"],
-            "p_val_adj": ["0.01", "0.03"],
-            "pct.1": ["0.45", "0.30"],
-            "pct.2": ["0.20", "0.50"],
-            "extra_cluster_col": ["c1", "c2"],
+            "gRNA": ["SEPT9", "BRCA1", "BRCA1", "BRCA1"],
+            "feature": [
+                "9-Sep",
+                "MARCH1",
+                "iCrop-Chong.Guides.and.BC.masked.FIX",
+                "After-flox.Flag.NLS.Cas9.dTom.WPRE.HAL.SV40",
+            ],
+            "lineage": ["excitatory", "inhibitory", "excitatory", "inhibitory"],
+            "avg_log2FC": ["0.75", "-0.60", "1.10", "-0.90"],
+            "p_val": ["0.001", "0.005", "0.01", "0.02"],
+            "p_val_adj": ["0.01", "0.03", "0.05", "0.06"],
+            "pct.1": ["0.45", "0.30", "0.80", "0.75"],
+            "pct.2": ["0.20", "0.50", "0.85", "0.70"],
+            "extra_cluster_col": ["c1", "c2", "c3", "c4"],
         }
     ).to_csv(in_path, sep="\t", index=False)
 
@@ -397,7 +402,11 @@ def test_li_2023_projection_and_gene_cleaning(
         (tmp_path / "li_2023_deg.tsv.preprocessing.yaml").read_text()
     )
     assert sidecar["inputs"] == ["li_suppl_data2.txt"]
-    assert "drop_columns" in [a["step"] for a in sidecar["actions"]]
+    steps = [a["step"] for a in sidecar["actions"]]
+    assert "drop_columns" in steps
+    assert "filter_rows" in steps
+    fr = next(a for a in sidecar["actions"] if a["step"] == "filter_rows")
+    assert fr["dropped"] == 2
 
 
 def test_liang_2026_concat_sheets_and_projection(
@@ -568,3 +577,160 @@ def test_zheng_2026_controls_dropped_and_mouse_genes_cleaned(
     assert "filter_rows" in steps
     assert "drop_columns" in steps
     assert steps.count("clean_gene_column") == 2
+
+
+def test_polygenic_risk_20_drops_rna_family_and_rescues_hsa_mir_6723(
+    tmp_path: Path,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper,
+    gencode_clone_index: GencodeCloneIndex,
+) -> None:
+    mod = _load_preprocess("polygenic-risk-20")
+    tracker = Tracker()
+
+    in_path = tmp_path / "Supp_1_all.csv"
+    pd.DataFrame(
+        {
+            "perturbed_gene": ["BRCA1"] * 8,
+            "target_gene": [
+                "BRCA1",
+                "SNORA1",
+                "hsa-mir-6723",
+                "snoU13",
+                "snoU109",
+                "snoU2-30",
+                "snoU2_19",
+                "Y_RNA",
+            ],
+            "logFC": [0.5, 0.2, -0.4, 0.1, 0.2, 0.3, 0.4, 0.5],
+            "P.Value": [0.01] * 8,
+            "adj.P.Val": [0.05] * 8,
+        }
+    ).to_csv(in_path, index=False)
+
+    out_path = tmp_path / "Supp_1_all_cleaned.csv"
+    mod.process_table(
+        in_path=in_path,
+        out_path=out_path,
+        tracker=tracker,
+        normalizer=normalizer,
+        ensembl_mapper=ensembl_mapper,
+        gencode_clone_index=gencode_clone_index,
+    )
+
+    df = pd.read_csv(out_path, dtype=str)
+    # All 5 unresolved RNA-family rows dropped; approved SNORA1 & rescued MTCO1P12 kept.
+    assert df["target_gene"].tolist() == ["BRCA1", "SNORA1", "MTCO1P12"]
+    assert df["_target_gene_resolution"].tolist() == [
+        "passed_through",
+        "passed_through",
+        "rescued_manual_alias",
+    ]
+    sidecar = yaml.safe_load(
+        (tmp_path / "Supp_1_all_cleaned.csv.preprocessing.yaml").read_text()
+    )
+    fr = next(a for a in sidecar["actions"] if a["step"] == "filter_rows")
+    assert fr["dropped"] == 5
+
+
+def test_gandal_2018_and_2022_drop_rna_family_and_rescue_hsa_mir_6723(
+    tmp_path: Path,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper,
+    gencode_clone_index: GencodeCloneIndex,
+) -> None:
+    # Gandal 2018 bulk DE
+    mod18 = _load_preprocess("gandal-2018-postmortem-cortex")
+    in_18 = tmp_path / "aat8127_table_s1.xlsx"
+    df_18_in = pd.DataFrame(
+        {
+            "ensembl_gene_id": [
+                "ENSG00000012048",
+                "ENSG00000201105",
+                "ENSG00000237973",
+                "ENSG00000243321",
+                "ENSG00000200001",
+            ],
+            "gene_name": ["BRCA1", "SNORA1", "hsa-mir-6723", "snoU13", "Y_RNA"],
+            "ASD.log2FC": [0.1, 0.2, 0.3, 0.4, 0.5],
+            "ASD.Std.Error": [0.05] * 5,
+            "ASD.DF": [10] * 5,
+            "ASD.t.value": [2.0] * 5,
+            "ASD.p.value": [0.01] * 5,
+            "ASD.fdr": [0.05] * 5,
+            "SCZ.log2FC": [0.1] * 5,
+            "SCZ.Std.Error": [0.05] * 5,
+            "SCZ.DF": [10] * 5,
+            "SCZ.t.value": [2.0] * 5,
+            "SCZ.p.value": [0.01] * 5,
+            "SCZ.fdr": [0.05] * 5,
+            "BD.log2FC": [0.1] * 5,
+            "BD.Std.Error": [0.05] * 5,
+            "BD.DF": [10] * 5,
+            "BD.t.value": [2.0] * 5,
+            "BD.p.value": [0.01] * 5,
+            "BD.fdr": [0.05] * 5,
+        }
+    )
+    with pd.ExcelWriter(in_18) as writer:
+        df_18_in.to_excel(writer, sheet_name="DGE", index=False)
+
+    out_18 = tmp_path / "gandal_2018_bulk_de.tsv"
+    mod18.process_gandal_2018(
+        tracker=Tracker(),
+        normalizer=normalizer,
+        ensembl_mapper=ensembl_mapper,
+        gencode_clone_index=gencode_clone_index,
+        in_path=in_18,
+        out_path=out_18,
+    )
+    res_18 = pd.read_csv(out_18, sep="\t", dtype=str)
+    assert res_18["gene_symbol"].tolist() == ["BRCA1", "SNORA1", "MTCO1P12"]
+    assert res_18["_gene_symbol_resolution"].tolist() == [
+        "passed_through",
+        "passed_through",
+        "rescued_id_ensembl_id",
+    ]
+
+    # Gandal 2022 bulk DE
+    mod22 = _load_preprocess("gandal-2022-autism-cortex")
+    in_22 = tmp_path / "41586_2022_5377_MOESM5_ESM.xlsx"
+    df_22_in = pd.DataFrame(
+        {
+            "ensembl_gene_id": [
+                "ENSG00000012048",
+                "ENSG00000201105",
+                "ENSG00000237973",
+                "ENSG00000243321",
+                "ENSG00000200002",
+            ],
+            "external_gene_name": [
+                "BRCA1",
+                "SNORA1",
+                "hsa-mir-6723",
+                "snoU13",
+                "Metazoa_SRP",
+            ],
+            "WholeCortex_ASD_logFC": [0.1, 0.2, 0.3, 0.4, 0.5],
+            "WholeCortex_ASD_FDR": [0.05] * 5,
+        }
+    )
+    with pd.ExcelWriter(in_22) as writer:
+        df_22_in.to_excel(writer, sheet_name="DEGene_Statistics", index=False)
+
+    out_22 = tmp_path / "gandal_2022_bulk_de_per_region.tsv"
+    mod22.process_bulk(
+        tracker=Tracker(),
+        normalizer=normalizer,
+        ensembl_mapper=ensembl_mapper,
+        gencode_clone_index=gencode_clone_index,
+        in_path=in_22,
+        out_path=out_22,
+    )
+    res_22 = pd.read_csv(out_22, sep="\t", dtype=str)
+    assert res_22["gene_symbol"].tolist() == ["BRCA1", "SNORA1", "MTCO1P12"]
+    assert res_22["_gene_symbol_resolution"].tolist() == [
+        "passed_through",
+        "passed_through",
+        "rescued_id_ensembl_id",
+    ]

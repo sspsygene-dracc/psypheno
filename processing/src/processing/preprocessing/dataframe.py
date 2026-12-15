@@ -62,6 +62,7 @@ def clean_gene_column(
     excel_demangle: bool = True,
     strip_make_unique: bool = True,
     split_symbol_ensg: bool = True,
+    normalize_mirbase: bool = True,
     manual_aliases: dict[str, str] | None = None,
     drop_non_symbols: bool = False,
     ensembl_mapper: EnsemblToSymbolMapper | None = None,
@@ -216,6 +217,14 @@ def clean_gene_column(
                     resolutions.append("rescued_symbol_ensg")
                     counts["rescued_symbol_ensg"] += 1
                     continue
+
+        if normalize_mirbase:
+            rescued = helpers.normalize_mirbase_name(name, normalizer, species)
+            if rescued is not None:
+                new_values.append(rescued)
+                resolutions.append("rescued_mirbase")
+                counts["rescued_mirbase"] += 1
+                continue
 
         if name in aliases:
             target = aliases[name]

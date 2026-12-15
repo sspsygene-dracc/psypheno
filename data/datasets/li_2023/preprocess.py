@@ -18,6 +18,7 @@ Output:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 
@@ -42,6 +43,12 @@ RENAME_MAP = {
     "pct.2": "pct_control",
     "p_val_adj": "padj",
 }
+# Synthetic lentiviral/Cas9 vector constructs included in the CHOOSE custom
+# CellRanger reference genome — not human genes.
+VECTOR_CONSTRUCTS: tuple[str, ...] = (
+    "iCrop-Chong.Guides.and.BC.masked.FIX",
+    "After-flox.Flag.NLS.Cas9.dTom.WPRE.HAL.SV40",
+)
 SCHEMA_COLS = [
     "perturbed_gene",
     "gene",
@@ -93,7 +100,11 @@ def process_li(
         pipe = pipe.drop_columns(extra_cols, errors="ignore")
 
     out = (
-        pipe.clean_gene("perturbed_gene", species="human")
+        pipe.filter_rows(
+            lambda df: cast(pd.Series, ~df["gene"].isin(VECTOR_CONSTRUCTS)),
+            description="drop lentiviral/Cas9 vector constructs",
+        )
+        .clean_gene("perturbed_gene", species="human")
         .clean_gene("gene", species="human")
         .reorder(OUTPUT_COLS)
         .write_tsv(out_path)

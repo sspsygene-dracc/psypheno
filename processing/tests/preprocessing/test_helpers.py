@@ -6,6 +6,7 @@ from processing.preprocessing import (
     GeneSymbolNormalizer,
     excel_demangle,
     is_non_symbol_identifier,
+    normalize_mirbase_name,
     resolve_gencode_clone,
     split_symbol_ensg,
     strip_make_unique_suffix,
@@ -93,6 +94,10 @@ def test_excel_demangle_unrecognized_gene_number(
         ("GHc-602D8.2", "gencode_clone"),
         ("SC22CB-1E7.1", "gencode_clone"),
         ("bP-21201H5.1", "gencode_clone"),
+        ("bP-21264C1.1", "gencode_clone"),
+        ("bP-21264C1.2", "gencode_clone"),
+        ("bP-2189O9.2", "gencode_clone"),
+        ("bA255A11.4", "gencode_clone"),
         ("KC877982", "genbank_accession"),
         ("L29074.1", "genbank_accession"),
         # RNA-family labels — Y_RNA / U-snRNA / snoRNA / miRNA / SRP /
@@ -306,3 +311,47 @@ def test_gencode_clone_index_from_paths_loads_all_kinds(
     assert len(gencode_clone_index.clone_to_status) == 6
     kinds = {kind for kind, _ in gencode_clone_index.clone_to_status.values()}
     assert kinds == {"hgnc_symbol", "current_ensg", "current_ac_accession"}
+
+
+# ---------------------------------------------------------------------------
+# normalize_mirbase_name
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("hsa-mir-335", "MIR335"),
+        ("hsa-miR-335", "MIR335"),
+        ("HSA-MIR-335", "MIR335"),
+        ("hsa-let-7a-1", "MIRLET7A1"),
+        ("hsa-let-7a1", "MIRLET7A1"),
+    ],
+)
+def test_normalize_mirbase_name_positive(
+    normalizer: GeneSymbolNormalizer, name: str, expected: str
+) -> None:
+    assert normalize_mirbase_name(name, normalizer) == expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # hsa-mir-6723 has no MIR6723 HGNC symbol (reclassified as MTCO1P12).
+        "hsa-mir-6723",
+        "hsa-mir-999999",
+        "mmu-mir-335",
+        "BRCA1",
+        "",
+    ],
+)
+def test_normalize_mirbase_name_negative(
+    normalizer: GeneSymbolNormalizer, name: str
+) -> None:
+    assert normalize_mirbase_name(name, normalizer) is None
+
+
+def test_normalize_mirbase_name_mouse_returns_none(
+    normalizer: GeneSymbolNormalizer,
+) -> None:
+    assert normalize_mirbase_name("hsa-mir-335", normalizer, species="mouse") is None

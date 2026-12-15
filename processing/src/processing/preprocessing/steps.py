@@ -130,6 +130,7 @@ class CleanGeneColumnStep(Step):
     excel_demangle: bool = True
     strip_make_unique: bool = True
     split_symbol_ensg: bool = True
+    normalize_mirbase: bool = True
     manual_aliases: dict[str, str] | None = None
     drop_non_symbols: bool = False
     resolve_via_ensembl_map: bool = True
@@ -155,6 +156,7 @@ class CleanGeneColumnStep(Step):
             excel_demangle=self.excel_demangle,
             strip_make_unique=self.strip_make_unique,
             split_symbol_ensg=self.split_symbol_ensg,
+            normalize_mirbase=self.normalize_mirbase,
             manual_aliases=self.manual_aliases,
             drop_non_symbols=self.drop_non_symbols,
             resolve_via_ensembl_map=self.resolve_via_ensembl_map,
@@ -183,6 +185,8 @@ class CleanGeneColumnStep(Step):
             flags_for_record["strip_make_unique"] = False
         if not self.split_symbol_ensg:
             flags_for_record["split_symbol_ensg"] = False
+        if not self.normalize_mirbase:
+            flags_for_record["normalize_mirbase"] = False
         if self.drop_non_symbols:
             flags_for_record["drop_non_symbols"] = True
         if not self.resolve_via_ensembl_map:

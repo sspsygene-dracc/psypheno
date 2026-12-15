@@ -32,7 +32,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from processing.preprocessing import GeneSymbolNormalizer, Pipeline, Tracker
+from processing.preprocessing import (
+    EnsemblToSymbolMapper,
+    GencodeCloneIndex,
+    GeneSymbolNormalizer,
+    Pipeline,
+    Tracker,
+)
 
 DIR = Path(__file__).resolve().parent
 RAW_BULK = DIR / "41586_2022_5377_MOESM5_ESM.xlsx"
@@ -58,13 +64,24 @@ RENAMES_SC = {
 }
 
 
-def main() -> None:
-    tracker = Tracker()
-    normalizer = GeneSymbolNormalizer.from_env()
-
-    bulk = pd.read_excel(RAW_BULK, sheet_name="DEGene_Statistics")
-    (
-        Pipeline(OUT_BULK.name, tracker=tracker, normalizer=normalizer)
+def process_bulk(
+    *,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+    in_path: Path = RAW_BULK,
+    out_path: Path = OUT_BULK,
+) -> pd.DataFrame:
+    bulk = pd.read_excel(in_path, sheet_name="DEGene_Statistics")
+    return (
+        Pipeline(
+            out_path.name,
+            tracker=tracker,
+            normalizer=normalizer,
+            ensembl_mapper=ensembl_mapper,
+            gencode_clone_index=gencode_clone_index,
+        )
         .from_dataframe(bulk, label="MOESM5_DEGene_Statistics")
         .rename(RENAMES_BULK)
         .clean_gene(
@@ -73,25 +90,56 @@ def main() -> None:
             resolve_via_ensembl_map=False,
             id_columns={"ensembl_gene_id": "ensembl_id"},
         )
-        .write_tsv(OUT_BULK)
+        .filter_rows(
+            lambda df: df["_gene_symbol_resolution"] != "non_symbol_rna_family",
+            description="drop unresolved RNA family labels (snoU*, Y_RNA, U3, Metazoa_SRP)",
+        )
+        .write_tsv(out_path)
         .run()
     )
 
+
+def process_singlecell(
+    *,
+    tracker: Tracker,
+    normalizer: GeneSymbolNormalizer,
+    ensembl_mapper: EnsemblToSymbolMapper | None = None,
+    gencode_clone_index: GencodeCloneIndex | None = None,
+    in_path: Path = RAW_SINGLECELL,
+    out_path: Path = OUT_SC,
+) -> pd.DataFrame:
     # MOESM10's DEA_ASDvCTL_sumstats sheet has a "DE_ASDvsCTL_Nebula_Mixed_Model"
     # caption row above the actual header — skip it.
     sc = pd.read_excel(
-        RAW_SINGLECELL,
+        in_path,
         sheet_name="DEA_ASDvCTL_sumstats",
         skiprows=1,
     )
-    (
-        Pipeline(OUT_SC.name, tracker=tracker, normalizer=normalizer)
+    return (
+        Pipeline(
+            out_path.name,
+            tracker=tracker,
+            normalizer=normalizer,
+            ensembl_mapper=ensembl_mapper,
+            gencode_clone_index=gencode_clone_index,
+        )
         .from_dataframe(sc, label="MOESM10_DEA_ASDvCTL_sumstats")
         .rename(RENAMES_SC)
         .clean_gene("gene", species="human", resolve_via_ensembl_map=False)
-        .write_tsv(OUT_SC)
+        .filter_rows(
+            lambda df: df["_gene_resolution"] != "non_symbol_rna_family",
+            description="drop unresolved RNA family labels",
+        )
+        .write_tsv(out_path)
         .run()
     )
+
+
+def main() -> None:
+    tracker = Tracker()
+    normalizer = GeneSymbolNormalizer.from_env()
+    process_bulk(tracker=tracker, normalizer=normalizer)
+    process_singlecell(tracker=tracker, normalizer=normalizer)
 
 
 if __name__ == "__main__":

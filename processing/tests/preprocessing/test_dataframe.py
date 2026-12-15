@@ -550,3 +550,82 @@ def test_clean_gene_column_id_columns_validation(
             df, "symbol", species="mouse", normalizer=normalizer,
             id_columns={"hgnc_id": "hgnc_id"},
         )
+
+
+def test_clean_gene_column_mirbase_and_lowercase_non_symbols(
+    normalizer: GeneSymbolNormalizer,
+) -> None:
+    df = pd.DataFrame(
+        {
+            "gene_symbol": [
+                "hsa-miR-335",   # rescued_mirbase -> MIR335
+                "hsa-let-7a-1",  # rescued_mirbase -> MIRLET7A1
+                "hsa-mir-6723",  # rescued via sibling ensembl_id -> MTCO1P12
+                "snoU13",        # non_symbol_rna_family
+                "snoU109",       # non_symbol_rna_family
+                "snoU2-30",      # non_symbol_rna_family
+                "snoU2_19",      # non_symbol_rna_family
+                "SNORA1",        # approved HGNC symbol -> passed_through
+                "bA255A11.4",    # non_symbol_gencode_clone
+                "bP-21201H5.1",  # non_symbol_gencode_clone
+            ],
+            "ensembl_gene_id": [
+                None,
+                None,
+                "ENSG00000237973",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+        }
+    )
+    out, report = clean_gene_column(
+        df,
+        "gene_symbol",
+        species="human",
+        normalizer=normalizer,
+        id_columns={"ensembl_gene_id": "ensembl_id"},
+    )
+    assert out["gene_symbol"].tolist() == [
+        "MIR335",
+        "MIRLET7A1",
+        "MTCO1P12",
+        "snoU13",
+        "snoU109",
+        "snoU2-30",
+        "snoU2_19",
+        "SNORA1",
+        "bA255A11.4",
+        "bP-21201H5.1",
+    ]
+    assert report.resolutions == [
+        "rescued_mirbase",
+        "rescued_mirbase",
+        "rescued_id_ensembl_id",
+        "non_symbol_rna_family",
+        "non_symbol_rna_family",
+        "non_symbol_rna_family",
+        "non_symbol_rna_family",
+        "passed_through",
+        "non_symbol_gencode_clone",
+        "non_symbol_gencode_clone",
+    ]
+
+
+def test_clean_gene_column_normalize_mirbase_opt_out(
+    normalizer: GeneSymbolNormalizer,
+) -> None:
+    df = pd.DataFrame({"gene_symbol": ["hsa-miR-335"]})
+    out, report = clean_gene_column(
+        df,
+        "gene_symbol",
+        species="human",
+        normalizer=normalizer,
+        normalize_mirbase=False,
+    )
+    assert out["gene_symbol"].tolist() == ["hsa-miR-335"]
+    assert report.resolutions == ["non_symbol_gencode_clone"]
