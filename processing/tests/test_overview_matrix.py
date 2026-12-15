@@ -1231,6 +1231,7 @@ def test_run_overview_matrix_wraps_staging_and_swap_in_build_context(
 ) -> None:
     from contextlib import contextmanager
 
+    from processing import atomic_publish as ap
     from processing.overview import runner
 
     main_db = tmp_path / "main.db"
@@ -1247,38 +1248,36 @@ def test_run_overview_matrix_wraps_staging_and_swap_in_build_context(
     src.close()
 
     events: list[tuple[str, object]] = []
-    real_staging_path = runner.staging_path
-    real_checkpoint_and_swap = runner.checkpoint_and_swap
+    real_atomic_publish = runner.atomic_publish
+    real_checkpoint_and_swap = ap.checkpoint_and_swap
 
     @contextmanager
-    def spy_build_context(db_name):
+    def spy_atomic_publish(db_name, **kwargs):
         events.append(("enter", db_name))
-        try:
-            yield
-        finally:
-            events.append(("exit", db_name))
-
-    def spy_staging_path(db_name):
-        events.append(("staging", db_name))
-        return real_staging_path(db_name)
+        with real_atomic_publish(db_name, **kwargs) as pub:
+            events.append(("staging", pub.staging))
+            try:
+                yield pub
+            finally:
+                events.append(("exit", db_name))
 
     def spy_checkpoint_and_swap(staging, db_name):
         events.append(("swap", db_name))
         return real_checkpoint_and_swap(staging, db_name)
 
-    monkeypatch.setattr(runner, "build_context", spy_build_context)
-    monkeypatch.setattr(runner, "staging_path", spy_staging_path)
-    monkeypatch.setattr(runner, "checkpoint_and_swap", spy_checkpoint_and_swap)
+    monkeypatch.setattr(runner, "atomic_publish", spy_atomic_publish)
+    monkeypatch.setattr(ap, "checkpoint_and_swap", spy_checkpoint_and_swap)
 
     runner.run_overview_matrix(
         main_db, overview_db, no_index=True, min_groups=1, panel_gene_list=panel_file
     )
 
-    assert events == [
-        ("enter", overview_db),
-        ("staging", overview_db),
-        ("swap", overview_db),
-        ("exit", overview_db),
-    ]
+    assert len(events) == 4
+    assert events[0] == ("enter", overview_db)
+    assert events[1][0] == "staging"
+    assert str(events[1][1]).startswith(f"{overview_db}.new.")
+    assert events[2] == ("exit", overview_db)
+    assert events[3] == ("swap", overview_db)
+    assert overview_db.exists()
 
 

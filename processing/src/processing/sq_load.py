@@ -8,6 +8,7 @@ from typing import Any
 
 import click
 
+from processing.atomic_publish import atomic_publish
 from processing.build_info import write_build_info
 from processing.central_gene_table import get_central_gene_table
 from processing.combined_pvalues.runner import (
@@ -41,7 +42,6 @@ from processing.loaders import (
     validate_assay_keys,
 )
 from processing.new_sqlite3 import NewSqlite3
-from processing.ops.db_swap import build_context, cleanup_staging
 from processing.ops.db_swap import checkpoint_and_swap as _checkpoint_and_swap
 from processing.ops.db_swap import staging_path as _staging_path
 from processing.types.link_only_publication import LinkOnlyPublication
@@ -101,14 +101,15 @@ def load_db(
         validate_assay_keys(table_configs, assay_types, modalities or [])
     mkdir_group_writable(db_name.parent)
 
-    # Build a fresh DB at `{db_name}.new` and static downloads at
-    # `{exports_dir}.new`, then atomically swap both into place so readers keep
-    # serving the previous DB inode and export tree while we build.
+    # Build a fresh DB at `{db_name}.new.<pid>` and static downloads at
+    # `{exports_dir}.new` under `<db_name>.lock`, then atomically swap both
+    # into place so readers keep serving the previous DB inode and export tree
+    # while we build.
     target_exports = resolve_exports_dir(db_name, exports_dir)
-    staged_exports = staging_exports_path(target_exports)
 
-    with build_context(db_name):
-        staging = _staging_path(db_name)
+    with atomic_publish(db_name) as pub:
+        staging = pub.staging
+        staged_exports = staging_exports_path(target_exports)
         try:
             with NewSqlite3(staging, logger) as new_sqlite3:
                 conn = new_sqlite3.conn
@@ -147,6 +148,8 @@ def load_db(
             # Build the static download files into `staged_exports` (reusing
             # unchanged TSVs / YAMLs / zip from `target_exports` via hardlinks)
             # and record lightweight metadata rows in `staging.export_files`.
+            # Runs BEFORE publishing the DB so any export failure aborts cleanly
+            # without leaving a live DB missing exports.
             write_exports(
                 staging,
                 exports_dir=staged_exports,
@@ -163,14 +166,13 @@ def load_db(
                 staged_exports, target_exports, keep_prev=True
             )
             try:
-                _checkpoint_and_swap(staging, db_name)
+                pub.publish(swap_fn=_checkpoint_and_swap)
             except BaseException:
                 restore_exports_dir(target_exports, prev_exports)
                 raise
             if prev_exports is not None:
                 _rmtree_if_exists(prev_exports)
         except BaseException:
-            cleanup_staging(staging)
             _rmtree_if_exists(staged_exports)
             raise
 
@@ -220,40 +222,33 @@ def run_overview_matrix(
             "build without it."
         )
     mkdir_group_writable(overview_db.parent)
-    with build_context(overview_db):
-        staging = _staging_path(overview_db)
-        try:
-            with NewSqlite3(staging, logger) as new_sqlite3:
-                conn = new_sqlite3.conn
-                # ATTACH the dataset DB read-only so the build reads its tables without
-                # ever locking or mutating the file the web app serves. URI attach is
-                # honored because NewSqlite3 opens the connection with uri=True.
-                conn.execute(
-                    "ATTACH DATABASE ? AS src",
-                    (f"{main_db.resolve().as_uri()}?mode=ro",),
-                )
-                panel_symbols = load_panel_symbols(panel_gene_list)
-                panel_gene_ids = resolve_panel_gene_ids(conn, panel_symbols, "src")
-                click.echo(
-                    f"SSPsyGene panel: {len(panel_symbols)} symbols → "
-                    f"{len(panel_gene_ids)} central genes (matrix rows restricted to these)"
-                )
-                materialize_overview_matrix(
-                    conn,
-                    no_index=no_index,
-                    min_groups=min_groups,
-                    src_schema="src",
-                    panel_gene_ids=panel_gene_ids,
-                    all_destinations=all_destinations,
-                )
-                # Detach before the context manager's PRAGMA optimize / commit so those
-                # never reach across into the read-only source DB.
-                conn.execute("DETACH DATABASE src")
-
-            _checkpoint_and_swap(staging, overview_db)
-        except BaseException:
-            cleanup_staging(staging)
-            raise
+    with atomic_publish(overview_db, swap_fn=_checkpoint_and_swap) as pub:
+        with NewSqlite3(pub.staging, logger) as new_sqlite3:
+            conn = new_sqlite3.conn
+            # ATTACH the dataset DB read-only so the build reads its tables without
+            # ever locking or mutating the file the web app serves. URI attach is
+            # honored because NewSqlite3 opens the connection with uri=True.
+            conn.execute(
+                "ATTACH DATABASE ? AS src",
+                (f"{main_db.resolve().as_uri()}?mode=ro",),
+            )
+            panel_symbols = load_panel_symbols(panel_gene_list)
+            panel_gene_ids = resolve_panel_gene_ids(conn, panel_symbols, "src")
+            click.echo(
+                f"SSPsyGene panel: {len(panel_symbols)} symbols → "
+                f"{len(panel_gene_ids)} central genes (matrix rows restricted to these)"
+            )
+            materialize_overview_matrix(
+                conn,
+                no_index=no_index,
+                min_groups=min_groups,
+                src_schema="src",
+                panel_gene_ids=panel_gene_ids,
+                all_destinations=all_destinations,
+            )
+            # Detach before the context manager's PRAGMA optimize / commit so those
+            # never reach across into the read-only source DB.
+            conn.execute("DETACH DATABASE src")
     click.echo(
         click.style(
             f"Wrote overview matrix to {overview_db}", fg="green", bold=True

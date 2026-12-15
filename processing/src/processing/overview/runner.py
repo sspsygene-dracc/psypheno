@@ -10,14 +10,9 @@ from pathlib import Path
 
 import click
 
+from processing.atomic_publish import atomic_publish
 from processing.file_perms import mkdir_group_writable
 from processing.new_sqlite3 import NewSqlite3
-from processing.ops.db_swap import (
-    build_context,
-    checkpoint_and_swap,
-    cleanup_staging,
-    staging_path,
-)
 from processing.overview.axes import materialize_expansion
 from processing.overview.conditions import materialize_conditions
 from processing.overview.inference import SignificantOnlyPlan, resolve_significant_only
@@ -523,41 +518,33 @@ def run_overview_matrix(
             "build without it."
         )
     mkdir_group_writable(overview_db.parent)
-    with build_context(overview_db):
-        staging = staging_path(overview_db)
-
-        try:
-            with NewSqlite3(staging, logger) as new_sqlite3:
-                conn = new_sqlite3.conn
-                # ATTACH the dataset DB read-only so the build reads its tables without
-                # ever locking or mutating the file the web app serves. URI attach is
-                # honored because NewSqlite3 opens the connection with uri=True.
-                conn.execute(
-                    "ATTACH DATABASE ? AS src",
-                    (f"{main_db.resolve().as_uri()}?mode=ro",),
-                )
-                panel_symbols = load_panel_symbols(panel_gene_list)
-                panel_gene_ids = resolve_panel_gene_ids(conn, panel_symbols, "src")
-                click.echo(
-                    f"SSPsyGene panel: {len(panel_symbols)} symbols → "
-                    f"{len(panel_gene_ids)} central genes (matrix rows restricted to these)"
-                )
-                materialize_overview_matrix(
-                    conn,
-                    no_index=no_index,
-                    min_groups=min_groups,
-                    src_schema="src",
-                    panel_gene_ids=panel_gene_ids,
-                    all_destinations=all_destinations,
-                )
-                # Detach before the context manager's PRAGMA optimize / commit so those
-                # never reach across into the read-only source DB.
-                conn.execute("DETACH DATABASE src")
-
-            checkpoint_and_swap(staging, overview_db)
-        except BaseException:
-            cleanup_staging(staging)
-            raise
+    with atomic_publish(overview_db) as pub:
+        with NewSqlite3(pub.staging, logger) as new_sqlite3:
+            conn = new_sqlite3.conn
+            # ATTACH the dataset DB read-only so the build reads its tables without
+            # ever locking or mutating the file the web app serves. URI attach is
+            # honored because NewSqlite3 opens the connection with uri=True.
+            conn.execute(
+                "ATTACH DATABASE ? AS src",
+                (f"{main_db.resolve().as_uri()}?mode=ro",),
+            )
+            panel_symbols = load_panel_symbols(panel_gene_list)
+            panel_gene_ids = resolve_panel_gene_ids(conn, panel_symbols, "src")
+            click.echo(
+                f"SSPsyGene panel: {len(panel_symbols)} symbols → "
+                f"{len(panel_gene_ids)} central genes (matrix rows restricted to these)"
+            )
+            materialize_overview_matrix(
+                conn,
+                no_index=no_index,
+                min_groups=min_groups,
+                src_schema="src",
+                panel_gene_ids=panel_gene_ids,
+                all_destinations=all_destinations,
+            )
+            # Detach before the context manager's PRAGMA optimize / commit so those
+            # never reach across into the read-only source DB.
+            conn.execute("DETACH DATABASE src")
 
     click.echo(
         click.style(

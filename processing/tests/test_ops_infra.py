@@ -337,10 +337,11 @@ def test_rsync_one_streams_progress_and_handles_failure(
 
 def test_staging_path_and_cleanup_remove_stale_sidecars(tmp_path: Path) -> None:
     db = tmp_path / "test.db"
-    stale = tmp_path / "test.db.new"
-    stale_wal = tmp_path / "test.db.new-wal"
-    stale_shm = tmp_path / "test.db.new-shm"
-    for p in (stale, stale_wal, stale_shm):
+    stale = tmp_path / f"test.db.new.{os.getpid()}"
+    stale_wal = tmp_path / f"test.db.new.{os.getpid()}-wal"
+    stale_shm = tmp_path / f"test.db.new.{os.getpid()}-shm"
+    other_live = tmp_path / "test.db.new.999999"
+    for p in (stale, stale_wal, stale_shm, other_live):
         p.write_text("stale")
 
     got = db_swap.staging_path(db)
@@ -348,6 +349,8 @@ def test_staging_path_and_cleanup_remove_stale_sidecars(tmp_path: Path) -> None:
     assert not stale.exists()
     assert not stale_wal.exists()
     assert not stale_shm.exists()
+    # staging_path NEVER unlinks another process's PID-unique staging file
+    assert other_live.exists()
 
     # cleanup_staging is idempotent when files do not exist
     db_swap.cleanup_staging(got)

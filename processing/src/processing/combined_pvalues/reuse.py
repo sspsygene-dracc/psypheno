@@ -13,9 +13,10 @@ import datetime
 import json
 import shutil
 import sqlite3
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from processing.atomic_publish import atomic_publish
 
 from .fingerprint import describe_changes, fingerprint_digest
 
@@ -71,39 +72,37 @@ def reuse_decision(
 def restamp_meta_db(
     meta_db: Path,
     source_build_uuid: str | None,
-    *,
-    staging_path: Callable[[Path], Path],
-    checkpoint_and_swap: Callable[[Path, Path], None],
 ) -> bool:
-    """Point the existing meta DB at `source_build_uuid`.
+    """Point the existing meta DB at `source_build_uuid` under `atomic_publish`.
 
     Returns False (nothing written) when it already records that UUID. Works on
-    a copy and swaps it in atomically, so readers never see a half-updated file
-    and the result is 0664 regardless of the caller's umask."""
-    info = read_meta_info(meta_db) or {}
-    if info.get("source_build_uuid") == source_build_uuid:
-        return False  # already current (both None: nothing to stamp)
-    staging = staging_path(meta_db)
-    shutil.copyfile(meta_db, staging)
-    conn = sqlite3.connect(staging)
-    try:
-        if source_build_uuid is None:
-            conn.execute(
-                "DELETE FROM meta_analysis_info WHERE key = 'source_build_uuid'"
-            )
-        else:
+    a PID-unique staging copy under `<meta_db>.lock` and swaps it in atomically,
+    so readers never see a half-updated file and the result is 0664 regardless
+    of the caller's umask."""
+    with atomic_publish(meta_db) as pub:
+        info = read_meta_info(meta_db) or {}
+        if info.get("source_build_uuid") == source_build_uuid:
+            pub.abort()
+            return False  # already current (both None: nothing to stamp)
+        shutil.copyfile(meta_db, pub.staging)
+        conn = sqlite3.connect(pub.staging)
+        try:
+            if source_build_uuid is None:
+                conn.execute(
+                    "DELETE FROM meta_analysis_info WHERE key = 'source_build_uuid'"
+                )
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta_analysis_info (key, value) "
+                    "VALUES ('source_build_uuid', ?)",
+                    (source_build_uuid,),
+                )
             conn.execute(
                 "INSERT OR REPLACE INTO meta_analysis_info (key, value) "
-                "VALUES ('source_build_uuid', ?)",
-                (source_build_uuid,),
+                "VALUES ('restamped_at', ?)",
+                (datetime.datetime.now(datetime.timezone.utc).isoformat(),),
             )
-        conn.execute(
-            "INSERT OR REPLACE INTO meta_analysis_info (key, value) "
-            "VALUES ('restamped_at', ?)",
-            (datetime.datetime.now(datetime.timezone.utc).isoformat(),),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-    checkpoint_and_swap(staging, meta_db)
+            conn.commit()
+        finally:
+            conn.close()
     return True

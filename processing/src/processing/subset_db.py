@@ -33,6 +33,7 @@ import logging
 import sqlite3
 from pathlib import Path
 
+from processing.atomic_publish import atomic_publish
 from processing.build_info import copy_build_info
 from processing.exports import (
     _rmtree_if_exists,
@@ -45,12 +46,7 @@ from processing.exports import (
 from processing.file_perms import mkdir_group_writable
 from processing.instances import INSTANCE_ORDER
 from processing.new_sqlite3 import NewSqlite3
-from processing.ops.db_swap import (
-    build_context,
-    checkpoint_and_swap,
-    cleanup_staging,
-    staging_path,
-)
+from processing.ops.db_swap import checkpoint_and_swap
 from processing.sql_utils import sanitize_identifier
 from processing.types.link_spec import all_link_table_names
 
@@ -363,10 +359,10 @@ def subset_db(
     mkdir_group_writable(destination_db.parent)
     src_exports = resolve_exports_dir(source, source_exports_dir)
     dst_exports = resolve_exports_dir(destination_db, exports_dir)
-    staged_exports = staging_exports_path(dst_exports)
 
-    with build_context(destination_db):
-        staging = staging_path(destination_db)
+    with atomic_publish(destination_db) as pub:
+        staging = pub.staging
+        staged_exports = staging_exports_path(dst_exports)
         try:
             with NewSqlite3(staging, logger) as new_sqlite3:
                 conn = new_sqlite3.conn
@@ -512,14 +508,13 @@ def subset_db(
                 staged_exports, dst_exports, keep_prev=True
             )
             try:
-                checkpoint_and_swap(staging, destination_db)
+                pub.publish(swap_fn=checkpoint_and_swap)
             except BaseException:
                 restore_exports_dir(dst_exports, prev_exports)
                 raise
             if prev_exports is not None:
                 _rmtree_if_exists(prev_exports)
         except BaseException:
-            cleanup_staging(staging)
             _rmtree_if_exists(staged_exports)
             raise
 

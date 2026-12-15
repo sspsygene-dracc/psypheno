@@ -26,15 +26,10 @@ from typing import Any
 import click
 from tqdm import tqdm
 
+from processing.atomic_publish import atomic_publish
 from processing.build_info import read_build_uuid
 from processing.file_perms import mkdir_group_writable
 from processing.new_sqlite3 import NewSqlite3
-from processing.ops.db_swap import (
-    build_context,
-    checkpoint_and_swap,
-    cleanup_staging,
-    staging_path,
-)
 from processing.sql_utils import quote_identifier, sanitize_identifier
 
 from . import r_cache, r_runner
@@ -771,13 +766,7 @@ def run_meta_analysis(
     else:
         reusable, reason = reuse_decision(meta_db, fingerprint, META_SCHEMA_VERSION)
         if reusable:
-            with build_context(meta_db):
-                changed = restamp_meta_db(
-                    meta_db,
-                    fingerprint_uuid,
-                    staging_path=staging_path,
-                    checkpoint_and_swap=checkpoint_and_swap,
-                )
+            changed = restamp_meta_db(meta_db, fingerprint_uuid)
             echo(
                 "Meta-analysis inputs unchanged — "
                 + (
@@ -793,52 +782,45 @@ def run_meta_analysis(
         echo(f"Rebuilding the meta DB: {reason}")
 
     mkdir_group_writable(meta_db.parent)
-    with build_context(meta_db):
-        staging = staging_path(meta_db)
-        try:
-            with NewSqlite3(staging, logger) as new_sqlite3:
-                conn = new_sqlite3.conn
-                # ATTACH the dataset DB read-only so the meta build can read its tables
-                # without ever locking or mutating the file the web app serves. URI
-                # attach is honored because NewSqlite3 opens the connection with uri=True.
-                conn.execute(
-                    "ATTACH DATABASE ? AS src",
-                    (f"{main_db.resolve().as_uri()}?mode=ro",),
+    with atomic_publish(meta_db) as pub:
+        with NewSqlite3(pub.staging, logger) as new_sqlite3:
+            conn = new_sqlite3.conn
+            # ATTACH the dataset DB read-only so the meta build can read its tables
+            # without ever locking or mutating the file the web app serves. URI
+            # attach is honored because NewSqlite3 opens the connection with uri=True.
+            conn.execute(
+                "ATTACH DATABASE ? AS src",
+                (f"{main_db.resolve().as_uri()}?mode=ro",),
+            )
+            if read_build_uuid(conn, "src") != fingerprint_uuid:
+                # The dataset DB was swapped since the probe: fingerprint the file
+                # this build actually reads.
+                fingerprint = fingerprint_of(conn)
+            complete = compute_combined_pvalues(
+                conn,
+                hgnc_path=hgnc_path,
+                no_index=no_index,
+                nimh_csv_path=nimh_csv_path,
+                tf_list_path=tf_list_path,
+                use_r_cache=use_r_cache,
+                src_schema="src",
+                deg_assays=deg_assays,
+            )
+            if not complete:
+                echo(
+                    "Some R jobs produced no result — not recording an input "
+                    "fingerprint, so the next run recomputes instead of reusing "
+                    "this meta DB.",
+                    fg="yellow",
+                    bold=True,
                 )
-                if read_build_uuid(conn, "src") != fingerprint_uuid:
-                    # The dataset DB was swapped since the probe: fingerprint the file
-                    # this build actually reads.
-                    fingerprint = fingerprint_of(conn)
-                complete = compute_combined_pvalues(
-                    conn,
-                    hgnc_path=hgnc_path,
-                    no_index=no_index,
-                    nimh_csv_path=nimh_csv_path,
-                    tf_list_path=tf_list_path,
-                    use_r_cache=use_r_cache,
-                    src_schema="src",
-                    deg_assays=deg_assays,
-                )
-                if not complete:
-                    echo(
-                        "Some R jobs produced no result — not recording an input "
-                        "fingerprint, so the next run recomputes instead of reusing "
-                        "this meta DB.",
-                        fg="yellow",
-                        bold=True,
-                    )
-                # Must run while `src` is still ATTACHed — it reads the source's
-                # build_info.build_uuid through it.
-                _write_meta_analysis_info(
-                    conn, deg_assays, fingerprint if complete else None
-                )
-                # Detach before the context manager's PRAGMA optimize / commit so those
-                # never reach across into the read-only source DB.
-                conn.execute("DETACH DATABASE src")
-                echo("Optimizing meta DB")
-
-            checkpoint_and_swap(staging, meta_db)
-        except BaseException:
-            cleanup_staging(staging)
-            raise
+            # Must run while `src` is still ATTACHed — it reads the source's
+            # build_info.build_uuid through it.
+            _write_meta_analysis_info(
+                conn, deg_assays, fingerprint if complete else None
+            )
+            # Detach before the context manager's PRAGMA optimize / commit so those
+            # never reach across into the read-only source DB.
+            conn.execute("DETACH DATABASE src")
+            echo("Optimizing meta DB")
     echo(f"Wrote meta-analysis to {meta_db}", fg="green", bold=True)
