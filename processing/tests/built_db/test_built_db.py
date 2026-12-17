@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import stat
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -141,29 +143,125 @@ def test_built_db() -> None:
         has_export_files = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'export_files'"
         ).fetchone()
-        if has_export_files:
+        if not has_export_files:
+            problems.append("table 'export_files' is missing")
+        else:
             cols = {
                 r[1] for r in conn.execute("PRAGMA table_info(export_files)")
             }
-            if "sha256" in cols:
-                exports_dir = resolve_exports_dir(path)
-                if not exports_dir.is_dir():
+            if "sha256" not in cols or "content" in cols:
+                problems.append(
+                    "export_files is on legacy BLOB schema (expected static-export "
+                    f"schema with 'sha256' and without 'content'; got {sorted(cols)})"
+                )
+            else:
+                export_rows = list(
+                    conn.execute(
+                        "SELECT path, size FROM export_files ORDER BY path"
+                    )
+                )
+                if not export_rows:
+                    problems.append("table 'export_files' is empty")
+                export_map = {str(p): int(sz) for p, sz in export_rows}
+
+                # Check every required top-level bundle and per-table file is listed.
+                required_paths = {
+                    "all-tables.zip",
+                    "manifest.tsv",
+                    "ensembl_to_symbol.tsv",
+                    "README.txt",
+                }
+                dt_cols = {
+                    r[1] for r in conn.execute("PRAGMA table_info(data_tables)")
+                }
+                if "preprocessing" in dt_cols:
+                    dt_export_rows = conn.execute(
+                        "SELECT table_name, preprocessing FROM data_tables"
+                    ).fetchall()
+                else:
+                    dt_export_rows = [(tn, None) for tn, _ in rows]
+                for tn, preproc in dt_export_rows:
+                    required_paths.add(f"tables/{tn}.tsv")
+                    required_paths.add(f"metadata/{tn}.yaml")
+                    if preproc:
+                        required_paths.add(f"preprocessing/{tn}.yaml")
+
+                missing_in_db = sorted(required_paths - set(export_map))
+                if missing_in_db:
                     problems.append(
-                        f"static exports directory missing: {exports_dir}"
+                        f"export_files missing required entries: {missing_in_db[:10]}"
+                        + (
+                            f" (and {len(missing_in_db) - 10} more)"
+                            if len(missing_in_db) > 10
+                            else ""
+                        )
+                    )
+
+                exports_dir = resolve_exports_dir(path)
+                if exports_dir.is_symlink() or not exports_dir.is_dir():
+                    problems.append(
+                        f"static exports directory missing or symlinked: {exports_dir}"
                     )
                 else:
-                    for rel_path, expected_size in conn.execute(
-                        "SELECT path, size FROM export_files ORDER BY path"
-                    ):
+                    root_mode = stat.S_IMODE(exports_dir.stat().st_mode)
+                    if (root_mode & 0o555) != 0o555 or not (root_mode & 0o020):
+                        problems.append(
+                            f"exports directory has bad permissions {oct(root_mode)}: {exports_dir}"
+                        )
+                    checked_dirs: set[Path] = {exports_dir}
+                    for rel_path, expected_size in export_rows:
                         disk_file = exports_dir / rel_path
+                        parent_dir = disk_file.parent
+                        if parent_dir not in checked_dirs and parent_dir.is_dir():
+                            checked_dirs.add(parent_dir)
+                            dmode = stat.S_IMODE(parent_dir.stat().st_mode)
+                            if (dmode & 0o555) != 0o555 or not (dmode & 0o020):
+                                problems.append(
+                                    f"exports subdirectory has bad permissions {oct(dmode)}: {parent_dir}"
+                                )
                         if not disk_file.is_file() or disk_file.is_symlink():
                             problems.append(
                                 f"export_files entry missing or invalid on disk: {disk_file}"
                             )
-                        elif disk_file.stat().st_size != expected_size:
+                            continue
+                        st = disk_file.stat()
+                        if st.st_size != expected_size:
                             problems.append(
                                 f"export_files size mismatch for {rel_path}: "
-                                f"disk={disk_file.stat().st_size}, db={expected_size}"
+                                f"disk={st.st_size}, db={expected_size}"
+                            )
+                        fmode = stat.S_IMODE(st.st_mode)
+                        if (fmode & 0o444) != 0o444 or not (fmode & 0o020):
+                            problems.append(
+                                f"export file has bad permissions {oct(fmode)}: {disk_file}"
+                            )
+                        if (
+                            rel_path in ("all-tables.zip", "manifest.tsv", "README.txt")
+                            or rel_path.startswith("metadata/")
+                        ) and st.st_size <= 0:
+                            problems.append(
+                                f"required export file is empty: {disk_file}"
+                            )
+
+                    zip_path = exports_dir / "all-tables.zip"
+                    if zip_path.is_file() and not zip_path.is_symlink():
+                        try:
+                            with zipfile.ZipFile(zip_path, "r") as zf:
+                                zip_members = set(zf.namelist())
+                            expected_members = set(export_map) - {"all-tables.zip"}
+                            missing_zip = sorted(expected_members - zip_members)
+                            extra_zip = sorted(zip_members - expected_members)
+                            if missing_zip:
+                                problems.append(
+                                    f"all-tables.zip missing {len(missing_zip)} member(s): {missing_zip[:5]}"
+                                )
+                            if extra_zip:
+                                problems.append(
+                                    f"all-tables.zip has {len(extra_zip)} unexpected member(s): {extra_zip[:5]}"
+                                )
+                        except (OSError, zipfile.BadZipFile) as err:
+                            problems.append(
+                                f"all-tables.zip is unreadable or corrupt: {err}"
                             )
     finally:
         conn.close()

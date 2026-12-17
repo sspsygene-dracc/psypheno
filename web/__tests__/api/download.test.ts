@@ -601,4 +601,49 @@ describe("/api/download/[...path]", () => {
     expect(okRes.status).toBe(200);
     expect(await okRes.text()).toBe("gene\nCHD8\n");
   });
+
+  it("streams large binary archives without ever calling res.send() (avoids Next.js Buffer JSON.stringify OOM)", async () => {
+    const { dbPath, recordFile } = createFixture(tmpRoot);
+    // Multi-MB payload with ZIP magic header (`PK\x03\x04`) and varied bytes.
+    const zipBytes = Buffer.alloc(6 * 1024 * 1024);
+    zipBytes[0] = 0x50;
+    zipBytes[1] = 0x4b;
+    zipBytes[2] = 0x03;
+    zipBytes[3] = 0x04;
+    for (let i = 4; i < zipBytes.length; i += 4096) {
+      zipBytes[i] = i & 0xff;
+    }
+    const sha = recordFile("all-tables.zip", "application/zip", zipBytes);
+
+    process.env.SSPSYGENE_DATA_DB = dbPath;
+    const { default: handler } = await import("@/pages/api/download/[...path]");
+
+    let sendCalls = 0;
+    const guardedHandler: Handler = async (req, res) => {
+      res.send = (() => {
+        sendCalls += 1;
+        throw new Error(
+          "res.send() must not be used for downloads; stream via FileHandle instead",
+        );
+      }) as NextApiResponse["send"];
+      await handler(req, res);
+    };
+    server = await startServer(guardedHandler);
+
+    const zipRes = await fetch(`${server.baseUrl}/api/download/all-tables.zip`);
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers.get("content-type")).toBe("application/zip");
+    expect(zipRes.headers.get("content-length")).toBe(String(zipBytes.length));
+    expect(zipRes.headers.get("etag")).toBe(`"${sha}"`);
+    const downloadedZip = Buffer.from(await zipRes.arrayBuffer());
+    expect(downloadedZip.length).toBe(zipBytes.length);
+    expect(downloadedZip.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true);
+
+    const dbRes = await fetch(`${server.baseUrl}/api/download/sspsygene.db`);
+    expect(dbRes.status).toBe(200);
+    const downloadedDb = Buffer.from(await dbRes.arrayBuffer());
+    expect(downloadedDb.subarray(0, 16).toString("utf-8")).toBe("SQLite format 3\0");
+
+    expect(sendCalls).toBe(0);
+  });
 });
